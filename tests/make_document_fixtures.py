@@ -424,6 +424,11 @@ def generate(directory: Path) -> None:
         if kind == "epub3":
             del declared["EPUB/cover.png"]
             write_fixture(directory / "epub3-missing-cover.epub", declared)
+            declared["EPUB/chapter1.xhtml"] = (
+                "<html><body>" + "<p>首章正文用于超过封面探测上限。</p>" * 6000 + "</body></html>")
+            write_fixture(directory / "epub3-missing-cover-long-spine.epub", declared)
+            declared["EPUB/cover.png"] = b"Invalid PNG"
+            write_fixture(directory / "epub3-invalid-cover-long-spine.epub", declared)
     entries["EPUB/chapter1.xhtml"] = '<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 2 2"><image width="2" height="2" xlink:href="cover.png"/></svg></body></html>'
     write_fixture(directory / "svg-cover.epub", entries)
     plain_svg = entries["EPUB/chapter1.xhtml"]

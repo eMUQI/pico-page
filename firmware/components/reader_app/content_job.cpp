@@ -1169,7 +1169,7 @@ void ContentJob::prepare_lock_screen() {
 
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind) {
     if (identity.size() != 64 || !content_failure_is_permanent(kind)) return {};
-    return std::string("NEG2\n") + (kind == ContentFailureKind::NoCover ? "N\n" :
+    return std::string("NEG3\n") + (kind == ContentFailureKind::NoCover ? "N\n" :
         kind == ContentFailureKind::MissingResource ? "M\n" : "I\n") + identity;
 }
 ContentFailureKind cached_cover_failure(std::string_view payload, const std::string& identity) {
@@ -1177,12 +1177,11 @@ ContentFailureKind cached_cover_failure(std::string_view payload, const std::str
         payload[6] != '\n' || payload.substr(7) != identity)
         return ContentFailureKind::None;
     const auto version = payload.substr(0, 5);
-    if (version == "NEG1\n")
-        return payload[5] == 'I' ? ContentFailureKind::InvalidFormat : ContentFailureKind::None;
-    if (version != "NEG2\n") return ContentFailureKind::None;
-    return payload[5] == 'M' ? ContentFailureKind::MissingResource :
-           payload[5] == 'I' ? ContentFailureKind::InvalidFormat :
-           payload[5] == 'N' ? ContentFailureKind::NoCover : ContentFailureKind::None;
+    if (version != "NEG2\n" && version != "NEG3\n") return ContentFailureKind::None;
+    if (payload[5] == 'M') return ContentFailureKind::MissingResource;
+    if (payload[5] == 'N') return ContentFailureKind::NoCover;
+    if (payload[5] == 'I' && version == "NEG3\n") return ContentFailureKind::InvalidFormat;
+    return ContentFailureKind::None;
 }
 
 void ContentJob::prepare_cover() {
@@ -1252,7 +1251,8 @@ void ContentJob::prepare_cover() {
     const bool read = EpubDocument::read_cover(request.path, encoded, error, stop, &result.failure_kind);
     const bool loaded = read && graphics::render_image(*image, encoded, 0, 0, width, height, error, request.cover_crop, stop, &result.failure_kind);
     if (stop()) return;
-    if (!loaded && request.kind == Kind::SleepCover) result.error = error;
+    if (!loaded && request.kind == Kind::SleepCover && result.failure_kind != ContentFailureKind::NoCover)
+        result.error = error;
     std::vector<std::uint8_t>().swap(encoded);
     if (loaded) {
         std::string bytes = request.cache_header;
@@ -1262,8 +1262,13 @@ void ContentJob::prepare_cover() {
     } else if (content_failure_is_permanent(result.failure_kind)) {
         const auto current_identity = sha256_file(request.path, stop);
         if (stop()) return;
-        if (current_identity.empty()) { result.failure_kind = ContentFailureKind::IoError; return; }
-        if (current_identity != identity) { result.failure_kind = ContentFailureKind::SourceChanged; return; }
+        if (current_identity != identity) {
+            const bool unreadable = current_identity.empty();
+            result.failure_kind = unreadable ? ContentFailureKind::IoError : ContentFailureKind::SourceChanged;
+            if (request.kind == Kind::SleepCover)
+                result.error = unreadable ? "Cannot verify cover source" : "Cover source changed";
+            return;
+        }
         result.cache_finished = store.save_cache(request.cache_name,
             request.cache_header + cover_failure_payload(identity, result.failure_kind)) == StoreStatus::Ok;
     }

@@ -359,11 +359,12 @@ int main(int argc, char** argv) {
         cover.cache_name = "covers/no-cover";
         ContentJob absent(cover); assert(absent.start()); finish(absent);
         assert(absent.result.cache_finished && !absent.result.image);
-        assert(absent.result.failure_kind == pico_page::ContentFailureKind::NoCover);
+        assert(absent.result.failure_kind == pico_page::ContentFailureKind::NoCover && absent.result.error.empty());
         assert(fs::file_size(root / "PicoPage/cache/covers/no-cover") == cover.cache_header.size() + pico_page::kCoverFailureBytes);
         psram_free = psram_largest = 512 * 1024;
         ContentJob cached_absent(cover); assert(cached_absent.start()); finish(cached_absent);
         assert(cached_absent.result.cache_finished && !cached_absent.result.image);
+        assert(cached_absent.result.failure_kind == pico_page::ContentFailureKind::NoCover && cached_absent.result.error.empty());
         psram_free = 4 * 1024 * 1024; psram_largest = 3 * 1024 * 1024;
         for (const auto* kind : {"missing", "oversized", "unsupported"}) {
             cover.path = (fs::path(argv[1]).parent_path() / (std::string(kind) + "-image-cover.epub")).string();
@@ -437,11 +438,12 @@ int main(int argc, char** argv) {
         psram_free = 4 * 1024 * 1024; psram_largest = 3 * 1024 * 1024;
         ContentJob recovered_library(library); assert(recovered_library.start()); finish(recovered_library);
         assert(recovered_library.result.covers.size() == 1 && recovered_library.result.covers[0] && !recovered_library.result.covers[0]->empty());
-        fs::copy_file(fs::path(argv[1]).parent_path() / "valid.epub", root / "no-cover.epub");
+        fs::copy_file(fs::path(argv[1]).parent_path() / "multi-part-percent.epub", root / "no-cover.epub");
         assert(stat((root / "no-cover.epub").c_str(), &gif_info) == 0);
         library.covers = {{"no-cover.epub", "covers/library-no-cover", cover.cache_header, gif_info.st_size, gif_info.st_mtime}};
-        const auto legacy_absence = cover.cache_header + "NEG1\nM\n" + pico_page::sha256_file((root / "no-cover.epub").string());
-        assert(cover_store.save_cache(library.covers[0].cache_name, legacy_absence) == pico_page::StoreStatus::Ok);
+        const auto no_cover_identity = pico_page::sha256_file((root / "no-cover.epub").string());
+        const auto legacy_invalid = cover.cache_header + "NEG2\nI\n" + no_cover_identity;
+        assert(cover_store.save_cache(library.covers[0].cache_name, legacy_invalid) == pico_page::StoreStatus::Ok);
         PP_DIAGNOSTIC(
             const auto cover_counts = [] {
                 return diagnostics::snapshot().metrics[static_cast<unsigned>(diagnostics::Kind::Content)].outcomes;
@@ -451,8 +453,8 @@ int main(int argc, char** argv) {
         ContentJob absent_library(library); assert(absent_library.start()); finish(absent_library);
         assert(absent_library.result.covers.size() == 1 && absent_library.result.covers[0] && absent_library.result.covers[0]->empty());
         assert(absent_library.result.failure_kind == pico_page::ContentFailureKind::NoCover && absent_library.result.error.empty());
-        assert(cover_store.load_cache(library.covers[0].cache_name, legacy_absence.size(), preserved) == pico_page::StoreStatus::Ok);
-        assert(preserved.find(cover.cache_header + "NEG2\nN\n") == 0);
+        assert(cover_store.load_cache(library.covers[0].cache_name, legacy_invalid.size(), preserved) == pico_page::StoreStatus::Ok);
+        assert(preserved == cover.cache_header + "NEG3\nN\n" + no_cover_identity);
         ContentJob cached_library(library); assert(cached_library.start()); finish(cached_library);
         assert(cached_library.result.failure_kind == pico_page::ContentFailureKind::NoCover);
         PP_DIAGNOSTIC(
@@ -461,6 +463,11 @@ int main(int argc, char** argv) {
             assert(cover_counts()[static_cast<unsigned>(diagnostics::Outcome::Failure)] ==
                    before_absent[static_cast<unsigned>(diagnostics::Outcome::Failure)]);
         )
+        using pico_page::ContentFailureKind;
+        assert(pico_page::cached_cover_failure("NEG1\nM\n" + no_cover_identity, no_cover_identity) == ContentFailureKind::None);
+        assert(pico_page::cached_cover_failure("NEG1\nI\n" + no_cover_identity, no_cover_identity) == ContentFailureKind::None);
+        assert(pico_page::cached_cover_failure("NEG2\nN\n" + no_cover_identity, no_cover_identity) == ContentFailureKind::NoCover);
+        assert(pico_page::cached_cover_failure("NEG2\nM\n" + no_cover_identity, no_cover_identity) == ContentFailureKind::MissingResource);
         std::ofstream(root / "no-cover.txt") << "第一章\n正文。\n";
         assert(stat((root / "no-cover.txt").c_str(), &gif_info) == 0);
         library.covers = {{"no-cover.txt", "covers/library-txt-no-cover", cover.cache_header, gif_info.st_size, gif_info.st_mtime}};
