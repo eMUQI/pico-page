@@ -744,6 +744,11 @@ int main(int argc, char** argv) {
         assert(encoded.empty() && failure == ContentFailureKind::NoCover);
         assert(!EpubDocument::read_cover(fixture_dir + "epub3-missing-cover.epub", encoded, error, {}, &failure));
         assert(encoded.empty() && failure == ContentFailureKind::MissingResource);
+        assert(!EpubDocument::read_cover(fixture_dir + "epub3-missing-cover-long-spine.epub", encoded, error, {}, &failure));
+        assert(encoded.empty() && failure == ContentFailureKind::MissingResource);
+        assert(!EpubDocument::read_cover(fixture_dir + "epub3-invalid-cover-long-spine.epub", encoded, error, {}, &failure));
+        assert(encoded.empty() && failure == ContentFailureKind::InvalidFormat &&
+               error.find("Image format") != std::string::npos);
         assert(book.metadata().book_id == identity);
         assert(book.load_chapter(0, first, error) && first.resource == "EPUB/chapter1.xhtml");
     }

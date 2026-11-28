@@ -63,6 +63,7 @@ namespace {
 std::atomic<std::uint64_t> identity_scans{0}, epub_opens{0};
 constexpr std::uint64_t kMaxBook = 256ULL * 1024 * 1024;
 constexpr std::uint32_t kMaxXmlBytes = 16 * 1024 * 1024;
+constexpr std::uint32_t kMaxCoverPageXmlBytes = 256 * 1024;
 constexpr std::uint32_t kNoHtmlRepair = std::numeric_limits<std::uint32_t>::max();
 constexpr std::uint32_t kMaxText = 2 * kChapterPartScalars;
 constexpr std::size_t kPartRecords = 4096, kPartMetadata = 256 * 1024;
@@ -2357,20 +2358,35 @@ bool EpubDocument::read_cover(const std::string& path, std::vector<std::uint8_t>
         declared_error = "Missing EPUB cover manifest item";
     }
     if (stop && stop()) return fail(error, kChapterCancelled, ContentFailureKind::Cancelled);
-    Chapter unused;
-    const auto resource = book.impl_->cover_page.empty() ? book.impl_->book().spine.front().resource : book.impl_->cover_page;
-    if (!book.impl_->cover_page.empty() && book.read_image(resource, bytes, error, stop, failure_kind)) return true;
+    const auto fail_fallback = [&](const std::string& detail, ContentFailureKind kind) {
+        if (declared_failure != ContentFailureKind::None && !content_failure_is_retryable(kind))
+            return fail(error, declared_error, declared_failure);
+        return fail(error, detail, kind);
+    };
+    const bool has_guide_cover = !book.impl_->cover_page.empty();
+    const auto& first_spine = book.impl_->book().spine.front();
+    const auto& resource = has_guide_cover ? book.impl_->cover_page : first_spine.resource;
+    if (has_guide_cover && book.read_image(resource, bytes, error, stop, failure_kind)) return true;
     if (content_failure_is_retryable(*failure_kind)) return false;
     if (stop && stop()) return fail(error, kChapterCancelled, ContentFailureKind::Cancelled);
+    if (has_guide_cover && *failure_kind == ContentFailureKind::MissingResource)
+        return fail_fallback(error, *failure_kind);
+    if (!has_guide_cover && first_spine.bytes > kMaxCoverPageXmlBytes) {
+#ifdef ESP_PLATFORM
+        ESP_LOGD("reader_document", "EPUB cover probe skipped: first spine XHTML is %u bytes, limit is %u bytes",
+                 static_cast<unsigned>(first_spine.bytes), static_cast<unsigned>(kMaxCoverPageXmlBytes));
+#endif
+        return fail_fallback("First EPUB spine XHTML exceeds cover probe limit: " + resource, ContentFailureKind::NoCover);
+    }
     error.clear();
+    Chapter unused;
     ChapterParser parser(unused, resource);
-    if (!book.impl_->parse(resource, parser.xml, error, 262144, stop, failure_kind)) return false;
+    if (!book.impl_->parse(resource, parser.xml, error, kMaxCoverPageXmlBytes, stop, failure_kind))
+        return fail_fallback(error, *failure_kind);
     parser.finish_block();
     const auto& chapter = parser.chapter;
-    if (parser.part != 0 || chapter.images.size() != 1 || chapter.blocks.size() != 1 || chapter.blocks.front().kind != BlockKind::Image) {
-        if (declared_failure != ContentFailureKind::None) return fail(error, declared_error, declared_failure);
-        return fail(error, "EPUB has no supported cover", ContentFailureKind::NoCover);
-    }
+    if (parser.part != 0 || chapter.images.size() != 1 || chapter.blocks.size() != 1 || chapter.blocks.front().kind != BlockKind::Image)
+        return fail_fallback("EPUB has no supported cover", ContentFailureKind::NoCover);
     return book.read_image(chapter.images.front().resource, bytes, error, stop, failure_kind);
 }
 
