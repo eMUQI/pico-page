@@ -1,0 +1,98 @@
+name: COS 0.9.0 upload recovery
+on:
+  workflow_dispatch:
+    inputs:
+      recipient_certificate:
+        description: Base64 of the pinned one-time public certificate
+        required: true
+        type: string
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  sign:
+    if: github.repository == 'eMUQI/pico-page' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Encrypt the two limited upload requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PICO_COS_RECIPIENT_CERT: ${{ inputs.recipient_certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/pico-cos-090"
+          printf '%s' "$PICO_COS_RECIPIENT_CERT" | base64 -d > "$RUNNER_TEMP/pico-cos-090/cert.pem"
+          fingerprint=$(openssl x509 -in "$RUNNER_TEMP/pico-cos-090/cert.pem" -outform DER | sha256sum | cut -d ' ' -f 1)
+          test "$fingerprint" = 730d37fc5bddf864667918bfb57f2421e039aeab9ecf614759d6b9cd0945b4cf
+          gh release download v0.9.0 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/pico-cos-090" \
+            --pattern manifest.json --pattern 'pico-page-0.9.0-read_pico-release*.bin'
+          python -m pip install -q -r tools/cos-requirements.txt
+          export PYTHONPATH="$GITHUB_WORKSPACE/tools"
+          python - "$RUNNER_TEMP/pico-cos-090" <<'PY' | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$RUNNER_TEMP/pico-cos-090/requests.der" -recip "$RUNNER_TEMP/pico-cos-090/cert.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          import base64
+          from contextlib import redirect_stdout
+          import hashlib
+          import json
+          import logging
+          from pathlib import Path
+          import sys
+          from urllib.parse import urlsplit
+
+          from qcloud_cos import CosConfig, CosS3Client
+          from ota_manifest import check_directory
+          from publish_cos import BUCKET, ORIGIN, REGION, SITE, github_credentials
+
+          package = Path(sys.argv[1])
+          expected = {
+              'pico-page-0.9.0-read_pico-release.bin': '72c56a5b3901fc2735a428b0fd7fe0248267c6100a30ef2601c101f9e28c762c',
+              'pico-page-0.9.0-read_pico-release-full.bin': '734f34b34609682f53fedd344e31253dcc76b11d7a6e68d5e7c5bd09c74b9707',
+          }
+          assert check_directory(package, SITE, expected_layout='ota7', require_full=True) == '0.9.0'
+          logging.getLogger('qcloud_cos.cos_client').setLevel(logging.ERROR)
+          with redirect_stdout(sys.stderr):
+              credentials = github_credentials()
+          client = CosS3Client(CosConfig(Region=REGION, SecretId=credentials['TmpSecretId'],
+                                         SecretKey=credentials['TmpSecretKey'], Token=credentials['Token'],
+                                         Scheme='https', Timeout=30, VerifySSL=True, EnableOldDomain=False,
+                                         Domain=urlsplit(ORIGIN).hostname), retry=0)
+          requests = []
+          for name, digest in expected.items():
+              data = (package / name).read_bytes()
+              assert hashlib.sha256(data).hexdigest() == digest
+              try:
+                  existing = client.get_object(Bucket=BUCKET, Key=name)
+              except Exception as error:
+                  code = getattr(error, 'get_error_code', lambda: None)()
+                  if code != 'NoSuchKey':
+                      raise SystemExit('COS object check failed: ' + (code or type(error).__name__)) from None
+              else:
+                  stream = existing['Body'].get_raw_stream()
+                  try:
+                      assert stream.read(len(data) + 1) == data, 'Existing COS asset differs'
+                  finally:
+                      stream.close()
+                  continue
+              headers = {
+                  'Content-Length': str(len(data)),
+                  'Content-MD5': base64.b64encode(hashlib.md5(data).digest()).decode(),
+                  'Content-Type': 'application/octet-stream',
+                  'x-cos-forbid-overwrite': 'true',
+                  'x-cos-security-token': credentials['Token'],
+              }
+              url = client.get_presigned_url(Bucket=BUCKET, Key=name, Method='PUT', Expired=600,
+                                             Headers=dict(headers), SignHost=True)
+              requests.append(dict(name=name, digest=digest, headers=headers, url=url))
+          print(json.dumps(requests))
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pico-cos-090-sealed-requests
+          path: ${{ runner.temp }}/pico-cos-090/requests.der
+          retention-days: 1
+          if-no-files-found: error
