@@ -232,6 +232,7 @@ class ReaderApp {
     bool portal_visible() const;
     /** Consumes one explicit UI request; the main loop arbitrates device ownership. */
     UsbTransferAction take_usb_transfer_action();
+    void cancel_usb_start();
     /** Saves confirmed progress and releases card files; false forbids USB handoff and sets problem to the reason. */
     bool prepare_usb_transfer(std::string* problem = nullptr);
     /** Draws a transfer/error page from internal fonts, without accessing the card. */

@@ -4,7 +4,7 @@ namespace pico_page {
 
 void ReaderApp::Impl::toggle_bookmark() {
     const auto &visible = session.visible_record();
-    if (view != View::Tools || !has_book() || !visible || bookmark_job) return;
+    if (!card_available || view != View::Tools || !has_book() || !visible || bookmark_job) return;
     if (!bookmarks_usable() && bookmarks.status != StoreStatus::IdentityMismatch) {
         message = bookmarks.status == StoreStatus::UnsupportedVersion
                       ? tr("书签文件版本较新，无法修改；原文件未修改")

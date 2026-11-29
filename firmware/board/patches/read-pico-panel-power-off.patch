@@ -1,0 +1,41 @@
+--- a/include/read_pico_board.h
++++ b/include/read_pico_board.h
+@@ -86,6 +86,7 @@
+ int read_pico_ioe_int_level(void);
+ bool read_pico_sd_present(void);
+ bool read_pico_rails_on(void);
++esp_err_t read_pico_epd_power_off(void);
+
+ /// 翻转 VCOMCTL：1=外部 VCOM_EN，0=自动时序。
+ /// / Toggle VCOMCTL: 1=external VCOM_EN, 0=auto timing.
+--- a/read_pico_board.c
++++ b/read_pico_board.c
+@@ -477,7 +477,7 @@
+     }
+ }
+
+-static void board_poweroff(epd_ctrl_state_t* state) {
++static esp_err_t panel_power_off(epd_ctrl_state_t* state) {
+     vcom_gated = false;
+     state->ep_output_enable = false;
+     state->ep_mode = true;
+@@ -488,8 +488,17 @@
+     board_set_ctrl(state, &ctrl_mask);
+
+     vTaskDelay(pdMS_TO_TICKS(1));
+-    (void)sy7636a_power_off(s_sy);
+-    rails_on = false;
++    const esp_err_t result = sy7636a_power_off(s_sy);
++    if (result == ESP_OK) rails_on = false;
++    return result;
++}
++
++static void board_poweroff(epd_ctrl_state_t* state) {
++    (void)panel_power_off(state);
++}
++
++esp_err_t read_pico_epd_power_off(void) {
++    return panel_power_off(epd_ctrl_state());
+ }
+
+ static void board_deinit(void) {

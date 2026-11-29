@@ -114,12 +114,12 @@ void ReaderApp::Impl::draw_sleep(const std::string &sync_state) {
     sleep_wait_footer.reset();
     sleep_wait_restore_pending = false;
     hits.clear();
-    load_fonts();
+    if (card_available) load_fonts();
     const bool show_book = sleep_screen_shows_book();
     if (show_book && !restore_confirmed_position()) return;
     const auto position = show_book ? confirmed_book_position() : std::string{};
     const char *resume_hint = sleep_onboarding ? tr("按电源键继续引导") : sleep_origin == Origin::Settings ? tr("按电源键返回设置") :
-                              sleep_origin == Origin::Library ? tr("按电源键返回书库") : tr("按电源键继续阅读");
+                              sleep_origin == Origin::Library || !card_available ? tr("按电源键返回书库") : tr("按电源键继续阅读");
     if (settings.sleep_screen == "custom" && custom_sleep_image) {
         canvas = *custom_sleep_image;
         custom_sleep_image.reset();

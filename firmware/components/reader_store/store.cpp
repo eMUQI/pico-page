@@ -905,7 +905,8 @@ ProgressResult FileStore::load_progress(const std::string& book_path, const std:
     return main;
 }
 
-ProgressResult FileStore::save_progress(const std::string& book_path, const ReadingRecord& record) const {
+ProgressResult FileStore::save_progress(const std::string& book_path, const ReadingRecord& record,
+                                        ProgressSavePolicy policy) const {
     if (!valid_record(record)) return {StoreStatus::Invalid, {}, false, "invalid reading record"};
     const auto safe = store_internal::safe_path(root_, book_path);
     if (safe != StoreStatus::Ok) return {safe, {}, false, book_path};
@@ -924,6 +925,9 @@ ProgressResult FileStore::save_progress(const std::string& book_path, const Read
     if (main_valid || previous.status == StoreStatus::Cleared) {
         const auto backup = read_progress(root_, path + ".bak", record.book_id, record.content_revision);
         if (backup.status == StoreStatus::UnsupportedVersion || backup.status == StoreStatus::IdentityMismatch) return backup;
+        if (policy == ProgressSavePolicy::ReuseConfirmed && main_valid &&
+            backup.status == StoreStatus::Ok && *previous.record == record &&
+            sync_directory(root_ + "/" + directory)) return previous;
     }
     if (previous.status == StoreStatus::Missing || previous.status == StoreStatus::Invalid) {
         auto backup = read_progress(root_, path + ".bak", record.book_id, record.content_revision);

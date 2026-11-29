@@ -301,6 +301,8 @@ StoreStatus resolve(const std::string& root, Catalog& catalog, const StatisticsB
     std::string content;
     std::uint64_t id = 0;
     status = read_marker(root, source.path, sidecar, content, id, stop);
+    if (status == invalid || status == StoreStatus::UnsupportedVersion || status == StoreStatus::UnsafePath)
+        return StoreStatus::StatisticsBindingInvalid;
     if (status != missing && status != ok) return status;
     if (status == ok && content == source.content_id && (id >> 32) == catalog.generation &&
         static_cast<std::uint32_t>(id) && static_cast<std::uint32_t>(id) <= catalog.count) {

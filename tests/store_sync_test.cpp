@@ -54,6 +54,7 @@ int main() {
     ++record.anchor.offset;
     assert(!store.save_progress("Books/book.epub", record).record);
     assert(store.load_progress("Books/book.epub", "book", "source-v1").record->local_revision == 2);
+    assert(!store.save_progress("Books/book.epub", record, pico_page::ProgressSavePolicy::ReuseConfirmed).record);
     assert(!store.save_progress("Books/book.epub", record).record);
     fail_from_sync = 0;
     assert(store.save_progress("Books/book.epub", record).record);

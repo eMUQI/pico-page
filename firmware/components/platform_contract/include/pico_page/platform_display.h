@@ -34,6 +34,12 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
              bool changed_pixels_only = false, bool hold_unchanged_footer = false);
 
 /**
+ * Confirms panel shutdown on the application task, including after partial initialization.
+ * The caller must finish display work first. Failure leaves shutdown unconfirmed.
+ */
+bool shutdown_panel(std::string& error);
+
+/**
  * Nonblocking display admission on the application task. A false result defers
  * presentation and reserves priority over new network receive steps. Retry while
  * the frame is pending, or cancel_display() when it is discarded. A successful

@@ -32,9 +32,13 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-footer-hold.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-phase-spans.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-scheduled-phases.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-underrun-ownership.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-unchanged-pixels.h"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-rtc-response.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-sd-busy.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-sd-detect.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-panel-power-off.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/sy7636a-power-off.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-touch-reset-selftest.patch")
 set(READ_PICO_ADAPTED "${CMAKE_CURRENT_BINARY_DIR}/pico_bsp")
 file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/read_pico")
@@ -57,6 +61,18 @@ execute_process(COMMAND git apply --unsafe-paths
     WORKING_DIRECTORY "${READ_PICO_ADAPTED}/read_pico" RESULT_VARIABLE touch_reset_patch_result)
 if(NOT touch_reset_patch_result EQUAL 0)
     message(FATAL_ERROR "Cannot apply touch reset self-test patch")
+endif()
+execute_process(COMMAND git apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-panel-power-off.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/read_pico" RESULT_VARIABLE panel_power_off_patch_result)
+if(NOT panel_power_off_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply checked panel shutdown patch")
+endif()
+execute_process(COMMAND git apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-sd-detect.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/read_pico" RESULT_VARIABLE sd_detect_patch_result)
+if(NOT sd_detect_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply SD card detection patch")
 endif()
 list(APPEND EXTRA_COMPONENT_DIRS "${READ_PICO_ADAPTED}/read_pico")
 file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/epdiy")
@@ -100,6 +116,12 @@ execute_process(COMMAND git apply --unsafe-paths
 if(NOT scheduled_phases_patch_result EQUAL 0)
     message(FATAL_ERROR "Cannot apply EPD scheduled phases patch")
 endif()
+execute_process(COMMAND git apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-underrun-ownership.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/epdiy" RESULT_VARIABLE underrun_ownership_patch_result)
+if(NOT underrun_ownership_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply EPD underrun ownership patch")
+endif()
 file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/read_pico_pmu")
 file(COPY "${READ_PICO_SOURCE}/components/read_pico_pmu" DESTINATION "${READ_PICO_ADAPTED}")
 execute_process(COMMAND git apply --unsafe-paths
@@ -109,8 +131,17 @@ if(NOT rtc_patch_result EQUAL 0)
     message(FATAL_ERROR "Cannot apply RTC response validation patch")
 endif()
 list(APPEND EXTRA_COMPONENT_DIRS "${READ_PICO_ADAPTED}/read_pico_pmu")
+file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/sy7636a")
+file(COPY "${READ_PICO_SOURCE}/components/sy7636a" DESTINATION "${READ_PICO_ADAPTED}")
+execute_process(COMMAND git apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/patches/sy7636a-power-off.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/sy7636a" RESULT_VARIABLE sy7636a_power_off_patch_result)
+if(NOT sy7636a_power_off_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply SY7636A shutdown error handling patch")
+endif()
+list(APPEND EXTRA_COMPONENT_DIRS "${READ_PICO_ADAPTED}/sy7636a")
 foreach(component e0470_epaper_waveform
-                  cst836u sc7a20h fca9555 sy7636a pwm_audio)
+                  cst836u sc7a20h fca9555 pwm_audio)
     list(APPEND EXTRA_COMPONENT_DIRS "${READ_PICO_SOURCE}/components/${component}")
 endforeach()
 
@@ -121,7 +152,22 @@ function(pico_page_board_configure_components)
     # Use TinyUSB's MSC class with synchronous project callbacks. The convenience
     # storage layer queues writes and can remount FAT automatically on USB events.
     idf_component_get_property(usb_component espressif__esp_tinyusb COMPONENT_LIB)
+    idf_component_get_property(usb_source espressif__esp_tinyusb COMPONENT_DIR)
+    set(usb_patch "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/esp-tinyusb-task-ownership.patch")
+    set(usb_adapted "${CMAKE_CURRENT_BINARY_DIR}/pico_tinyusb")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${usb_patch}" "${usb_source}/tinyusb.c" "${usb_source}/tinyusb_task.c")
+    file(MAKE_DIRECTORY "${usb_adapted}")
+    foreach(source tinyusb.c tinyusb_task.c)
+        file(COPY_FILE "${usb_source}/${source}" "${usb_adapted}/${source}")
+    endforeach()
+    execute_process(COMMAND git apply --unsafe-paths "${usb_patch}"
+        WORKING_DIRECTORY "${usb_adapted}" RESULT_VARIABLE usb_patch_result)
+    if(NOT usb_patch_result EQUAL 0)
+        message(FATAL_ERROR "Cannot apply TinyUSB task ownership patch")
+    endif()
     get_target_property(usb_sources ${usb_component} SOURCES)
-    list(FILTER usb_sources EXCLUDE REGEX "(tinyusb_msc|storage_sdmmc|storage_spiflash|storage_blockdev)\\.c$")
+    list(FILTER usb_sources EXCLUDE REGEX "(^|/)(tinyusb|tinyusb_task|tinyusb_msc|storage_sdmmc|storage_spiflash|storage_blockdev)\\.c$")
+    list(APPEND usb_sources "${usb_adapted}/tinyusb.c" "${usb_adapted}/tinyusb_task.c")
     set_property(TARGET ${usb_component} PROPERTY SOURCES "${usb_sources}")
 endfunction()

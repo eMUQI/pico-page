@@ -18,7 +18,7 @@ void ReaderApp::Impl::poll_save() {
     if (request) session.saved(*request, okay);
     if (pending_position) {
         const auto &saved = *job->request.record;
-        if (okay && saved.book_id == pending_position->book_id && saved.anchor == pending_position->anchor)
+        if (card_available && okay && saved.book_id == pending_position->book_id && saved.anchor == pending_position->anchor)
             store.save_cache(pending_position->name, pending_position->bytes);
         pending_position.reset();
     }
@@ -142,7 +142,7 @@ bool ReaderApp::set_diagnostic_transfer(bool active) {
 
 void ReaderApp::invalidate_identity_cache() {
     impl_->library_font_reload = true;
-    impl_->drain_save(); impl_->abandon_content(); impl_->foreground_job.reset(); impl_->stop_covers();
+    impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
     impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
     impl_->reset_dictionary_contact();
@@ -154,6 +154,7 @@ ReaderApp::~ReaderApp() {
     network::release(impl_->manual_hold);
     network::release(impl_->wifi_hold);
     impl_->cancel_sync();
+    if (impl_->foreground_job) impl_->foreground_job->cancel();
     impl_->drain_save();
 }
 bool ReaderApp::initialize() {
@@ -296,8 +297,12 @@ void ReaderApp::complete_frame(bool success) {
         impl_->statistics_confirmed = false;
         impl_->abandon_content();
         if (impl_->usb_prepared) {
-            impl_->message = impl_->tr("屏幕更新失败，请退出并重启。");
+            const auto* message = impl_->tr("屏幕更新失败，请退出并重启。");
+            if (impl_->message == message) return;
+            impl_->message = message;
             impl_->draw_usb(); impl_->overlay(true);
+        } else if (impl_->view == View::Error) {
+            return;
         } else if (impl_->view == View::PowerMenu && impl_->power_return_canvas) {
             impl_->close_power_menu();
         } else {
@@ -338,9 +343,12 @@ int ReaderApp::auto_sleep_minutes() const {
     return impl_->settings.auto_sleep_minutes;
 }
 UsbTransferAction ReaderApp::take_usb_transfer_action() {
+    if (impl_->display.busy()) return UsbTransferAction::None;
     if (impl_->usb_action == UsbTransferAction::Start) {
-        if (impl_->usb_request_view && impl_->view != *impl_->usb_request_view) impl_->usb_action = UsbTransferAction::None;
-        else if (impl_->cancel_custom_preparation() || !impl_->statistics_worker_idle()) return UsbTransferAction::None;
+        if (impl_->usb_request_view != impl_->view || !impl_->card_available || impl_->sleep_destination_captured)
+            cancel_usb_start();
+        else if (impl_->cancel_custom_preparation() || !impl_->statistics_worker_idle())
+            return UsbTransferAction::None;
         else if (impl_->statistics_collector.pending_count() && !impl_->save_failed && impl_->session.needs_save()) {
             impl_->schedule_save();
             return UsbTransferAction::None;
@@ -349,11 +357,20 @@ UsbTransferAction ReaderApp::take_usb_transfer_action() {
     impl_->usb_request_view.reset();
     return std::exchange(impl_->usb_action, UsbTransferAction::None);
 }
+void ReaderApp::cancel_usb_start() {
+    if (impl_->usb_action == UsbTransferAction::Start) {
+        impl_->usb_action = UsbTransferAction::None;
+        impl_->usb_request_view.reset();
+    }
+}
 bool ReaderApp::prepare_usb_transfer(std::string* problem) {
     const auto refuse = [&](const char* reason) {
         if (problem) *problem = reason;
         return false;
     };
+    if (!impl_->card_available) return refuse(impl_->tr("没有可用的 TF 卡。"));
+    if (impl_->network_worker_id || impl_->portal_live || impl_->usb_prepared || impl_->display.busy() || impl_->active_network)
+        return refuse(impl_->tr("设备正忙，请稍后重试。"));
     if (impl_->foreground_job && ContentJob::dictionary_kind(impl_->foreground_job->request.kind) &&
         impl_->foreground_job->started() && !impl_->foreground_job->done()) {
         impl_->foreground_job->cancel(); return refuse(impl_->tr("正在结束后台任务，请稍后重试。"));
@@ -361,9 +378,6 @@ bool ReaderApp::prepare_usb_transfer(std::string* problem) {
     if (impl_->cancel_custom_preparation()) return refuse(impl_->tr("正在结束后台任务，请稍后重试。"));
     if (!impl_->statistics_worker_idle()) return refuse(impl_->tr("正在结束后台任务，请稍后重试。"));
     invalidate_identity_cache();
-    if (!impl_->card_available) return refuse(impl_->tr("没有可用的 TF 卡。"));
-    if (impl_->network_worker_id || impl_->portal_live || impl_->usb_prepared || impl_->display.busy() || impl_->active_network)
-        return refuse(impl_->tr("设备正忙，请稍后重试。"));
     if (!impl_->persist()) return refuse(impl_->tr("阅读位置没有保存，没有进入 USB 传输。请稍后重试。"));
     if (!impl_->flush_statistics_for_handoff()) return refuse(impl_->tr("正在结束后台任务，请稍后重试。"));
     save_clock_sync();
@@ -768,12 +782,9 @@ void ReaderApp::cancel_sleep() {
         impl_->sleep_cover_deadline.reset();
         if (impl_->counting_job) impl_->counting_job->cancel();
     }
-    if (const auto target = std::exchange(impl_->sleep_wifi_target, std::nullopt);
-        target && impl_->card_available && impl_->wifi_enabled() && !impl_->usb_prepared && !impl_->portal_live) {
-        impl_->manual_hold = std::make_shared<std::atomic_bool>(false);
-        impl_->wifi_worker = ++impl_->wifi_sequence;
-        impl_->wifi_request = WifiOperation{WifiOperation::Kind::Connect, impl_->wifi_worker, *target, impl_->manual_hold};
-    }
+    if (auto target = std::exchange(impl_->sleep_wifi_target, std::nullopt);
+        target && impl_->card_available && impl_->wifi_enabled() && !impl_->usb_prepared && !impl_->portal_live)
+        impl_->start_wifi(WifiOperation::Kind::Connect, std::move(*target), impl_->manual_hold);
 }
 bool ReaderApp::prepare_sleep() {
     if (impl_->power_menu_wait) return false;
@@ -829,7 +840,7 @@ bool ReaderApp::prepare_sleep() {
     impl_->clear_body_cache();
     impl_->clear_prefetch();
     impl_->release_counting();
-    if (impl_->settings.sleep_screen == "custom" && !impl_->custom_sleep_attempted) {
+    if (impl_->card_available && impl_->settings.sleep_screen == "custom" && !impl_->custom_sleep_attempted) {
         impl_->covers.clear(); impl_->make_room_for_cold_image();
         impl_->prepare_custom_sleep(true);
         if (impl_->counting_job) {
@@ -880,7 +891,7 @@ void ReaderApp::wake(bool slept) {
     else cancel_sleep();
     if (impl_->sleep_onboarding) {
         impl_->draw_onboarding(); impl_->overlay(true);
-    } else if (impl_->sleep_origin == Impl::Origin::Reading && impl_->has_book()) {
+    } else if (impl_->card_available && impl_->sleep_origin == Impl::Origin::Reading && impl_->has_book()) {
         if (impl_->async_content) { impl_->statistics_resume_open = true; impl_->open(impl_->book_path); }
         else impl_->recover_body();
     } else {
@@ -888,11 +899,20 @@ void ReaderApp::wake(bool slept) {
     }
 }
 void ReaderApp::card_unavailable(CardIssue issue) {
+    const bool had_card = std::exchange(impl_->card_available, false);
     impl_->pause_statistics();
     impl_->retire_statistics_mount();
     stop_wifi();
     impl_->power_return_canvas.reset(); impl_->power_request = {};
+    if (const auto frame = std::exchange(impl_->pending, std::nullopt)) {
+        if (const auto result = impl_->display.finish(frame->token, false)) impl_->session.presented(*result);
+        impl_->deferred = nullptr;
+    }
+    impl_->discard_unstarted_saves();
     invalidate_identity_cache();
+    impl_->sleep_cover_image.reset();
+    impl_->custom_sleep_image.reset();
+    impl_->custom_rotation_name.clear();
     impl_->release_author_fonts();
     impl_->clear_body_cache();
     impl_->clear_prefetch();
@@ -903,8 +923,9 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     impl_->covers.clear();
     impl_->entries.clear();
     impl_->library_resume_omitted = false;
-    const bool unsaved = impl_->card_available && impl_->session.needs_save();
-    impl_->card_available = false;
+    const bool unsaved = had_card && impl_->session.needs_save();
+    impl_->save_error_pending = false;
+    impl_->bookmark_error.clear();
     impl_->library_font.close();
     impl_->library_uses_body = false; impl_->library_font_path.clear();
     impl_->ui.open_fallback();
@@ -920,7 +941,7 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     }
 }
 bool ReaderApp::save_due() const {
-    return !impl_->portal_live && impl_->view != View::PowerMenu && impl_->view != View::PowerOff &&
+    return impl_->card_available && !impl_->portal_live && impl_->view != View::PowerMenu && impl_->view != View::PowerOff &&
            !impl_->usb_prepared && !impl_->display.busy() && (impl_->session.needs_save() ||
            (impl_->async_content && !impl_->recent_save_failed && impl_->session.visible_record() && impl_->last_recorded != impl_->book_path)) &&
            !impl_->save_failed && !impl_->save_job;

@@ -1,0 +1,94 @@
+--- a/src/output_common/render_context.h
++++ b/src/output_common/render_context.h
+@@ -55,7 +55,7 @@
+
+     const EpdWaveform* waveform;
+     enum EpdDrawMode mode;
+-    enum EpdDrawError error;
++    _Atomic enum EpdDrawError error;
+
+     // Reset before an update; ISR counters are read only after the renderer has stopped.
+     atomic_uint invalid_line_threads;
+--- a/src/output_lcd/render_lcd.c
++++ b/src/output_lcd/render_lcd.c
+@@ -37,7 +37,7 @@
+     int thread = ctx->line_threads[ctx->lines_consumed];
+     if (thread >= NUM_RENDER_THREADS) {
+         atomic_fetch_add_explicit(&ctx->invalid_line_threads, 1, memory_order_relaxed);
+-        ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
++        atomic_fetch_or_explicit(&ctx->error, EPD_DRAW_EMPTY_LINE_QUEUE, memory_order_relaxed);
+         memset(buf, 0x00, ctx->display_width / 4);
+         ctx->lines_consumed += 1;
+         return pdFALSE;
+@@ -52,7 +52,7 @@
+         int unset = -1;
+         atomic_compare_exchange_strong_explicit(&ctx->first_empty_line, &unset,
+             ctx->lines_consumed, memory_order_relaxed, memory_order_relaxed);
+-        ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
++        atomic_fetch_or_explicit(&ctx->error, EPD_DRAW_EMPTY_LINE_QUEUE, memory_order_relaxed);
+         memset(buf, 0x00, ctx->display_width / 4);
+     }
+
+@@ -72,7 +72,7 @@
+     // Release producers if scan ends before consumption; never carry stale lines into the next phase.
+     if (ctx->lines_consumed < ctx->lines_total) {
+         atomic_fetch_add_explicit(&ctx->short_scans, 1, memory_order_relaxed);
+-        ctx->error |= EPD_DRAW_EMPTY_LINE_QUEUE;
++        atomic_fetch_or_explicit(&ctx->error, EPD_DRAW_EMPTY_LINE_QUEUE, memory_order_relaxed);
+     }
+
+     BaseType_t task_awoken = pdFALSE;
+@@ -109,7 +109,7 @@
+
+         // DMA 回调和生产者均已停止后再清队列，由调用方执行欠载恢复。
+         // Reset only after DMA callbacks and producers stop; let the caller recover from underrun.
+-        if (ctx->error) {
++        if (atomic_load_explicit(&ctx->error, memory_order_relaxed)) {
+             for (int i = 0; i < NUM_RENDER_THREADS; i++) {
+                 lq_reset(&ctx->line_queues[i]);
+             }
+@@ -226,7 +226,7 @@
+
+     // 另一生产者可能已启动并报告欠载；不得再次启动同一帧。
+     // The other producer may have started and underrun already; never start the frame twice.
+-    if (ctx->error) return;
++    if (atomic_load_explicit(&ctx->error, memory_order_relaxed)) return;
+
+     // line must be able to hold 2-pixel-per-byte or 1-pixel-per-byte data
+     memset(input_line, 0x00, ctx->display_width);
+@@ -236,7 +236,7 @@
+     const uint8_t* ptr_start;
+     get_buffer_params(ctx, &bytes_per_line, &ptr_start, &min_y, &max_y, &_ppB);
+
+-    assert(area.width == ctx->display_width && area.x == 0 && !ctx->error);
++    assert(area.width == ctx->display_width && area.x == 0 && _ppB > 0);
+
+     // index of the line that triggers the frame output when processed
+     int trigger_line = int_min(s_prefill_lines, max_y - min_y);
+@@ -255,11 +255,8 @@
+             || (ctx->drawn_lines != NULL && !ctx->drawn_lines[l - area.y])) {
+             uint8_t* buf = NULL;
+             while (buf == NULL) {
+-                // break in case of errors
+-                if (ctx->error & EPD_DRAW_EMPTY_LINE_QUEUE) {
+-                    lq_reset(lq);
++                if (atomic_load_explicit(&ctx->error, memory_order_relaxed) & EPD_DRAW_EMPTY_LINE_QUEUE)
+                     return;
+-                };
+
+                 buf = lq_current(lq);
+             }
+@@ -277,11 +274,8 @@
+
+         uint8_t* buf = NULL;
+         while (buf == NULL) {
+-            // break in case of errors
+-                if (ctx->error & EPD_DRAW_EMPTY_LINE_QUEUE) {
+-                    lq_reset(lq);
+-                    return;
+-                };
++            if (atomic_load_explicit(&ctx->error, memory_order_relaxed) & EPD_DRAW_EMPTY_LINE_QUEUE)
++                return;
+
+             buf = lq_current(lq);
+         }

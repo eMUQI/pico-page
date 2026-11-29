@@ -1,3 +1,4 @@
+#include "panel_power.h"
 #include "sleep_io.h"
 #include "read_pico_board.h"
 #include "driver/gpio.h"
@@ -8,6 +9,7 @@
 #include <vector>
 
 using pico_page::platform::SleepIo;
+using pico_page::platform::PanelPower;
 namespace {
 constexpr int injected_error = 7;
 void* const device = reinterpret_cast<void*>(1);
@@ -39,6 +41,27 @@ int gpio_step(int phase, int pin) {
     assert(pin != 41 && pin != 43 && pin != 39 && pin != 40);
     gpio_pins[phase].insert(pin);
     return step("gpio" + std::to_string(phase));
+}
+
+void check_panel_shutdown_recovery() {
+    PanelPower power;
+    assert(power.off() && !power.shutdown_due(10'000'000));
+    power.power_requested();
+    power.frame_presented(100);
+    assert(!power.off() && !power.shutdown_due(8'000'099));
+    assert(power.shutdown_due(8'000'100));
+    for (const auto now_us : {9'000'000, 11'000'000}) {
+        power.shutdown_attempted(false, now_us);
+        assert(!power.off() && power.shutdown_unconfirmed());
+        assert(!power.shutdown_due(now_us + 999'999) && power.shutdown_due(now_us + 1'000'000));
+    }
+    power.shutdown_attempted(false, 13'000'000);
+    assert(power.shutdown_unconfirmed() && !power.shutdown_due(20'000'000));
+    power.shutdown_attempted(true, 20'000'000);
+    assert(power.off() && !power.shutdown_unconfirmed() && !power.shutdown_due(21'000'000));
+    power.power_requested();
+    power.shutdown_attempted(false, 22'000'000);
+    assert(power.shutdown_unconfirmed() && power.shutdown_due(23'000'000));
 }
 }
 bool read_pico_rails_on() { return rails_on; }
@@ -98,6 +121,7 @@ esp_err_t gpio_sleep_set_pull_mode(gpio_num_t pin, int value) {
 esp_err_t gpio_sleep_sel_en(gpio_num_t pin) { return gpio_step(2, pin); }
 
 int main() {
+    check_panel_shutdown_recovery();
     const std::set<int> expected_pins{3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,21,38,45,46,47,48};
     for (const bool host_off : {false, true}) {
         reset(); SleepIo io;

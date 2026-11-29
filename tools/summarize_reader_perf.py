@@ -31,6 +31,11 @@ def summarize(paths):
                     if field in fields:
                         name = "frame_complete" if field in ("complete", "save") else f"panel_{field}"
                         samples[name].append(int(fields[field]))
+            elif "pico_ota_perf: frame " in line and fields.get("ok") == "1":
+                for field in ("wait", "present", "copy", "power", "draw"):
+                    microseconds = fields.get(f"{field}_us")
+                    if microseconds is not None:
+                        samples[f"driver/{field}"].append(int(microseconds) / 1000)
             elif "reader_perf:" in line:
                 stage = re.search(r"stage=([a-z_]+) us=(\d+)", line)
                 if stage:

@@ -38,9 +38,12 @@ ESP-IDF 锁为 v6.1，完整提交见 `firmware/board/esp-idf-revision.txt`。ID
 |---|---|---|---|
 | `read-pico-sd-release.patch` | `read_pico_sd.c` | 新增 `read_pico_sd_release()`：调用方关闭全部文件后卸载并释放卡，返回卸载错误；卸载失败时保持挂载状态 | Apache-2.0 |
 | `read-pico-sd-busy.patch` | `read_pico_sd.c` | 在 `state_lock` 内暴露探卡、挂载或卸载是否进行中；浅睡在忙时拒绝交接。不代表应用文件工作已停止 | Apache-2.0 |
+| `read-pico-sd-detect.patch` | `read_pico_board.c`、`read_pico_sd.c` | 卡检测读取错误保留最近一次有效的挂载快照，只有确认移除才锁存介质失效；无有效检测结果时不开始探卡或格式化 | Apache-2.0 |
 | `read-pico-rtc-response.patch` | `read_pico_pmu.c` | 每次 `TIME_GET` 先清除 `time_ok`，只有恰为 8 字节的成功响应才更新快照，否则返回 `ESP_ERR_INVALID_RESPONSE`，避免旧快照或长度不足的响应被当作有效时间 | Apache-2.0 |
 | `read-pico-touch-reset-selftest.patch` | `read_pico_board.c` | 扩展器自检改为翻转 MODE、保持 TP_RST 为高，避免在正式复位前额外复位触摸控制器；SY_EN、VCOM_EN 保持低，正式复位时序不变 | Apache-2.0 |
+| `sy7636a-power-off.patch`、`read-pico-panel-power-off.patch` | `sy7636a.c`、`read_pico_board.c` | 面板关电仍依次尝试各步骤并保留放电等待。板级入口返回驱动错误，成功后才清除面板上电标记 | Apache-2.0 |
 | `epdiy-underrun-diagnostics.patch` | epdiy 渲染 | 欠载分支增加原子计数与行号，区分无效生产者、空队列和扫描未消费完；新增 `epd_clear_checked()` 返回清屏扫描的累计错误 | LGPL-3.0-or-later |
+| `epdiy-underrun-ownership.patch` | epdiy LCD 输出 | 供数任务读取原子错误位并在欠载后退出；扫描完成且两个供数任务交还队列之后，由显示所有者统一清理 | LGPL-3.0-or-later |
 | `epdiy-row-phases.patch` | epdiy 渲染 | 逐行相位查找表的借用接口，用于水波纹翻页；关闭时原查找路径不变 | LGPL-3.0-or-later |
 | `epdiy-phase-spans.patch` | epdiy 渲染 | 按列段为每行相位减去延迟，用于斜掠翻页；借用缓冲在绘制返回前不可修改 | LGPL-3.0-or-later |
 | `epdiy-scheduled-phases.patch` | epdiy 渲染 | 翻页效果的一次扫描事务内逐拍准备行相位；每拍供数汇合后更新借用缓冲，失败退出时关闭扫描并释放借用 | LGPL-3.0-or-later |
