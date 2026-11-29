@@ -706,6 +706,26 @@ void details_statistics_summary(const fs::path& root, const fs::path& fixtures, 
 
     ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
     open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.press(Input::K2);
+    assert(device.app.pending_frame() && device.app.pending_frame()->refresh == RefreshIntent::FullClean);
+    device.settle();
+    finish_summary();
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+
+    device.tap(50, 52);
+    open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.press(Input::TouchCenter, 342, 815);
+    assert(device.app.view() == View::Statistics && device.app.content_busy());
+    assert(device.app.prepare_frame());
+    device.app.complete_frame(true);
+    device.press(Input::TouchCenter, 50, 52);
+    assert(device.app.view() == View::BookDetails);
+    device.settle();
     finish_summary();
     check_details_statistics_value(device, U"3 分钟 ›", 1);
 

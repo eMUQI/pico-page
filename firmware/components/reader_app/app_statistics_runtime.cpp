@@ -252,6 +252,7 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         if (okay && view == View::BookDetails && work.request == detail_generation && work.source &&
             work.source->path == detail_path && work.source->content_id == detail_metadata.book_id) {
             detail_statistics_ms = work.detail_total_ms;
+            detail_statistics_due = false;
             detail_statistics_redraw = true;
         }
         return;
