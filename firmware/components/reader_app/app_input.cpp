@@ -947,9 +947,9 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     case IntervalLess:
     case IntervalMore: {
         auto &interval = draft.refresh_preset == "fast" ? draft.fast_full_refresh_pages : draft.balanced_full_refresh_pages;
-        const int next_interval = std::clamp(interval + (id == IntervalMore ? 1 : -1), 0, 30);
-        if (next_interval == interval) return;
-        interval = next_interval;
+        constexpr int interval_count = 31;
+        const int step = id == IntervalMore ? 1 : -1;
+        interval = (interval + step + interval_count) % interval_count;
         draw_interval();
         break;
     }
