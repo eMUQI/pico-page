@@ -756,11 +756,16 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool bookmark_drain_failed = false;
     std::string bookmark_drain_message;
     std::string bookmark_error;
+    void wait_for_foreground() {
+        if (!foreground_job || !foreground_job->started()) return;
+        foreground_job->resume();
+        foreground_job->wait();
+    }
     void drain_bookmark() {
         if (!bookmark_job) return;
         if (!bookmark_job->started()) {
             stop_covers(); clear_prefetch(); stop_counting_job();
-            if (foreground_job && foreground_job->started()) foreground_job->wait();
+            wait_for_foreground();
             if (save_job && save_job->started()) { save_job->wait(); poll_save(); }
             poll_bookmark(false);
         }
@@ -806,7 +811,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     const char *return_label(Origin origin) const {
         if (view == View::Error && error_onboarding_help) return tr("返回使用说明");
         switch (origin) {
-        case Origin::Reading: return tr("恢复阅读");
+        case Origin::Reading: return card_available ? tr("恢复阅读") : tr("返回书库");
         case Origin::Library: return tr("返回书库");
         case Origin::Settings: return tr("返回设置");
         }
@@ -1144,7 +1149,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sleep_waiting_for_cover = false;
     std::unique_ptr<graphics::Canvas> sleep_cover_image;
     bool sleep_screen_shows_book() const {
-        return has_book() && (sleep_origin == Origin::Reading || settings.sleep_screen != "cover");
+        return card_available && has_book() && (sleep_origin == Origin::Reading || settings.sleep_screen != "cover");
     }
     void prepare_sleep_cover() {
         if (counting_job) return;
@@ -1184,15 +1189,29 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::optional<SaveRequest> saving_request;
     bool save_error_pending = false, recent_save_failed = false;
     void poll_save();
+    void discard_unstarted_saves() {
+        if (save_job && !save_job->started()) {
+            if (saving_request) session.saved(*saving_request, false);
+            saving_request.reset();
+            save_job.reset();
+        }
+        if (bookmark_job && !bookmark_job->started()) {
+            finish_bookmark(false);
+            bookmark_drain_failed = true;
+            bookmark_drain_message = message;
+        }
+        pending_position.reset();
+    }
     void drain_save() {
         drain_bookmark();
         if (!save_job) return;
         stop_covers(); clear_prefetch(); stop_counting_job();
-        if (foreground_job && foreground_job->started()) foreground_job->wait();
+        wait_for_foreground();
         poll_save();
         if (save_job) { save_job->wait(); poll_save(); }
     }
     void schedule_save() {
+        if (!card_available) return;
         if (!async_content) { if (!persist()) error(message); return; }
         if (save_job) return;
         if (cover_job) {
@@ -1204,7 +1223,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (!saving_request && (!session.visible_record() || last_recorded == book_path || recent_save_failed)) return;
         ContentJob::Request request;
         request.kind = ContentJob::Kind::SaveProgress; request.root = root; request.relative_path = book_path;
-        request.record = saving_request ? saving_request->record : *session.visible_record(); request.save_last_book = !recent_save_failed && last_recorded != book_path;
+        request.record = saving_request ? saving_request->record : *session.visible_record();
+        if (!saving_request) request.progress_save_policy = ProgressSavePolicy::ReuseConfirmed;
+        request.save_last_book = !recent_save_failed && last_recorded != book_path;
         save_job = std::make_unique<ContentJob>(std::move(request));
         if (counting_job) counting_job->cancel();
         poll_save();
@@ -1214,6 +1235,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         save_error_pending = false;
         const bool bookmark_stored = !std::exchange(bookmark_drain_failed, false);
         if (!bookmark_stored) message = bookmark_drain_message;
+        if (!card_available) return !session.needs_save() && bookmark_stored;
         auto request = session.request_save();
         if (!request)
             return !session.needs_save() && bookmark_stored;
@@ -1847,6 +1869,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         return true;
     }
     bool recover_body() {
+        if (!card_available) {
+            draw_library(); overlay();
+            return false;
+        }
         const auto record = session.visible_record() ? session.visible_record() : session.saved_record();
         std::uint32_t position;
         if (async_content && record && (author_fonts_released || !chapter.offset_for(record->anchor, position)))
@@ -2058,7 +2084,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return true;
     }
     void save_pages() {
-        if (async_content || !pages_dirty || pages_name.empty() || pages_cache_disabled) return;
+        if (!card_available || async_content || !pages_dirty || pages_name.empty() || pages_cache_disabled) return;
         if (!write_page_cache(store, pages_name, pages_header, chapter_pages, counted)) pages_cache_disabled = true;
         pages_dirty = false;
     }

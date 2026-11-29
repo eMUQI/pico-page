@@ -264,6 +264,16 @@ int main() {
     saved = store.save_progress(book, second);
     assert(saved.record && *saved.record == second);
     assert(store.load_progress(book, first.book_id, first.content_revision).record->local_revision == second.local_revision);
+    const auto progress_backup = progress.string() + ".bak";
+    const auto second_bytes = get(progress);
+    constexpr auto reuse_confirmed = ProgressSavePolicy::ReuseConfirmed;
+    assert(store.save_progress(book, second, reuse_confirmed).record);
+    assert(get(progress) == second_bytes && get(progress_backup) == first_bytes);
+    fs::remove(progress_backup);
+    assert(store.save_progress(book, second, reuse_confirmed).record && get(progress_backup) == second_bytes);
+    put(progress_backup, "{partial");
+    assert(store.save_progress(book, second, reuse_confirmed).record && get(progress_backup) == second_bytes);
+    put(progress_backup, first_bytes);
     put(progress.string() + ".tmp", first_bytes);
     assert(store.load_progress(book, first.book_id, first.content_revision).record->local_revision == second.local_revision);
 
@@ -272,6 +282,9 @@ int main() {
     assert(loaded.recovered_backup && loaded.record && *loaded.record == first);
     fs::remove(progress);
     assert(store.load_progress(book, first.book_id, first.content_revision).recovered_backup);
+    assert(store.save_progress(book, first, reuse_confirmed).record);
+    loaded = store.load_progress(book, first.book_id, first.content_revision);
+    assert(!loaded.recovered_backup && loaded.record && *loaded.record == first);
     assert(store.save_progress(book, second).record);
     assert(get(progress.string() + ".bak") == first_bytes);
     put(progress, "{partial");

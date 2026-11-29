@@ -9,6 +9,7 @@
 
 #include "pico_page/platform.h"
 #include "display_geometry.h"
+#include "panel_power.h"
 #include "touch_moves.h"
 #include "pico_page/power_key.h"
 #include "pico_page/changed_pixels_waveform.h"
@@ -49,7 +50,6 @@ namespace {
 constexpr char tag[] = "pico_platform";
 constexpr int key_area_top = 1300;
 constexpr int key_pitch = 160;
-constexpr std::int64_t rails_idle_us = 8'000'000;
 TaskHandle_t owner = nullptr;
 bool attempted = false;
 bool ready = false;
@@ -62,7 +62,7 @@ bool suppress_power = true;
 bool pending_power_long = false;
 PowerKey power_key;
 int panel_vcom = 0;
-std::int64_t rails_deadline = 0;
+PanelPower panel_power;
 std::int64_t last_pmu_poll = 0;
 std::int64_t last_card_poll = 0;
 std::int64_t power_ignore_until = 0;
@@ -184,6 +184,21 @@ bool restore_sleep_io(std::string& error) {
     return restored;
 }
 
+bool finish_panel_shutdown(std::string& error) {
+    if (panel_power.off()) return true;
+    const auto result = read_pico_epd_power_off();
+    panel_power.shutdown_attempted(result == ESP_OK, esp_timer_get_time());
+    if (result == ESP_OK) return true;
+    baseline_valid = false;
+    return failure(error, "Panel shutdown", result);
+}
+
+void shutdown_panel_if_due(std::int64_t now_us) {
+    if (!panel_power.shutdown_due(now_us)) return;
+    std::string error;
+    finish_panel_shutdown(error);
+}
+
 bool suspend_sleep_io_locked(bool host_off, std::string& error) {
     if (!restore_sleep_io_locked(error)) return false;
     suppress_touch = true;
@@ -196,21 +211,24 @@ bool suspend_sleep_io_locked(bool host_off, std::string& error) {
     return false;
 }
 
-void copy_portrait(const std::uint8_t* packed) {
+// Xtensa GCC 15 spills registers in the pixel loop when this function is inlined into present().
+[[gnu::noinline]] void copy_portrait(const std::uint8_t* packed) {
     constexpr int source_stride = width / 2;
     constexpr int native_stride = height / 2;
     constexpr int band = 64;
+    static_assert(width % 2 == 0 && height % 2 == 0 && band % 2 == 0);
+    auto* const output = display.front_fb;
     for (int first = 0; first < width; first += band) {
         const int last = std::min(first + band, width);
         for (int y = 0; y < height; y += 2) {
             const auto* low_row = packed + y * source_stride;
             const auto* high_row = low_row + source_stride;
-            for (int x = first; x < last; ++x) {
-                const int shift = (x & 1) * 4;
-                const auto low = (low_row[x / 2] >> shift) & 15;
-                const auto high = (high_row[x / 2] >> shift) & 15;
-                display.front_fb[(width - 1 - x) * native_stride + y / 2] =
-                    static_cast<std::uint8_t>(low | (high << 4));
+            for (int column = first / 2; column < last / 2; ++column) {
+                const auto low = low_row[column];
+                const auto high = high_row[column];
+                auto* target = output + (width - 1 - 2 * column) * native_stride + y / 2;
+                target[0] = static_cast<std::uint8_t>((low & 0x0f) | (high << 4));
+                target[-native_stride] = static_cast<std::uint8_t>((low >> 4) | (high & 0xf0));
             }
         }
     }
@@ -220,9 +238,10 @@ void observe_card() {
     read_pico_sd_info_t info{};
     const auto result = read_pico_sd_get_info(&info);
     mounted = result == ESP_OK && info.mounted;
-    card_issue = mounted ? pico_page::CardIssue::Removed : !info.present ? pico_page::CardIssue::NotInserted :
+    const bool confirmed_absent = info.detect_error == ESP_OK && !info.present;
+    card_issue = mounted ? pico_page::CardIssue::Removed : confirmed_absent ? pico_page::CardIssue::NotInserted :
         info.needs_format ? pico_page::CardIssue::NoFilesystem : pico_page::CardIssue::Unreadable;
-    mount_error = mounted ? "" : !info.present ? "TF card not inserted" :
+    mount_error = mounted ? "" : confirmed_absent ? "TF card not inserted" :
         std::string("TF card unavailable: ") + esp_err_to_name(result);
 }
 
@@ -584,17 +603,28 @@ pico_page::CardIssue card_start_issue() { return card_issue; }
 const std::string& card_error() { return mount_error; }
 Battery battery() { return battery_state; }
 
+bool shutdown_panel(std::string& error) {
+    error.clear();
+    return on_owner(error) && restore_sleep_io(error) && finish_panel_shutdown(error);
+}
+
 bool finish_power(std::string& error) {
     error.clear();
     if (!on_owner(error) || !ready || usb_owns_card) return false;
     if (!restore_sleep_io(error)) return false;
-    epd_poweroff(); rails_deadline = 0;
+    const bool panel_off = finish_panel_shutdown(error);
     if (mounted) {
         const auto result = read_pico_sd_release();
-        if (result != ESP_OK) return failure(error, "SD release", result);
+        if (result != ESP_OK) {
+            std::string release_error;
+            failure(release_error, "SD release", result);
+            if (!error.empty()) error += "; ";
+            error += release_error;
+            return false;
+        }
         mounted = false;
     }
-    return true;
+    return panel_off;
 }
 void persist_clock() {
     if (ready && owner == xTaskGetCurrentTaskHandle()) rtc_clock::persist();
@@ -604,6 +634,7 @@ std::int64_t take_clock_sync() { return rtc_clock::take_synchronized_at(); }
 bool power_off(std::string& error) {
     error.clear();
     if (!on_owner(error) || !ready || usb_owns_card) return false;
+    if (panel_power.shutdown_unconfirmed() && !shutdown_panel(error)) return false;
     const auto* snapshot = read_pico_pmu_get();
     if (!snapshot->identity_ok || !(snapshot->caps & PMU_CAP_HOST_EN_CONTROL))
         return failure(error, "PMU power-off unavailable", ESP_ERR_NOT_SUPPORTED);
@@ -670,6 +701,7 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
         baseline_valid = false;
         return false;
     }
+    if (panel_power.shutdown_unconfirmed() && !finish_panel_shutdown(error)) return false;
     const bool clear = full_clean || !baseline_valid;
     set_performance(true);
     const auto started = esp_timer_get_time();
@@ -689,6 +721,7 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
     }
     read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
     epd_lcd_set_prefill_lines(32);
+    panel_power.power_requested();
     epd_poweron();
     sy7636a_status_t status{};
     const bool powered = panel_status(status, error);
@@ -696,8 +729,8 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
     timing = {copied - started, drawing - copied, 0};
     if (!powered) {
         baseline_valid = false;
-        epd_poweroff();
-        rails_deadline = 0;
+        std::string shutdown_error;
+        finish_panel_shutdown(shutdown_error);
         return false;
     }
     baseline_valid = false;
@@ -748,12 +781,12 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
             error = "Panel waveform failed: " + std::to_string(static_cast<unsigned>(draw_result));
         }
         if (draw_result & EPD_DRAW_EMPTY_LINE_QUEUE) read_pico_epd_set_pclk(12);
-        epd_poweroff();
-        rails_deadline = 0;
+        std::string shutdown_error;
+        finish_panel_shutdown(shutdown_error);
         return false;
     }
     baseline_valid = true;
-    rails_deadline = esp_timer_get_time() + rails_idle_us;
+    panel_power.frame_presented(esp_timer_get_time());
     return true;
 }
 
@@ -786,10 +819,6 @@ bool poll(Event& event, std::string& error) {
                  sleep_report.first_pmu_error.empty() ? "none" : sleep_report.first_pmu_error.c_str(),
                  sleep_report.result.empty() ? "power key" : sleep_report.result.c_str());
     }
-    if (rails_deadline && now >= rails_deadline) {
-        epd_poweroff();
-        rails_deadline = 0;
-    }
     if (!usb_owns_card && now - last_card_poll >= 500'000) {
         last_card_poll = now;
         const bool was_mounted = mounted;
@@ -808,18 +837,23 @@ bool poll(Event& event, std::string& error) {
         bool short_press = false;
         bool wake_press = false;
         bool long_press = false;
-        if (!pmu_events(short_press, wake_press, error, &long_press)) {
-            suppress_touch = true;
-            return false;
-        }
-        if (suppress_power) {
-            if (!(read_pico_pmu_get()->key_state & 1) && now >= power_ignore_until) suppress_power = false;
-        } else if (long_press || short_press) {
+        const bool read = pmu_events(short_press, wake_press, error, &long_press);
+        if (!read) suppress_touch = true;
+        if (!suppress_power && (long_press || short_press)) {
+            if (!read) ESP_LOGW(tag, "PMU poll after acknowledged power event: %s", error.c_str());
+            error.clear();
             system_event(long_press ? EventKind::PowerLong : EventKind::Power, event);
             return true;
         }
+        if (!read) {
+            shutdown_panel_if_due(esp_timer_get_time());
+            return false;
+        }
+        if (suppress_power && !(read_pico_pmu_get()->key_state & 1) && now >= power_ignore_until) suppress_power = false;
     }
-    if (xQueueReceive(touch_events, &event, 0) == pdTRUE) touch_moves.receive(event);
+    if (xQueueReceive(touch_events, &event, 0) == pdTRUE) {
+        touch_moves.receive(event);
+    } else shutdown_panel_if_due(now);
     return true;
 }
 
@@ -842,9 +876,7 @@ bool sleep(std::string& error, bool& entered_sleep) {
         error = "USB storage must stop before sleep";
         return false;
     }
-    if (!restore_sleep_io(error)) return false;
-    epd_poweroff();
-    rails_deadline = 0;
+    if (!shutdown_panel(error)) return false;
     sleep_report = {};
     xSemaphoreTake(touch_lock, portMAX_DELAY);
     if (!suspend_sleep_io_locked(false, error)) {
@@ -865,13 +897,14 @@ bool sleep(std::string& error, bool& entered_sleep) {
         bool short_press = false;
         bool wake_press = false;
         bool long_press = false;
-        if (!pmu_events(short_press, wake_press, error, &long_press)) break;
+        const bool read = pmu_events(short_press, wake_press, error, &long_press);
         if (short_press || wake_press || long_press) {
             pending_power_long = long_press;
             power_key.cancel_sleep_press();
             error = "Sleep cancelled by power key";
             break;
         }
+        if (!read) break;
         bool idle = false;
         if (!wake_lines_idle(irq, idle, error)) break;
         if (idle && !(read_pico_pmu_get()->key_state & 1)) {

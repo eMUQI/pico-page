@@ -3,8 +3,6 @@
 #include <algorithm>
 #include "driver/sdmmc_host.h"
 #include "esp_heap_caps.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "hal/usb_serial_jtag_ll.h"
 #include "read_pico_board.h"
 #include "sdmmc_cmd.h"
@@ -12,14 +10,16 @@
 #include "tinyusb_default_config.h"
 #include <atomic>
 #include <cstring>
-#include <limits>
 #include <optional>
 
 namespace {
+enum class UsbDriverState { Stopped, Running, Unconfirmed };
+enum class MediaReadiness { Ready, Unavailable, DetectError };
+
 sdmmc_card_t card{};
-SemaphoreHandle_t io_lock = nullptr;
 std::atomic<bool> accepting{false}, invalidated{false}, ejected{false};
-bool host_started = false, usb_started = false;
+bool host_started = false;
+UsbDriverState usb_driver = UsbDriverState::Stopped;
 std::uint8_t* sector = nullptr;
 constexpr std::uint32_t sector_bytes = 512;
 
@@ -37,31 +37,36 @@ void restore_usb_console_phy() {
     usb_console_phy.reset();
 }
 
-bool available() {
-    if (!read_pico_sd_present()) invalidated.store(true);
-    return accepting.load() && !invalidated.load() && !ejected.load();
+MediaReadiness check_media() {
+    if (!accepting.load() || invalidated.load() || ejected.load()) return MediaReadiness::Unavailable;
+    bool present = false;
+    if (read_pico_sd_detect(&present) != ESP_OK) return MediaReadiness::DetectError;
+    if (!present) invalidated.store(true);
+    return present && accepting.load() ? MediaReadiness::Ready : MediaReadiness::Unavailable;
+}
+
+void report_media_unavailable(std::uint8_t lun, MediaReadiness readiness) {
+    tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, readiness == MediaReadiness::DetectError ? 0x04 : 0x3a, 0);
 }
 
 int32_t transfer(uint8_t lun, uint32_t lba, uint32_t offset, void* buffer,
                  uint32_t size, bool write) {
-    if (lun || !io_lock || !buffer || size > INT32_MAX) return -1;
+    if (lun || !accepting.load() || !buffer || size > INT32_MAX) return -1;
     const std::uint64_t start = std::uint64_t(lba) * sector_bytes + offset;
     if (!pico_page::usb_block_range(card.csd.capacity, lba, offset, size)) {
         tud_msc_set_sense(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0);
         return -1;
     }
-    if (xSemaphoreTake(io_lock, pdMS_TO_TICKS(5000)) != pdTRUE) return -1;
-    bool ok = available();
+    auto readiness = check_media();
     auto* bytes = static_cast<std::uint8_t*>(buffer);
     std::uint32_t done = 0;
     // USB transfers may begin or end within a sector; preserve all other bytes.
-    while (ok && done < size) {
+    while (readiness == MediaReadiness::Ready && done < size) {
         const auto position = start + done;
         const auto block = static_cast<std::uint32_t>(position / sector_bytes);
         const auto within = static_cast<std::uint32_t>(position % sector_bytes);
         const auto count = std::min(size - done, sector_bytes - within);
-        ok = available();
-        if (!ok) break;
+        bool ok = true;
         if (!write || within || count != sector_bytes)
             ok = sdmmc_read_sectors(&card, sector, block, 1) == ESP_OK;
         if (ok && write) {
@@ -70,12 +75,16 @@ int32_t transfer(uint8_t lun, uint32_t lba, uint32_t offset, void* buffer,
         } else if (ok) {
             std::memcpy(bytes + done, sector + within, count);
         }
+        if (!ok) {
+            invalidated.store(true);
+            tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, write ? 0x0c : 0x11, 0);
+            return -1;
+        }
         done += count;
+        if (done < size) readiness = check_media();
     }
-    if (!ok) invalidated.store(true);
-    xSemaphoreGive(io_lock);
-    if (!ok) {
-        tud_msc_set_sense(lun, SCSI_SENSE_MEDIUM_ERROR, write ? 0x0c : 0x11, 0);
+    if (readiness != MediaReadiness::Ready) {
+        report_media_unavailable(lun, readiness);
         return -1;
     }
     return static_cast<int32_t>(size);
@@ -85,11 +94,13 @@ int32_t transfer(uint8_t lun, uint32_t lba, uint32_t offset, void* buffer,
 namespace pico_page::platform {
 bool start_usb_storage(std::string& error) {
     error.clear();
-    if (host_started || usb_started) { error = "USB storage already initialized"; return false; }
+    if (host_started || usb_driver != UsbDriverState::Stopped || sector) {
+        error = "USB storage already initialized";
+        return false;
+    }
     if (!release_card_for_usb(error)) return false;
-    io_lock = xSemaphoreCreateMutex();
     sector = static_cast<std::uint8_t*>(heap_caps_malloc(sector_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (!io_lock || !sector) { error = "USB storage allocation failed"; return false; }
+    if (!sector) { error = "USB storage allocation failed"; return false; }
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
     // Pins and 1-bit bus match the pinned Read Pico BSP.
@@ -113,32 +124,26 @@ bool start_usb_storage(std::string& error) {
         usb_serial_jtag_ll_phy_is_pad_enabled(), bool(USB_SERIAL_JTAG.conf0.phy_sel),
         bool(RTCCNTL.usb_conf.sw_hw_usb_phy_sel), bool(RTCCNTL.usb_conf.sw_usb_phy_sel)};
     result = tinyusb_driver_install(&config);
-    usb_started = result == ESP_OK;
-    if (!usb_started) {
-        accepting.store(false);
-        error = esp_err_to_name(result);
-        // TinyUSB timeout and invalid-state errors do not confirm that its task has stopped.
-        if (result == ESP_ERR_TIMEOUT || result == ESP_ERR_INVALID_STATE || tud_inited()) usb_console_phy.reset();
-        else restore_usb_console_phy();
+    if (result == ESP_OK) {
+        usb_driver = UsbDriverState::Running;
+        return true;
     }
-    return usb_started;
+    accepting.store(false);
+    error = esp_err_to_name(result);
+    if (result == ESP_ERR_TIMEOUT || result == ESP_ERR_INVALID_STATE || tud_inited())
+        usb_driver = UsbDriverState::Unconfirmed;
+    else restore_usb_console_phy();
+    return false;
 }
 
 bool stop_usb_storage(std::string& error) {
     error.clear();
     accepting.store(false);
-    if (io_lock) {
-        if (xSemaphoreTake(io_lock, pdMS_TO_TICKS(5000)) != pdTRUE) {
-            error = "USB storage I/O still busy";
-            return false;
-        }
-        xSemaphoreGive(io_lock);
-    }
-    if (usb_started) {
-        tud_disconnect();
+    if (usb_driver != UsbDriverState::Stopped) {
+        usb_driver = UsbDriverState::Unconfirmed;
         const auto result = tinyusb_driver_uninstall();
         if (result != ESP_OK) { error = esp_err_to_name(result); return false; }
-        usb_started = false;
+        usb_driver = UsbDriverState::Stopped;
         restore_usb_console_phy();
     }
     if (host_started) {
@@ -146,7 +151,6 @@ bool stop_usb_storage(std::string& error) {
         if (result != ESP_OK) { error = esp_err_to_name(result); return false; }
         host_started = false;
     }
-    if (io_lock) { vSemaphoreDelete(io_lock); io_lock = nullptr; }
     heap_caps_free(sector); sector = nullptr;
     return true;
 }
@@ -161,15 +165,17 @@ void tud_msc_inquiry_cb(uint8_t, uint8_t vendor[8], uint8_t product[16], uint8_t
     std::memcpy(revision, "1.0 ", 4);
 }
 bool tud_msc_test_unit_ready_cb(uint8_t lun) {
-    if (!lun && available()) return true;
-    tud_msc_set_sense(lun, SCSI_SENSE_NOT_READY, 0x3a, 0);
+    const auto readiness = lun ? MediaReadiness::Unavailable : check_media();
+    if (readiness == MediaReadiness::Ready) return true;
+    report_media_unavailable(lun, readiness);
     return false;
 }
 void tud_msc_capacity_cb(uint8_t, uint32_t* count, uint16_t* size) {
-    *count = card.csd.capacity; *size = sector_bytes;
+    *count = accepting.load() ? card.csd.capacity : 0;
+    *size = sector_bytes;
 }
 bool tud_msc_start_stop_cb(uint8_t lun, uint8_t, bool start, bool load_eject) {
-    if (lun) return false;
+    if (lun || !accepting.load()) return false;
     if (load_eject) ejected.store(!start);
     return true;
 }

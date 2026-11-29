@@ -109,6 +109,9 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
                       <div class="track" role="progressbar" aria-label={client.installProgress} aria-valuemin="0" aria-valuemax="100"><div data-el="bar"></div></div>
                       <p class="keep">{page.keepConnected}</p>
                     </div>
+                    <div data-panel="disconnecting" hidden>
+                      <p class="keep">{page.keepConnected}</p>
+                    </div>
                     <div data-panel="done" hidden>
                       <p class="finished">{page.finished}</p>
                       <p class="after">{page.bootInstructions}</p>
@@ -199,7 +202,7 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
         function show(phase, error = "", diagnostic = "") {
           card.dataset.phase = phase;
           if (phase !== "writing") progress("", 0);
-          el("status").textContent = text[phase];
+          el("status").textContent = phase === "disconnecting" ? text.releasing : text[phase];
           el("error").textContent = error;
           el("error").hidden = !error;
           el("diagnostics").hidden = !diagnostic;
@@ -224,8 +227,8 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
           });
         }
 
-        function showFailure({ title, message, code, diagnostic, status = text.failed }) {
-          show("failed", "", diagnostic);
+        function showFailure({ title, message, code, diagnostic, status = text.failed, notice = "" }) {
+          show("failed", notice, diagnostic);
           el("status").textContent = status;
           el("failure-title").textContent = title;
           el("failure-message").textContent = message;
@@ -284,32 +287,41 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
         }
 
         async function restartAndReleasePort() {
-          let clean = true;
+          let restartRequested = true;
           if (loader?.chip?.CHIP_NAME === "ESP32-S3") {
-            // The restart removes the USB serial port, so closing it afterwards may fail.
-            await restart().then(() => transport.disconnect().catch(() => {}), () => (clean = false));
+            restartRequested = await restart().then(() => true, () => false);
+            if (!restartRequested) await loader.after("hard_reset").catch(() => {});
+          } else if (loader) {
+            restartRequested = await loader.after("hard_reset").then(() => true, () => false);
           }
-          if (!clean || loader?.chip?.CHIP_NAME !== "ESP32-S3") {
-            clean = true;
-            await loader?.after("hard_reset").catch(() => (clean = false));
-            await transport?.disconnect().catch(() => (clean = false));
-          }
-          transport = loader = undefined;
-          return clean;
+          // An ESP32-S3 restart can remove the USB serial port before the browser closes it.
+          const released = !transport || await transport.disconnect().then(
+            () => true, () => transport.device.connected === false,
+          );
+          transport = loader = md5 = undefined;
+          return { restartRequested, released };
+        }
+
+        function releaseNotice({ restartRequested, released }) {
+          return restartRequested && released ? "" : text.releaseNotice;
         }
 
         async function connect(button) {
-          window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "device_connect" }));
-          let port;
-          try {
-            port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
-          } catch {
-            return;
-          }
+          const previousPhase = card.dataset.phase;
+          if (previousPhase !== "idle" && previousPhase !== "failed") return;
+          card.dataset.phase = "connecting";
           const buttonLabel = button.textContent;
           button.disabled = true;
           button.textContent = text.connecting;
+          window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "device_connect" }));
           try {
+            let port;
+            try {
+              port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+            } catch {
+              card.dataset.phase = previousPhase;
+              return;
+            }
             const [{ ESPLoader, Transport }, { default: SparkMD5 }] = await Promise.all([import("esptool-js"), import("spark-md5")]);
             md5 = (image) => SparkMD5.ArrayBuffer.hash(image.slice().buffer);
             transport = new Transport(port, false);
@@ -332,20 +344,20 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
               }
             }
             if (refusal) {
-              await restartAndReleasePort();
-              show("idle", refusal);
+              const notice = releaseNotice(await restartAndReleasePort());
+              show("idle", [refusal, notice].filter(Boolean).join(text.sentenceSpace));
             } else {
               show("connected");
             }
           } catch (error) {
             console.error(error);
-            await restartAndReleasePort();
             showFailure({
               title: text.connectFailed,
               message: text.closeSerial + text.sentenceSpace + text.notErased,
               code: "CONNECT_FAILED",
               diagnostic: diagnosticInfo("CONNECT_FAILED", "connect", error),
               status: text.connectIncomplete,
+              notice: releaseNotice(await restartAndReleasePort()),
             });
           } finally {
             button.disabled = false;
@@ -354,8 +366,9 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
         }
 
         async function install() {
-          window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "install_start" }));
+          if (card.dataset.phase !== "connected" || !el("confirm").checked) return;
           show("writing");
+          window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "install_start" }));
           progress(text.downloading);
           let erasing = false;
           let stage = "request", code = "DOWNLOAD_UNREACHABLE";
@@ -435,7 +448,8 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
               },
             });
             progress(text.restarting);
-            show("done", (await restartAndReleasePort()) ? "" : text.restartNotice);
+            const cleanup = await restartAndReleasePort();
+            show("done", cleanup.restartRequested ? releaseNotice(cleanup) : text.restartNotice);
             window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "install_success" }));
           } catch (error) {
             window.dispatchEvent(new CustomEvent("pico-page:analytics", { detail: "install_failure" }));
@@ -444,12 +458,12 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
             details[text.eraseStarted] = erasing ? text.yes : text.no;
             const diagnostic = diagnosticInfo(code, stage, error, details);
             progress(text.releasing);
-            await restartAndReleasePort();
             showFailure({
               title: erasing ? text.failed : title,
               message: erasing ? text.retryFlash : failure + text.sentenceSpace + text.notErased,
               code, diagnostic,
               status: erasing ? text.failed : stage === "verify" ? text.verifyIncomplete : text.downloadIncomplete,
+              notice: releaseNotice(await restartAndReleasePort()),
             });
           }
         }
@@ -457,13 +471,17 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
         el("connect").addEventListener("click", () => connect(el("connect")));
         el("retry").addEventListener("click", () => connect(el("retry")));
         el("install").addEventListener("click", install);
-        el("confirm").addEventListener("change", () => (el("install").disabled = !el("confirm").checked));
+        el("confirm").addEventListener("change", () => {
+          el("install").disabled = card.dataset.phase !== "connected" || !el("confirm").checked;
+        });
         el("disconnect").addEventListener("click", async () => {
-          show("idle", (await restartAndReleasePort()) ? "" : text.releaseNotice);
+          if (card.dataset.phase !== "connected") return;
+          show("disconnecting");
+          show("idle", releaseNotice(await restartAndReleasePort()));
         });
         // The flasher stub runs until the device resets. Closing the page cannot reset it.
         addEventListener("beforeunload", (event) => {
-          if (["connected", "writing"].includes(card.dataset.phase)) event.preventDefault();
+          if (["connecting", "connected", "writing", "disconnecting"].includes(card.dataset.phase)) event.preventDefault();
         });
         prechecks.forEach((input) => input.addEventListener("change", updateTracker));
         updateTracker();

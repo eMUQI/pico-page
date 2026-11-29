@@ -972,7 +972,8 @@ bool confirm_firmware() {
 }
 
 void reject_firmware() {
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+    const auto result = esp_ota_mark_app_invalid_rollback_and_reboot();
+    ESP_LOGE("pico_network", "Firmware rollback failed: %s", esp_err_to_name(result));
 }
 
 }

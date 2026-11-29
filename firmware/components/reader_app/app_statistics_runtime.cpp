@@ -260,7 +260,7 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
     if (work.kind == StatisticsWork::Kind::Commit) {
         if (work.writer) statistics_writer = work.writer;
         statistics_save_failed = !okay || statistics_lost_on_handoff;
-        if (okay || work.status == StoreStatus::StatisticsCatalogFull) {
+        if (okay || work.status == StoreStatus::StatisticsCatalogFull || work.status == StoreStatus::StatisticsBindingInvalid) {
             for (const auto& record : work.records) {
                 if (okay) statistics_collector.acknowledge(record.id);
                 else statistics_collector.reject(record.id);

@@ -1512,8 +1512,14 @@ static void release_review_test(const fs::path& root, const fs::path& fixtures, 
     ReaderApp app(root.string(), "release-review", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
     driver.tap(300, 620); assert(!app.pending_frame() && app.view() == View::Library);
-    driver.tap(300, 350); assert(app.take_usb_transfer_action() == UsbTransferAction::Start);
+    driver.tap(300, 350);
+    driver.key(Input::K2);
+    assert(app.pending_frame() && app.take_usb_transfer_action() == UsbTransferAction::None);
+    driver.present();
+    assert(app.take_usb_transfer_action() == UsbTransferAction::Start);
+    driver.tap(300, 350);
     driver.tap(300, 790); driver.present(); assert(app.view() == View::Help);
+    assert(app.take_usb_transfer_action() == UsbTransferAction::None);
     driver.tap(60, 50); driver.present(); assert(app.view() == View::Library);
     driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
     driver.tap(300, 1030); driver.present(); assert(app.view() == View::About);
@@ -4792,11 +4798,88 @@ static void quick_jump_without_contents_test(const fs::path& root, const fs::pat
     assert(app.view() == View::Reading && app.saved_record()->anchor == origin);
 }
 
+static void card_removal_during_refresh_test(const fs::path& card, const fs::path& fixtures) {
+    fs::create_directories(card / "Books");
+    fs::copy_file(fixtures / "multi-part.epub", card / "Books/long.epub");
+    use_unified_footer_layout(card);
+    EpubDocument source;
+    Chapter part;
+    std::string detail;
+    assert(source.open((card / "Books/long.epub").string(), detail));
+    assert(source.load_chapter(0, part, detail, ChapterLoad::Reading, 1));
+    Anchor first;
+    std::uint32_t start = 0;
+    while (start < part.text.size() && !part.anchor_at(start, first)) ++start;
+    assert(start < part.text.size());
+    const ReadingRecord seeded{source.metadata().book_id, "epub-native-v1", "fixture", 1, first};
+    FileStore store(card.string());
+    assert(store.save_progress("Books/long.epub", seeded).status == StoreStatus::Ok);
+    ReaderApp app(card.string(), "card-removal", true, true);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/long.epub"); driver.present();
+    const auto saved = app.saved_record();
+    assert(saved && saved->anchor == first);
+
+    for (auto key : {Input::K3, Input::K1}) {
+        driver.key(key);
+        assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Body);
+        assert(app.prepare_frame());
+        app.complete_frame(true);
+    }
+    assert(app.save_due());
+    ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::seconds(3));
+    driver.swipe(false, 300, 900);
+    assert(app.view() == View::Loading && app.content_busy() && !app.pending_frame());
+    app.poll_background();
+    app.save_progress();
+    assert(app.save_busy());
+    driver.key(Input::K2);
+    assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
+    const auto refresh = app.pending_frame()->token;
+    app.prepare_frame();
+    app.card_unavailable(CardIssue::Removed);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds(0));
+    assert(app.view() == View::Error && app.pending_frame() && app.saved_record() == saved);
+    assert(app.pending_frame()->purpose == FramePurpose::Overlay && !(app.pending_frame()->token == refresh));
+    app.complete_frame(false);
+    assert(app.view() == View::Error && !app.pending_frame());
+    driver.refresh();
+    app.save_progress();
+    app.poll_background();
+    assert(!app.save_due() && !app.save_busy() && !app.content_busy());
+    assert(store.load_progress("Books/long.epub", seeded.book_id, seeded.content_revision).record == saved);
+    driver.tap(100, 1120); driver.present();
+    assert(app.view() == View::Library && !app.content_busy());
+
+    const auto custom = card / "CustomSleep";
+    fs::create_directories(custom / "Books");
+    fs::copy_file(fixtures / "multi-part.epub", custom / "Books/long.epub");
+    write(custom / "PicoPage/settings.toml", "schema_version=1\n[power]\nsleep_screen='custom'\n");
+    use_unified_footer_layout(custom);
+    ReaderApp resting(custom.string(), "card-removal-sleep", true, true);
+    Driver rest_driver{resting};
+    assert(resting.initialize()); rest_driver.present();
+    opened(resting, "Books/long.epub"); rest_driver.present();
+    const auto resting_record = resting.saved_record();
+    assert(resting_record && !resting.save_due());
+    resting.card_unavailable(CardIssue::Removed); rest_driver.present();
+    assert(resting.begin_sleep());
+    if (resting.pending_frame()) rest_driver.present();
+    assert(resting.prepare_sleep() && !resting.sleep_pending());
+    rest_driver.present();
+    resting.wake(); rest_driver.present();
+    assert(resting.view() == View::Library && resting.saved_record() == resting_record && !resting.content_busy());
+}
+
 int main(int argc, char** argv) {
     assert(argc == 3 || argc == 4);
     char temporary[] = "/tmp/pico-app-XXXXXX";
     const char* directory = mkdtemp(temporary); assert(directory);
     const fs::path card(directory), fixtures(argv[1]);
+    const bool card_removal_only = argc == 4 && std::string_view(argv[3]) == "card-removal-during-refresh";
+    if (argc == 3 || card_removal_only) card_removal_during_refresh_test(card / "CardRemoval", fixtures);
+    if (card_removal_only) { fs::remove_all(card); return 0; }
     const bool quick_jump_only = argc == 4 && std::string_view(argv[3]) == "quick-chapter-jump";
     if (argc == 3 || quick_jump_only) {
         quick_chapter_jump_test(card / "QuickJumpSync", fixtures, false);
@@ -6213,6 +6296,23 @@ int main(int argc, char** argv) {
                 driver.tap(300, 180); driver.present(); driver.tap(300, 570); driver.present();
             }
         }
+        driver.tap(300, 740); driver.present();
+        const auto before_sleep = app.take_wifi_request();
+        assert(before_sleep && before_sleep->kind == WifiOperation::Kind::Connect);
+        app.complete_wifi(before_sleep->id, {}, ""); driver.present();
+        driver.tap(580, 970); driver.present();
+        const auto last_clock = app.take_wifi_request();
+        assert(last_clock && last_clock->kind == WifiOperation::Kind::Clock);
+        app.complete_wifi(last_clock->id, {}, ""); driver.present();
+        assert(app.begin_sleep());
+        if (app.pending_frame()) driver.present();
+        app.stop_wifi(true);
+        app.cancel_sleep();
+        if (app.pending_frame()) driver.present();
+        const auto failed_restore = app.take_wifi_request();
+        assert(failed_restore && failed_restore->kind == WifiOperation::Kind::Connect);
+        app.complete_wifi(failed_restore->id, {}, "Wi-Fi connection failed"); driver.present();
+        assert(!network::live(failed_restore->cancelled));
         driver.tap(300, 740); driver.present();
         auto manual = app.take_wifi_request();
         assert(manual && manual->kind == WifiOperation::Kind::Connect && !manual->targets.automatic);

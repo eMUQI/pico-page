@@ -14,7 +14,10 @@
 
 namespace pico_page {
 
-enum class StoreStatus { Ok, Missing, Invalid, UnsupportedVersion, IdentityMismatch, IoError, UnsafePath, ExternalChange, Cleared, Cancelled, StatisticsCatalogFull, MirrorIncomplete };
+enum class StoreStatus {
+    Ok, Missing, Invalid, UnsupportedVersion, IdentityMismatch, IoError, UnsafePath, ExternalChange,
+    Cleared, Cancelled, StatisticsCatalogFull, MirrorIncomplete, StatisticsBindingInvalid
+};
 
 struct ProgressResult {
     StoreStatus status = StoreStatus::Missing;
@@ -22,6 +25,8 @@ struct ProgressResult {
     bool recovered_backup = false;
     std::string detail;
 };
+
+enum class ProgressSavePolicy { RequireCommit, ReuseConfirmed };
 
 /** A reader-created position in one book. The anchor uses the progress.json format. */
 struct Bookmark {
@@ -257,6 +262,7 @@ public:
     /** Reads the committed duration for a caller-verified book. Ok sets zero for unbound or cleared history. */
     StoreStatus statistics_total_ms(const StatisticsBookSource& source, std::uint64_t& total_ms,
                                     const std::function<bool()>& stop = {}) const;
+    /** StatisticsBindingInvalid identifies an unusable book-local marker before any records were applied. */
     StoreStatus commit_statistics(std::uint64_t writer, const StatisticsBookSource& source,
                                   const std::vector<StatisticsWrite>& records) const;
     StoreStatus query_statistics(const StatisticsQuery& query, StatisticsReport& report,
@@ -278,9 +284,11 @@ public:
      * Commit a successfully presented record and acknowledge its exact value.
      * On any write, sync, verification or publication error, record is empty.
      * A failure after publication may leave a valid record for the next load.
+     * ReuseConfirmed may skip republishing an already confirmed record with valid main and backup files.
      */
     ProgressResult save_progress(const std::string& book_path,
-                                 const ReadingRecord& record) const;
+                                 const ReadingRecord& record,
+                                 ProgressSavePolicy policy = ProgressSavePolicy::RequireCommit) const;
 
     /**
      * Reads the bookmarks of a book whose identity the caller verified. The slots are read one

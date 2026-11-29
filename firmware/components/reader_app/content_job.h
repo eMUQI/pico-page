@@ -132,6 +132,7 @@ public:
         bool content_cache_write_needed = false;
         std::vector<bool> page_linear;
         std::optional<ReadingRecord> record;
+        ProgressSavePolicy progress_save_policy = ProgressSavePolicy::RequireCommit;
         std::shared_ptr<FileDigest> font_scan;
         std::optional<BookmarkList> bookmark_base;
         std::vector<Bookmark> bookmarks;

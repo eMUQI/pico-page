@@ -819,6 +819,33 @@ void catalog_capacity(const fs::path& root, const fs::path& fixtures, const fs::
     assert(result.total_ms == 6000 && result.book_count == 1);
 }
 
+void invalid_book_binding(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string broken = "Books/broken.txt", healthy = "Books/healthy.txt";
+    for (const auto& path : {broken, healthy}) fs::copy_file(fixtures / "sample.txt", root / path);
+    const auto marker = root / (broken + ".picopage/statistics-id.0");
+    const std::string broken_marker = "invalid binding";
+    fs::create_directories(marker.parent_path());
+    std::ofstream(marker) << broken_marker;
+
+    Device device(root, true);
+    for (const auto& path : {broken, healthy}) {
+        assert(device.app.open_book(path));
+        device.settle();
+        device.clock.milliseconds += 6000;
+        device.tap(342, 500);
+        device.tap(50, 52);
+        assert(device.app.view() == View::Library);
+    }
+    device.open_statistics();
+    const auto written = report(root);
+    assert(written.total_ms == 6000 && written.book_count == 1 && written.books.front().path == healthy);
+    assert(device.app.canvas().pixel(0, 1120) == 1);
+    std::string marker_contents;
+    std::getline(std::ifstream(marker), marker_contents);
+    assert(marker_contents == broken_marker);
+}
+
 void clear_with_failed_mirror(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
     prepare_card(root, font);
     const std::string path = "Books/sample.txt";
@@ -942,6 +969,7 @@ int main(int argc, char** argv) {
     presentation_failure(directory / "failure", fixtures, font);
     image_updates(directory / "images", fixtures, font);
     failed_write_and_remount(directory / "write-failure", fixtures, font);
+    invalid_book_binding(directory / "invalid-book-binding", fixtures, font);
     catalog_capacity(directory / "capacity", fixtures, font);
     clear_with_failed_mirror(directory / "clear-mirror", fixtures, font);
     statistics_pagination(directory / "list-pages", font);

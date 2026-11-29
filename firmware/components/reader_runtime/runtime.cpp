@@ -504,14 +504,25 @@ pico_page::platform::PageWaveform effect_waveform(pico_page::PageEffect effect) 
     }
     return PageWaveform::Gray16;
 }
-bool present(pico_page::ReaderApp &app) {
-    if (!app.pending_frame()) { pico_page::platform::cancel_display(); return true; }
-    if (!pico_page::platform::try_begin_display()) return true;
+enum class Presentation { NoFrame, Deferred, Presented, Failed };
+enum class UsbStartPhase { WaitingForRadio, PreparingFrame, TransferFrame };
+
+struct UsbStart {
+    pico_page::View origin;
+    UsbStartPhase phase = UsbStartPhase::WaitingForRadio;
+    std::optional<pico_page::OperationContext> frame = std::nullopt;
+    std::optional<bool> shown = std::nullopt;
+};
+std::optional<UsbStart> usb_start;
+
+Presentation present(pico_page::ReaderApp &app) {
+    if (!app.pending_frame()) { pico_page::platform::cancel_display(); return Presentation::NoFrame; }
+    if (!pico_page::platform::try_begin_display()) return Presentation::Deferred;
     struct Release {
         ~Release() { pico_page::platform::finish_display(); }
     } release;
     while (app.pending_frame()) {
-        if (!app.prepare_frame()) return true;
+        if (!app.prepare_frame()) return Presentation::Deferred;
         ++presentation_sequence;
         std::string error;
         using pico_page::platform::PageWaveform;
@@ -552,6 +563,7 @@ bool present(pico_page::ReaderApp &app) {
                      static_cast<long long>(frame_timing.copy_us), static_cast<long long>(frame_timing.power_us),
                      static_cast<long long>(frame_timing.draw_us));
         )
+        if (usb_start && usb_start->frame == app.pending_frame()->token) usb_start->shown = okay;
         pico_page::console::frame_completed(*app.pending_frame(), okay);
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const auto completed = esp_timer_get_time();
@@ -568,11 +580,32 @@ bool present(pico_page::ReaderApp &app) {
         if (!okay) {
             ESP_LOGE(tag, "Display transaction failed: %s", error.c_str());
             settled_us = esp_timer_get_time();
-            return false;
+            return Presentation::Failed;
         }
         settled_us = esp_timer_get_time();
     }
-    return true;
+    return Presentation::Presented;
+}
+
+void present_usb_start_frame(pico_page::ReaderApp& app, UsbStartPhase phase) {
+    app.show_usb_transfer(false, "正在准备 USB 文件传输。");
+    const auto view = phase == UsbStartPhase::PreparingFrame ? pico_page::View::Import : pico_page::View::UsbTransfer;
+    if (!app.pending_frame() || app.view() != view) { usb_start.reset(); return; }
+    usb_start->phase = phase;
+    usb_start->frame = app.pending_frame()->token;
+    usb_start->shown.reset();
+    present(app);
+}
+
+void shutdown_panel_for_exit() {
+    std::string error;
+    if (platform::panel_ready() && !platform::shutdown_panel(error))
+        ESP_LOGE(tag, "Panel shutdown: %s", error.c_str());
+}
+
+void reject_startup_firmware() {
+    shutdown_panel_for_exit();
+    platform::reject_firmware();
 }
 }
 void pico_page::runtime::run() {
@@ -582,7 +615,7 @@ void pico_page::runtime::run() {
     const bool unconfirmed = pico_page::platform::firmware_unconfirmed();
     if (!pico_page::platform::initialize(error)) {
         ESP_LOGE(tag, "Board initialization failed: %s", error.c_str());
-        if (unconfirmed) pico_page::platform::reject_firmware();
+        if (unconfirmed) reject_startup_firmware();
         if (pico_page::platform::panel_ready()) {
             pico_page::ReaderApp diagnostic(pico_page::platform::card_mount_path(), "pico-page-diagnostic");
             if (!pico_page::runtime::validate_display_geometry(diagnostic.canvas(), pico_page::platform::display_info(), error)) {
@@ -595,6 +628,8 @@ void pico_page::runtime::run() {
                 present(diagnostic);
             }
         }
+        shutdown_panel_for_exit();
+        pico_page::platform::set_performance(false);
         return;
     }
     std::uint8_t mac[6]{};
@@ -607,17 +642,28 @@ void pico_page::runtime::run() {
     app->set_firmware_layout_supported(pico_page::platform::firmware_layout_supported());
     if (!pico_page::runtime::validate_display_geometry(app->canvas(), pico_page::platform::display_info(), error)) {
         ESP_LOGE(tag, "Display configuration failed: %s", error.c_str());
-        if (unconfirmed) pico_page::platform::reject_firmware();
+        if (unconfirmed) reject_startup_firmware();
         return;
     }
     if (!app->initialize()) {
         ESP_LOGE(tag, "Reader initialization failed");
-        if (unconfirmed) pico_page::platform::reject_firmware();
+        if (unconfirmed) reject_startup_firmware();
         return;
     }
-    const bool first_frame = present(*app);
-    // The bootloader rolls back an unconfirmed image on its next reset.
-    if (unconfirmed && !(first_frame && pico_page::platform::confirm_firmware())) pico_page::platform::reject_firmware();
+    auto first_frame = present(*app);
+    if (unconfirmed) {
+        const auto deadline_us = esp_timer_get_time() + 1'000'000;
+        while (first_frame == Presentation::Deferred && esp_timer_get_time() < deadline_us) {
+            vTaskDelay(1);
+            first_frame = present(*app);
+        }
+        if (first_frame != Presentation::Presented || !pico_page::platform::confirm_firmware()) {
+            if (first_frame != Presentation::Presented) ESP_LOGE(tag, "Firmware startup frame was not presented");
+            reject_startup_firmware();
+            pico_page::platform::set_performance(false);
+            return;
+        }
+    }
     if (!card) {
         app->card_unavailable(pico_page::platform::card_start_issue());
         present(*app);
@@ -635,7 +681,7 @@ void pico_page::runtime::run() {
     bool usb_mode = false;
     bool network_busy = false, sleep_requested = false, physical_suppressed = false;
     pico_page::PowerRequest pending_power;
-    bool pending_usb = false, power_prepared = false;
+    bool power_prepared = false;
     std::shared_ptr<std::atomic_bool> portal_stop;
     std::optional<pico_page::PortalStatus> deferred_portal_failure;
     std::uint64_t input_sequence = 0, physical_sequence = 0, physical_source = 0;
@@ -658,8 +704,10 @@ void pico_page::runtime::run() {
     };
     const auto begin_sleep = [&] {
         if (!app->begin_sleep()) return;
+        usb_start.reset();
+        app->cancel_usb_start();
         sleep_requested = true;
-        if (!present(*app)) {
+        if (present(*app) == Presentation::Failed) {
             app->cancel_sleep();
             sleep_requested = false;
             resume_input.begin();
@@ -670,7 +718,7 @@ void pico_page::runtime::run() {
         if (app->pending_frame()) return false;
         const bool ready = app->prepare_sleep();
         if (!ready && app->sleep_pending()) return false;
-        if (ready && present(*app)) {
+        if (ready && present(*app) != Presentation::Failed) {
             const bool polled = pico_page::platform::poll(sleep_input, error);
             if (!polled) ESP_LOGW(tag, "Sleep input check failed: %s", error.c_str());
             if (pico_page::input::SleepInput::ignores(sleep_input.kind)) sleep_input = {};
@@ -709,7 +757,8 @@ void pico_page::runtime::run() {
         app->set_battery(battery.valid ? std::optional<int>(battery.percent) : std::nullopt, battery.charging,
             !sleep_requested && !resume_input.active() && !physical_source &&
             !pico_page::platform::input_waiting_before(std::numeric_limits<std::int64_t>::max()));
-        if (!present(*app) && sleep_requested) {
+        const auto presentation = present(*app);
+        if (presentation == Presentation::Failed && sleep_requested) {
             app->cancel_sleep();
             sleep_requested = false;
             resume_input.begin();
@@ -729,6 +778,8 @@ void pico_page::runtime::run() {
                 if (radio_active.load()) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
                 if (!app->close_power_files()) {
                     ESP_LOGE(tag, "Power teardown did not close file consumers");
+                    shutdown_panel_for_exit();
+                    pico_page::platform::set_performance(false);
                     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
                 }
                 app->record_clock_sync(platform::take_clock_sync());
@@ -753,44 +804,65 @@ void pico_page::runtime::run() {
             pending_power = {};
             present(*app);
         }
-        auto usb_action = app->take_usb_transfer_action();
-        if (usb_action == pico_page::UsbTransferAction::Start && !network_busy) { pending_usb = true; app->stop_wifi(); }
-        if (pending_usb) {
-            usb_action = radio_active.load() ? pico_page::UsbTransferAction::None : pico_page::UsbTransferAction::Start;
-            if (usb_action != pico_page::UsbTransferAction::None) pending_usb = false;
-        }
-        if (usb_action == pico_page::UsbTransferAction::Start && !usb_mode) {
-            if (network_busy || physical_source || sleep_requested ||
-                pico_page::console::transfer_active() || app->pending_frame()) {
-                app->show_usb_transfer(false, "设备正忙，请稍后重试。");
-                present(*app);
-            } else {
-                app->show_usb_transfer(false, "正在准备 USB 文件传输。");
+        const auto portal_action = app->take_portal_action();
+        const bool portal_requested = portal_action == pico_page::PortalAction::Upload ||
+                                     portal_action == pico_page::PortalAction::UploadStation;
+        const bool usb_start_blocked = sleep_requested || resume_input.active() || app->power_menu_pending() ||
+            power_request.action != pico_page::PowerAction::None || network_busy || portal_requested ||
+            pico_page::console::transfer_active();
+        if (usb_start_blocked) app->cancel_usb_start();
+        const auto usb_action = app->take_usb_transfer_action();
+        if (!usb_mode) {
+            if (usb_start) {
+                const auto expected_view = usb_start->phase == UsbStartPhase::WaitingForRadio ? usb_start->origin : pico_page::View::Import;
+                if (usb_start_blocked || app->view() != expected_view) usb_start.reset();
+            }
+            if (usb_action == pico_page::UsbTransferAction::Start && !usb_start) {
+                usb_start = UsbStart{app->view()};
+                app->stop_wifi();
+            }
+            const bool usb_display_idle = usb_start && !physical_source && !app->pending_frame() &&
+                !platform::input_waiting_before(std::numeric_limits<std::int64_t>::max());
+            if (usb_display_idle && usb_start->phase == UsbStartPhase::WaitingForRadio && !radio_active.load())
+                present_usb_start_frame(*app, UsbStartPhase::PreparingFrame);
+            if (usb_display_idle && usb_start && usb_start->phase == UsbStartPhase::PreparingFrame &&
+                usb_start->shown && !app->pending_frame()) {
+                const bool shown = *usb_start->shown;
                 std::string problem = "设备正忙，请稍后重试。";
-                if (present(*app) && app->prepare_usb_transfer(&problem)) {
+                if (shown && app->prepare_usb_transfer(&problem)) {
                     usb_mode = true;
                     pico_page::platform::set_performance(true);
-                    app->show_usb_transfer(false, "正在准备 USB 文件传输。");
-                    if (present(*app)) {
-                        const bool stopped = pico_page::console::shutdown(error);
-                        // USB Serial/JTAG no longer owns the PHY after MSC installation.
-                        if (stopped) esp_log_set_vprintf([](const char*, va_list) { return 0; });
-                        const bool started = stopped && pico_page::platform::start_usb_storage(error);
-                        app->show_usb_transfer(started, started ? "" : "启动失败，请退出并重启。");
+                    present_usb_start_frame(*app, UsbStartPhase::TransferFrame);
+                } else {
+                    usb_start.reset();
+                    if (shown) {
+                        app->show_usb_transfer(false, problem);
                         present(*app);
                     }
-                } else {
-                    app->show_usb_transfer(false, problem);
-                    present(*app);
                 }
             }
-        } else if (usb_action == pico_page::UsbTransferAction::Exit && usb_mode) {
-            if (pico_page::platform::stop_usb_storage(error)) esp_restart();
+        }
+        if (usb_start && usb_start->phase == UsbStartPhase::TransferFrame && usb_start->shown && !app->pending_frame()) {
+            const bool shown = *usb_start->shown;
+            usb_start.reset();
+            if (shown && app->view() == pico_page::View::UsbTransfer) {
+                const bool stopped = pico_page::console::shutdown(error);
+                // USB Serial/JTAG no longer owns the PHY after MSC installation.
+                if (stopped) esp_log_set_vprintf([](const char*, va_list) { return 0; });
+                const bool started = stopped && pico_page::platform::start_usb_storage(error);
+                app->show_usb_transfer(started, started ? "" : "启动失败，请退出并重启。");
+                present(*app);
+            }
+        }
+        if (usb_action == pico_page::UsbTransferAction::Exit && usb_mode) {
+            if (pico_page::platform::stop_usb_storage(error)) {
+                shutdown_panel_for_exit();
+                esp_restart();
+            }
             app->show_usb_transfer(false, "设备仍忙，请稍后退出。");
             present(*app);
         }
-        const auto portal_action = app->take_portal_action();
-        if (portal_action == pico_page::PortalAction::Upload || portal_action == pico_page::PortalAction::UploadStation) {
+        if (portal_requested) {
             const bool station = portal_action == pico_page::PortalAction::UploadStation;
             const auto targets = station ? app->upload_targets() : pico_page::WifiTargets{};
             if (portal_stop || !worker_ready || usb_mode || network_busy || sleep_requested ||
@@ -971,10 +1043,16 @@ void pico_page::runtime::run() {
             reset_contact();
         } else if (event.kind == EventKind::SdRemoved) {
             reset_contact();
+            usb_start.reset();
+            app->cancel_usb_start();
             app->card_unavailable(pico_page::CardIssue::Removed);
             present(*app);
         } else if (event.kind == EventKind::PowerLong) {
             reset_contact();
+            if (!usb_mode) {
+                usb_start.reset();
+                app->cancel_usb_start();
+            }
             app->cancel_sleep();
             sleep_requested = false;
             if (sleep_recovery && !usb_mode && !pico_page::console::transfer_active() &&
@@ -1087,8 +1165,9 @@ void pico_page::runtime::run() {
         }
         app->set_diagnostic_transfer(pico_page::console::transfer_active());
         const auto idle = esp_timer_get_time() - last_activity;
+        const bool reading_content_pending = app->view() == pico_page::View::Reading && app->content_busy();
         if (!usb_mode && !sleep_requested && app->view() != pico_page::View::PowerMenu && app->view() != pico_page::View::PowerOff &&
-            idle >= idle_save_us && !physical_source && !app->pending_frame() &&
+            idle >= idle_save_us && !reading_content_pending && !physical_source && !app->pending_frame() &&
             app->save_due()) {
             app->save_progress();
             present(*app);

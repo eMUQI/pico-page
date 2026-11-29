@@ -236,7 +236,7 @@ python3 tools/summarize_reader_perf.py artifacts/reader-run.log
 python3 tools/summarize_reader_perf.py artifacts/reader-run.log --json
 ```
 
-至少分别记录普通中文连续翻页、长章后段恢复、跨章回翻、大 PNG、连续改字号、统计期间触摸、长任务快速连点、保存失败和切书后旧结果返回；每种保留样本量、P95/P99 及最大值。资源同时记录内部 RAM、PSRAM、各自最大连续块、各任务最低剩余栈和缓存分项；`cache_total` 是已知载荷估计，不是总堆用量。缓存不足时仍能阅读当前页，输入队列溢出恢复后仍能保存和休眠。
+至少分别记录普通中文连续翻页、长章后段恢复、跨章回翻、大 PNG、连续改字号、统计期间触摸、长任务快速连点、保存失败和切书后旧结果返回；每种保留样本量、P95/P99 及最大值。使用 Diagnostic 或 Performance 对比显示路径时，分别采集局部刷新和 K2 全刷，并按同一构建模式对照 `driver/copy` 与 `driver/draw`。`driver/present` 已包含复制、上电和绘制。资源同时记录内部 RAM、PSRAM、各自最大连续块、各任务最低剩余栈和缓存分项；`cache_total` 是已知载荷估计，不是总堆用量。缓存不足时仍能阅读当前页，输入队列溢出恢复后仍能保存和休眠。
 
 调整波形、CPU 频率策略或面板保持窗口前，先对比连续翻页、间隔翻页、长期停留、休眠与唤醒的能耗和空闲电流。局部重绘的 CPU 收益不能推导为面板刷新时间按面积下降。
 

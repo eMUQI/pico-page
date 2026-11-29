@@ -573,7 +573,7 @@ void ContentJob::run() {
     if (request.kind == Kind::SaveProgress) {
         const StageTimer timer{"progress_commit", 0};
         FileStore store(request.root);
-        if (request.record) result.progress = store.save_progress(request.relative_path, *request.record);
+        if (request.record) result.progress = store.save_progress(request.relative_path, *request.record, request.progress_save_policy);
         if (request.save_last_book && result.progress.status == StoreStatus::Ok)
             result.last_book_saved = store.save_last_book(request.relative_path, result.error) == StoreStatus::Ok;
         return;

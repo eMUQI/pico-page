@@ -1,0 +1,175 @@
+--- a/include/read_pico_board.h
++++ b/include/read_pico_board.h
+@@ -85,5 +85,6 @@
+ esp_err_t read_pico_get_ioe_status_full(read_pico_status_t* status);
+ int read_pico_ioe_int_level(void);
+-bool read_pico_sd_present(void);
++/** Reads the card-detect input. Updates present only when the expander read succeeds. */
++esp_err_t read_pico_sd_detect(bool* present);
+ bool read_pico_rails_on(void);
+ esp_err_t read_pico_epd_power_off(void);
+--- a/read_pico_board.c
++++ b/read_pico_board.c
+@@ -681,11 +681,11 @@
+ }
+
+-bool read_pico_sd_present(void) {
+-    // 卡座 CD 信号低有效，连接到 FCA9555 P0.6。
+-    // 读失败时不要把低有效 CD 判成“有卡”。
+-    // / Slot CD is active-low on FCA9555 P0.6. A failed read must not look like "card present".
+-    uint8_t in0 = 0xFF;
+-    if (s_ioe == NULL || fca9555_read_reg(s_ioe, 0, &in0) != ESP_OK) return false;
+-    return (in0 & IOE_SD_CD) == 0;
++esp_err_t read_pico_sd_detect(bool* present) {
++    if (present == NULL) return ESP_ERR_INVALID_ARG;
++    if (s_ioe == NULL) return ESP_ERR_INVALID_STATE;
++    uint8_t in0;
++    const esp_err_t error = fca9555_read_reg(s_ioe, 0, &in0);
++    if (error == ESP_OK) *present = (in0 & IOE_SD_CD) == 0;
++    return error;
+ }
+
+--- a/include/read_pico_sd.h
++++ b/include/read_pico_sd.h
+@@ -27,9 +27,10 @@
+     uint64_t free_bytes;
+     esp_err_t error;
++    esp_err_t detect_error;
+ } read_pico_sd_info_t;
+
+ esp_err_t read_pico_sd_start_probe(void);
+-/// 查询实时 CD 并锁存失效，不卸载卡；拔卡后容量清零，重新插入也须显式 remount。
+-/// / Sample live CD and latch invalidation without unmounting; removal clears capacity and reinsertion requires explicit remount.
++/** Samples card detect and latches confirmed removal without unmounting. A failed read reports
++ * detect_error and preserves the previous mount state. Recovery after removal requires remount. */
+ esp_err_t read_pico_sd_get_info(read_pico_sd_info_t* info);
+ /** Reports BSP probe/mount/release activity even after media invalidation.
+--- a/read_pico_sd.c
++++ b/read_pico_sd.c
+@@ -36,19 +36,25 @@
+
+ // 失效只影响快照，消费者释放句柄前不得卸载卡。/ Invalidation changes snapshots only; consumers must close handles before unmount.
+-static void observe_media_locked(bool present) {
+-    if (!present && (cached_info.mounted || probe_state == 1)) media_invalidated = true;
+-    cached_info.present = present;
+-    if (!present || media_invalidated) {
++static void observe_media_locked(esp_err_t detection, bool present) {
++    if (detection == ESP_OK) {
++        if (!present && (cached_info.mounted || probe_state == 1)) media_invalidated = true;
++        cached_info.present = present;
++    }
++    if (media_invalidated || (detection == ESP_OK && !present)) {
++        const bool last_present = cached_info.present;
+         memset(&cached_info, 0, sizeof(cached_info));
+-        cached_info.present = present;
+-        cached_info.error = present ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
++        cached_info.present = last_present;
++        cached_info.error = last_present ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
+     }
+ }
+
+ static void publish_info(const read_pico_sd_info_t* info) {
+-    bool present = read_pico_sd_present();
+-    portENTER_CRITICAL(&state_lock);
++    bool present = false;
++    const esp_err_t detection = read_pico_sd_detect(&present);
++    portENTER_CRITICAL(&state_lock);
++    const bool last_present = cached_info.present;
+     cached_info = *info;
+-    observe_media_locked(present);
++    cached_info.present = last_present;
++    observe_media_locked(detection, present);
+     probe_state = 2;
+     portEXIT_CRITICAL(&state_lock);
+@@ -57,8 +63,6 @@
+ static void fill_info(read_pico_sd_info_t* info, esp_err_t mount_err) {
+     memset(info, 0, sizeof(*info));
+-    info->present = read_pico_sd_present();
+     info->error = mount_err;
+-    info->needs_format = info->present && !info->mounted
+-        && mount_err != ESP_OK
++    info->needs_format = mount_err != ESP_OK
+         && mount_err != ESP_ERR_TIMEOUT
+         && mount_err != ESP_ERR_NOT_FOUND
+@@ -147,9 +151,9 @@
+     (void)arg;
+     read_pico_sd_info_t info = { 0 };
+-    info.present = read_pico_sd_present();
+-    if (!info.present) {
+-        info.error = ESP_ERR_NOT_FOUND;
++    const esp_err_t detection = read_pico_sd_detect(&info.present);
++    if (detection != ESP_OK || !info.present) {
++        info.error = detection != ESP_OK ? detection : ESP_ERR_NOT_FOUND;
+         publish_info(&info);
+-        ESP_LOGI(TAG, "SD_CD absent, skip mount");
++        ESP_LOGI(TAG, "SD_CD unavailable, skip mount: %s", esp_err_to_name(info.error));
+         vTaskDelete(NULL);
+         return;
+@@ -175,7 +179,8 @@
+
+ esp_err_t read_pico_sd_start_probe(void) {
+-    bool present = read_pico_sd_present();
+-    portENTER_CRITICAL(&state_lock);
+-    observe_media_locked(present);
++    bool present = false;
++    const esp_err_t detection = read_pico_sd_detect(&present);
++    portENTER_CRITICAL(&state_lock);
++    observe_media_locked(detection, present);
+     esp_err_t err = ESP_OK;
+     if (probe_state == 1) err = ESP_ERR_NOT_FINISHED;
+@@ -183,4 +188,5 @@
+     else if (probe_state == 2) err = cached_info.mounted ? ESP_OK :
+         cached_info.error != ESP_OK ? cached_info.error : ESP_FAIL;
++    else if (detection != ESP_OK) err = detection;
+     else if (!present) {
+         probe_state = 2;
+@@ -210,11 +216,17 @@
+ esp_err_t read_pico_sd_get_info(read_pico_sd_info_t* info) {
+     if (info == NULL) return ESP_ERR_INVALID_ARG;
+-    bool present = read_pico_sd_present();
+-    portENTER_CRITICAL(&state_lock);
+-    observe_media_locked(present);
++    bool present = false;
++    const esp_err_t detection = read_pico_sd_detect(&present);
++    portENTER_CRITICAL(&state_lock);
++    observe_media_locked(detection, present);
+     *info = cached_info;
+-    esp_err_t err = !present || media_invalidated ? info->error :
+-        probe_state == 0 ? ESP_ERR_INVALID_STATE :
+-        probe_state == 1 ? ESP_ERR_NOT_FINISHED : info->error;
++    info->detect_error = detection;
++    esp_err_t err = info->error;
++    if (!media_invalidated && (detection != ESP_OK || present)) {
++        if (probe_state == 1) err = ESP_ERR_NOT_FINISHED;
++        else if (detection != ESP_OK && !info->mounted) err = detection;
++        else if (probe_state == 0) err = ESP_ERR_INVALID_STATE;
++    }
++    if (detection != ESP_OK) info->needs_format = false;
+     portEXIT_CRITICAL(&state_lock);
+     return err;
+@@ -269,16 +281,14 @@
+     read_pico_sd_info_t current;
+     (void)read_pico_sd_get_info(&current);
+-    portENTER_CRITICAL(&state_lock);
+-    bool invalid = media_invalidated;
+-    bool busy = probe_state == 1;
+-    if (!invalid && !busy) probe_state = 1;
+-    portEXIT_CRITICAL(&state_lock);
+-    if (invalid) return current.present ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
++    if (current.detect_error != ESP_OK) return current.detect_error;
++    portENTER_CRITICAL(&state_lock);
++    const bool invalid = media_invalidated;
++    const bool busy = probe_state == 1;
++    const bool present = cached_info.present;
++    if (!invalid && !busy && present) probe_state = 1;
++    portEXIT_CRITICAL(&state_lock);
++    if (invalid) return present ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
+     if (busy) return ESP_ERR_NOT_FINISHED;
+-    if (!read_pico_sd_present()) {
+-        read_pico_sd_info_t info = { .error = ESP_ERR_NOT_FOUND };
+-        publish_info(&info);
+-        return ESP_ERR_NOT_FOUND;
+-    }
++    if (!present) return ESP_ERR_NOT_FOUND;
+
+     esp_err_t err = ESP_OK;

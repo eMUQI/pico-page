@@ -1,0 +1,23 @@
+--- a/sy7636a.c
++++ b/sy7636a.c
+@@ -349,11 +349,16 @@
+
+ esp_err_t sy7636a_power_off(sy7636a_handle_t h) {
+     if (h == NULL) return ESP_ERR_INVALID_ARG;
+-    (void)set_vcom_en(h, false);
+-    if (h->en_on) (void)write_reg(h, REG_OPERATION, 0x00);
++    esp_err_t result = set_vcom_en(h, false);
++    if (h->en_on) {
++        const esp_err_t operation = write_reg(h, REG_OPERATION, 0x00);
++        if (result == ESP_OK) result = operation;
++    }
+     vTaskDelay(pdMS_TO_TICKS(h->poweroff_hold_ms));
+-    (void)set_en(h, false);
+-    h->en_on = false;
++    const esp_err_t disable = set_en(h, false);
++    if (disable == ESP_OK) h->en_on = false;
++    if (result != ESP_OK) return result;
++    if (disable != ESP_OK) return disable;
+     h->rails = false;
+     ESP_LOGI(TAG, "rails off");
+     return ESP_OK;
