@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 #include <unistd.h>
@@ -459,7 +460,8 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     device.open_statistics();
     device.capture(shots, "overview");
     const auto overview = device.app.canvas().pixels();
-    assert(device.app.canvas().pixel(600, 441) == 1);
+    assert(device.app.canvas().pixel(600, 440) == 1);
+    assert(device.app.canvas().pixel(0, 1120) == 15);
     device.check_full_refresh();
     device.key(Input::K3);
     assert(device.app.canvas().pixels() == overview);
@@ -478,11 +480,13 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     device.key(Input::K3);
     assert(device.app.canvas().pixels() == month);
     device.check_full_refresh();
-    device.tap(166, 758);
+    device.tap(254, 700);
+    assert(device.app.canvas().pixels() == month);
+    device.tap(166, 700);
     device.capture(shots, "day");
     const auto day = device.app.canvas().pixels();
     assert(day != month);
-    device.tap(342, 344);
+    device.tap(342, 258);
     device.capture(shots, "book");
     assert(device.app.canvas().pixels() != day);
     device.tap(50, 52);
@@ -505,7 +509,7 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     assert(device.app.canvas().pixels() != list);
     device.tap(342, 1030);
     device.check_full_refresh();
-    device.tap(150, 1048);
+    device.tap(150, 1128);
     device.tap(50, 52);
     assert(device.app.canvas().pixels() == list);
     device.tap(50, 52);
@@ -514,7 +518,7 @@ void calendar_and_books(Device& device, const fs::path& shots) {
 
 void settings_and_clear(Device& device, const fs::path& root, const fs::path& shots) {
     const auto history = report(root);
-    device.tap(342, 1060);
+    device.tap(342, 1050);
     const auto simplified = device.app.canvas().pixels();
     const auto language_settings = [&](i18n::Language language, int y) {
         device.tap(50, 52);
@@ -528,20 +532,25 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
         device.tap(30, 50);
         device.tap(30, 50);
         device.open_statistics();
-        device.tap(342, 1060);
+        device.tap(342, 1050);
     };
     language_settings(i18n::Language::TraditionalChinese, 340);
     assert(device.app.canvas().pixels() != simplified);
     device.capture(shots, "settings-zh-hant");
     language_settings(i18n::Language::English, 480);
+    device.tap(606, 336);
+    device.tap(606, 448);
     device.tap(300, 174);
-    device.tap(606, 420);
-    device.tap(606, 540);
-    device.tap(342, 852);
+    const auto paused_draft = device.app.canvas().pixels();
+    for (const int x : {408, 606})
+        for (const int y : {336, 448}) device.tap(x, y);
+    assert(device.app.canvas().pixels() == paused_draft);
+    device.tap(342, 676);
     StatisticsOptions options;
     assert(FileStore(root.string()).load_statistics_options(options) == StoreStatus::Ok);
     assert(!options.enabled && options.minimum_seconds == 6 && options.maximum_seconds == 125);
     device.tap(50, 52);
+    assert(device.app.canvas().pixel(0, 1120) == 1);
     device.capture(shots, "overview-en");
     device.tap(50, 52);
     assert(device.app.view() == View::Library);
@@ -555,19 +564,34 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
     device.key(Input::K3);
     device.check_full_refresh();
     assert(report(root).total_ms == history.total_ms);
-    device.tap(507, 1048);
+    device.press(Input::TouchCenter, 507, 1128);
+    assert(device.app.content_busy() && device.app.pending_frame() && device.app.prepare_frame());
+    device.app.complete_frame(true);
+    graphics::Canvas clearing_label(200, 48);
+    graphics::Font ui;
+    assert(ui.open_fallback() && ui.set_pixel_size(28));
+    int x = 0;
+    for (const auto scalar : std::u32string_view(U"Clearing…")) {
+        ui.draw(clearing_label, scalar, x, ui.metrics().ascender);
+        x += ui.advance(scalar);
+    }
+    for (int row = 0; row < clearing_label.height(); ++row)
+        for (int col = 0; col < clearing_label.width(); ++col)
+            assert(device.app.canvas().pixel(36 + col, 172 + row) == clearing_label.pixel(col, row));
+    device.capture(shots, "clearing-en");
+    device.settle();
     const auto cleared_book = report(root);
     assert(cleared_book.book_count == 1 && cleared_book.total_ms < history.total_ms);
     device.tap(50, 52);
     assert(device.app.view() == View::BookDetails);
     device.tap(50, 52);
     device.open_statistics();
-    device.tap(342, 1060);
+    device.tap(342, 1050);
     device.tap(342, 1036);
-    device.tap(150, 1048);
+    device.tap(150, 1128);
     assert(report(root).total_ms == cleared_book.total_ms);
     device.tap(342, 1036);
-    device.tap(507, 1048);
+    device.tap(507, 1128);
     assert(report(root).book_count == 0);
 }
 
@@ -613,6 +637,8 @@ void catalog_capacity(const fs::path& root, const fs::path& fixtures, const fs::
         device.tap(50, 52);
         assert(device.app.view() == View::Library);
     }
+    device.open_statistics();
+    assert(device.app.canvas().pixel(0, 1120) == 1);
     device.handoff();
     StatisticsReport result;
     assert(store.query_statistics({0, -1, -2, existing_id, 0, 1}, result) == StoreStatus::Ok);
@@ -631,11 +657,11 @@ void clear_with_failed_mirror(const fs::path& root, const fs::path& fixtures, co
     device.tap(50, 52);
     device.open_statistics();
     assert(report(root).total_ms == 21000);
-    device.tap(342, 1060);
+    device.tap(342, 985);
     device.tap(342, 1036);
     const auto blocked = root / "PicoPage/data/statistics/catalog.1.tmp";
     fs::create_directory(blocked);
-    device.tap(507, 1048);
+    device.tap(507, 1128);
     assert(device.app.canvas().pixel(60, 194) == 1);
     assert(report(root).total_ms == 0);
     assert(fs::remove(blocked));
@@ -711,8 +737,8 @@ void empty_and_error(const fs::path& root, const fs::path& font, const fs::path&
     assert(device.app.canvas().pixels() == error);
     device.tap(342, 605);
     assert(device.app.canvas().pixels() == settings);
-    device.tap(605, 420);
-    device.tap(342, 852);
+    device.tap(605, 336);
+    device.tap(342, 676);
     StatisticsOptions saved;
     assert(FileStore(root.string()).load_statistics_options(saved) == StoreStatus::Ok);
     assert(saved.minimum_seconds == 6);

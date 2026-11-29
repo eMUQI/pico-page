@@ -372,7 +372,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::shared_ptr<StatisticsWork> statistics_batch();
     void request_statistics(StatisticsQuery query, std::optional<StatisticsBookSource> lookup = {});
     void cancel_statistics_query();
-    bool statistics_mutating() const;
+    std::optional<StatisticsWork::Kind> statistics_mutation() const;
+    bool statistics_mutating() const { return statistics_mutation().has_value(); }
     void save_statistics_options(StatisticsOptions options);
     void clear_statistics(std::uint64_t book_id);
     void redraw_statistics_when_ready();
@@ -1288,22 +1289,24 @@ struct ReaderApp::Impl final : DisplayBackend {
         text(value, x + std::max(0, (w - text_width(value, size)) / 2), top, size, w, gray, bold);
     }
     void value_row(int id, const std::string &title, const std::string &description,
-                   const std::string &value, int y, int height = 104, bool bold_value = false, bool opens = true) {
-        const auto shown = !id || !opens ? value : value.empty() ? "›" : value + " ›";
+                   const std::string &value, int y, int height = 104, bool bold_value = false, bool opens = true,
+                   bool disabled = false, bool bottom_rule = true) {
+        const auto shown = !id || !opens || disabled ? value : value.empty() ? "›" : value + " ›";
         const int value_width = std::min(text_width(shown, 24), 400);
         const int title_width = 612 - value_width - 16;
+        const std::uint8_t gray = disabled ? 5 : 1;
         if (description.empty()) {
             if (text_width(title, 28) > title_width && height >= 88) {
-                const int text_height = title_lines(title, 36, y, title_width, 28, false, 2, 1, false);
-                title_lines(title, 36, y + (height - text_height) / 2, title_width, 28);
-            } else text(title, 36, top_for_middle(ui, 28, y + height / 2), 28, title_width);
+                const int text_height = title_lines(title, 36, y, title_width, 28, false, 2, gray, false);
+                title_lines(title, 36, y + (height - text_height) / 2, title_width, 28, false, 2, gray);
+            } else text(title, 36, top_for_middle(ui, 28, y + height / 2), 28, title_width, gray);
         } else {
-            text(title, 36, y + height / 2 - 42, 28, title_width);
-            text(description, 36, y + height / 2 + 4, 24, title_width, 3);
+            text(title, 36, y + height / 2 - 42, 28, title_width, gray);
+            text(description, 36, y + height / 2 + 4, 24, title_width, disabled ? 5 : 3);
         }
-        text(shown, 648 - value_width, top_for_middle(ui, 24, y + height / 2), 24, value_width, 1, bold_value);
-        canvas.line(36, y + height - 1, 647, y + height - 1, 12, 2);
-        if (id) hits.push_back({24, y, 636, height, id});
+        text(shown, 648 - value_width, top_for_middle(ui, 24, y + height / 2), 24, value_width, gray, bold_value);
+        if (bottom_rule) canvas.line(36, y + height - 1, 647, y + height - 1, 12, 2);
+        if (id && !disabled) hits.push_back({24, y, 636, height, id});
     }
     void outline(int x, int y, int w, int h, int weight = 2, std::uint8_t gray = 1) {
         canvas.fill_rect(x, y, w, weight, gray);
@@ -1370,33 +1373,42 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     static constexpr int footer_zone = 1120;
     void footer_bar(const std::string &hint, std::size_t index = 0, std::size_t total = 1) {
-        constexpr int width = 684, height = 96, side_width = 205, next_left = width - side_width, size = 24;
-        canvas.fill_rect(0, footer_zone, width, height, 15);
-        if (total <= 1 && hint.empty()) return;
-        canvas.line(0, footer_zone, width - 1, footer_zone, 1, 2);
-        if (total <= 1) {
-            if (text_width(hint, size) <= 612) text(hint, 36, footer_zone + 34, size, 612);
-            else {
-                const int text_height = title_lines(hint, 36, 0, 612, size, false, 2, 1, false);
-                title_lines(hint, 36, footer_zone + (height - text_height) / 2, 612, size);
-            }
+        if (total > 1) {
+            footer_bar(index ? tr("‹ 上一屏") : "",
+                       hint.empty() ? std::to_string(index + 1) + " / " + std::to_string(total) : hint,
+                       index + 1 < total ? tr("下一屏 ›") : "", !hint.empty());
             return;
         }
+        constexpr int width = 684, height = 96, size = 24;
+        canvas.fill_rect(0, footer_zone, width, height, 15);
+        if (hint.empty()) return;
+        canvas.line(0, footer_zone, width - 1, footer_zone, 1, 2);
+        if (text_width(hint, size) <= 612) text(hint, 36, footer_zone + 34, size, 612);
+        else {
+            const int text_height = title_lines(hint, 36, 0, 612, size, false, 2, 1, false);
+            title_lines(hint, 36, footer_zone + (height - text_height) / 2, 612, size);
+        }
+    }
+    void footer_bar(const std::string &previous, const std::string &middle, const std::string &next, bool center_hint = false) {
+        constexpr int width = 684, height = 96, side_width = 205, next_left = width - side_width, size = 24;
+        canvas.fill_rect(0, footer_zone, width, height, 15);
+        canvas.line(0, footer_zone, width - 1, footer_zone, 1, 2);
         const bool library = view == View::Library;
-        const int text_top = library ? top_for_middle(ui, size, footer_zone + height / 2) : footer_zone + 34;
+        const int text_top = library || view == View::Statistics
+            ? top_for_middle(ui, size, footer_zone + height / 2) : footer_zone + 34;
         for (int x : {side_width, next_left}) canvas.line(x, footer_zone, x, footer_zone + height - 1, 1, 2);
-        if (index) {
-            if (library) center(tr("‹ 上一屏"), 0, text_top, side_width, size);
-            else text(tr("‹ 上一屏"), 36, text_top, size, 160);
+        if (!previous.empty()) {
+            if (library) center(previous, 0, text_top, side_width, size);
+            else text(previous, 36, text_top, size, 160);
             hits.push_back({0, footer_zone, side_width, height, Prev});
         }
-        if (index + 1 < total) {
-            if (library) center(tr("下一屏 ›"), next_left, text_top, side_width, size);
-            else text(tr("下一屏 ›"), 648 - text_width(tr("下一屏 ›"), size), text_top, size, 160);
+        if (!next.empty()) {
+            if (library) center(next, next_left, text_top, side_width, size);
+            else text(next, 648 - std::min(text_width(next, size), 160), text_top, size, 160);
             hits.push_back({next_left, footer_zone, side_width, height, Next});
         }
-        if (hint.empty()) center(std::to_string(index + 1) + " / " + std::to_string(total), side_width, text_top, next_left - side_width, size, 3);
-        else center(hint, side_width + 8, text_top, next_left - side_width - 16, size);
+        if (center_hint) center(middle, side_width + 8, text_top, next_left - side_width - 16, size);
+        else center(middle, side_width, text_top, next_left - side_width, size, 3);
     }
     int title_lines(const std::string &value, int x, int y, int width, int size, bool bold = false, int max_rows = 2,
                     std::uint8_t gray = 1, bool draw = true, bool centered = false);
@@ -3570,8 +3582,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_statistics_settings();
     void statistics_control(int id);
     void statistics_back();
-    void statistics_footer(const std::string& middle, bool previous, bool next);
-    void statistics_heat_mark(int x, int y, int size, std::uint64_t duration_ms);
+    bool draw_statistics_status_footer();
+    void draw_statistics_data_management(bool all);
     std::string statistics_duration(std::uint64_t duration_ms) const;
     void input(const AppInput &input);
 };

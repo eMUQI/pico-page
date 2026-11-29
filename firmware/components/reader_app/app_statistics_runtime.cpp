@@ -186,11 +186,14 @@ void ReaderApp::Impl::request_statistics(StatisticsQuery query, std::optional<St
     statistics_flush_requested = true;
 }
 
-bool ReaderApp::Impl::statistics_mutating() const {
-    const auto mutation = [](const std::shared_ptr<StatisticsWork>& work) {
-        return work && (work->kind == StatisticsWork::Kind::Clear || work->kind == StatisticsWork::Kind::Options);
+std::optional<StatisticsWork::Kind> ReaderApp::Impl::statistics_mutation() const {
+    const auto mutation = [](const std::shared_ptr<StatisticsWork>& work) -> std::optional<StatisticsWork::Kind> {
+        if (work && (work->kind == StatisticsWork::Kind::Clear || work->kind == StatisticsWork::Kind::Options))
+            return work->kind;
+        return std::nullopt;
     };
-    return mutation(statistics_pending) || (counting_job && mutation(counting_job->request.statistics));
+    if (const auto pending = mutation(statistics_pending)) return pending;
+    return counting_job ? mutation(counting_job->request.statistics) : std::nullopt;
 }
 
 void ReaderApp::Impl::cancel_statistics_query() {

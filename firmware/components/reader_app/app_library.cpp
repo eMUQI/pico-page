@@ -493,10 +493,10 @@ void ReaderApp::Impl::draw_details() {
     info_row(tr("原书占用"), detail_size ? file_size(*detail_size) : tr("未知"), ui, 570);
     if (detail_error.empty()) button(DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍"), 36, 630, 612, 96, true);
     else wrapped(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 36, 620, 612, 24);
-    canvas.line(0, 764, 683, 764, 1, 3);
-    if (detail_error.empty()) value_row(StatisticsOpenBook, statistics_entry(true), "", "", 768, 96);
-    if (detail_error.empty()) button(DetailReset, tr("清除本地阅读进度"), 36, 872, 612, 96);
-    button(DetailDelete, tr("删除原书文件"), 36, 972, 612, 96);
+    canvas.line(0, 756, 683, 756, 1, 3);
+    if (detail_error.empty()) value_row(StatisticsOpenBook, statistics_entry(true), "", "", 760, 96);
+    if (detail_error.empty()) button(DetailReset, tr("清除本地阅读进度"), 36, 884, 612, 96);
+    button(DetailDelete, tr("删除原书文件"), 36, 996, 612, 96);
     footer_bar(notice());
 }
 
