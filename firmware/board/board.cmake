@@ -31,6 +31,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-feed-start.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-footer-hold.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-phase-spans.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-scheduled-phases.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-unchanged-pixels.h"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-rtc-response.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-sd-busy.patch"
