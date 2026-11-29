@@ -173,7 +173,7 @@
     "网页重新安装会替换内部闪存中的固件，TF 卡上的书籍、进度和 Pico Page 设置（包括已保存的 Wi‑Fi）不受影响。": "網頁重新安裝會替換內部快閃記憶體中的韌體，TF 卡上的書籍、進度和 Pico Page 設定（包括已保存的 Wi‑Fi）不受影響。",
     "支持 EPUB，以及 UTF-8（可带 BOM）、带 BOM 的 UTF-16LE／UTF-16BE 和 GB18030 编码的 TXT。": "支援 EPUB，以及 UTF-8（可帶 BOM）、帶 BOM 的 UTF-16LE／UTF-16BE 和 GB18030 編碼的 TXT。",
     "EPUB 默认使用原书排版，也可在「排版」中切换到「统一排版」。表格、复杂的图形和样式可能简化显示，或无法打开。图片支持 PNG、JPEG 和 GIF 首帧；文字不环绕图片。": "EPUB 預設使用原書排版，也可在「排版」中切換到「統一排版」。表格、複雜的圖形和樣式可能簡化顯示，或無法開啟。圖片支援 PNG、JPEG 和 GIF 首格，文字不環繞圖片。",
-    "不支持 PDF、批注、高亮、插件、阅读统计和多个主题。": "不支援 PDF、批注、高亮、插件、閱讀統計和多個主題。",
+    "不支持 PDF、批注、高亮、插件和多个主题。": "不支援 PDF、批注、高亮、插件和多個主題。",
     "与 KOReader 接续位置仅支持 EPUB。": "與 KOReader 接續位置僅支援 EPUB。",
     "iPhone 连接设备热点后提示「尚未接入互联网」": "iPhone 連接設備熱點後提示「尚未接入互聯網」",
     "设备热点仅用于本地传输，不提供互联网连接。请选择「不连接互联网使用」，保持连接该热点，再用 Safari 等浏览器打开": "設備熱點僅用於本地傳輸，不提供互聯網連接。請選擇「不連接互聯網使用」，保持連接該熱點，再用 Safari 等瀏覽器打開",
@@ -192,7 +192,7 @@
     "目录移到书的新位置旁边。": "目錄移到書的新位置旁邊。",
     "。": "。",
     "、": "、",
-    "在书库首页点「阅读统计」查看本机阅读时长，或在书籍详情点「本书统计」查看单本书的记录。": "在書庫首頁點「閱讀統計」查看本機閱讀時長，或在書籍詳情點「本書統計」查看單本書的紀錄。"
+    "从 0.9.0 起，在书库首页点「阅读统计」可查看本机阅读时长，在书籍详情点「本书统计」可查看单本书的记录。": "從 0.9.0 起，在書庫首頁點「閱讀統計」可查看本機閱讀時長，在書籍詳情點「本書統計」可查看單本書的紀錄。"
   },
   "en": {
     "开始使用": "Get started",
@@ -368,7 +368,7 @@
     "网页重新安装会替换内部闪存中的固件，TF 卡上的书籍、进度和 Pico Page 设置（包括已保存的 Wi‑Fi）不受影响。": "Reinstalling from the browser replaces the firmware in internal flash. Books, progress, and Pico Page settings on the TF card, including saved Wi-Fi networks, are preserved.",
     "支持 EPUB，以及 UTF-8（可带 BOM）、带 BOM 的 UTF-16LE／UTF-16BE 和 GB18030 编码的 TXT。": "Supports EPUB and TXT encoded in UTF-8 with or without BOM, UTF-16LE or UTF-16BE with BOM, or GB18030.",
     "EPUB 默认使用原书排版，也可在「排版」中切换到「统一排版」。表格、复杂的图形和样式可能简化显示，或无法打开。图片支持 PNG、JPEG 和 GIF 首帧；文字不环绕图片。": "EPUB uses the book’s original layout by default. To use a uniform layout, choose Uniform layout in Layout. Tables, complex graphics, and styles may be simplified or may fail to open. PNG, JPEG, and the first frame of GIF are supported. Text does not wrap around images.",
-    "不支持 PDF、批注、高亮、插件、阅读统计和多个主题。": "PDF, annotations, highlights, plugins, reading statistics, and multiple themes are unavailable.",
+    "不支持 PDF、批注、高亮、插件和多个主题。": "PDF, annotations, highlights, plugins, and multiple themes are unavailable.",
     "与 KOReader 接续位置仅支持 EPUB。": "Position sync with KOReader is available for EPUB only.",
     "iPhone 连接设备热点后提示「尚未接入互联网」": "iPhone reports no internet access on the device hotspot",
     "设备热点仅用于本地传输，不提供互联网连接。请选择「不连接互联网使用」，保持连接该热点，再用 Safari 等浏览器打开": "The hotspot is for local transfers only and does not provide internet access. Choose to keep using the network, then open",
@@ -387,6 +387,6 @@
     "目录移到书的新位置旁边。": " folder from the old location next to the book in its new location.",
     "。": ".",
     "、": ", ",
-    "在书库首页点「阅读统计」查看本机阅读时长，或在书籍详情点「本书统计」查看单本书的记录。": "Select Statistics on the library home screen to see time spent reading on this device. Open a book’s details and select Book stats to see its reading history."
+    "从 0.9.0 起，在书库首页点「阅读统计」可查看本机阅读时长，在书籍详情点「本书统计」可查看单本书的记录。": "Starting in 0.9.0, select Statistics on the library home screen to see time spent reading on this device. Open a book’s details and select Book statistics to see its reading history."
   }
 }
