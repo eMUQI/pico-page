@@ -150,7 +150,7 @@ export const installMessages = {
       "retryFlash": "请保持供电，重新连接后再安装一次。",
       "verifyIncomplete": "校验未完成",
       "downloadIncomplete": "下载未完成",
-      "releaseNotice": "串口没有正常释放，设备可能仍在下载模式。请按住电源键约 10 秒强制关机，松开后再按住 1 秒以上开机；无法再次连接时，刷新本页。",
+      "releaseNotice": "无法确认设备已重启或串口已释放。设备可能仍在下载模式。请按住电源键约 10 秒强制关机，松开后再按住 1 秒以上开机。若仍无法连接，请刷新本页。",
       "unsupportedBrowser": "这个浏览器不能连接设备。请用电脑版 Chrome 或 Edge 打开本页。",
       "sentenceSpace": ""
     }
@@ -306,7 +306,7 @@ export const installMessages = {
       "retryFlash": "請保持供電，重新連接後再安裝一次。",
       "verifyIncomplete": "驗證未完成",
       "downloadIncomplete": "下載未完成",
-      "releaseNotice": "序列埠未正常釋放，裝置可能仍處於下載模式。請按住電源鍵約 10 秒強制關機，鬆開後再按住至少 1 秒開機。若無法再次連線，請重新整理本頁。",
+      "releaseNotice": "無法確認裝置已重啟或序列埠已釋放。裝置可能仍處於下載模式。請按住電源鍵約 10 秒強制關機，鬆開後再按住至少 1 秒開機。若仍無法連線，請重新整理本頁。",
       "unsupportedBrowser": "這個瀏覽器無法連接裝置。請使用電腦版 Chrome 或 Edge 開啟本頁。",
       "sentenceSpace": ""
     }
@@ -462,7 +462,7 @@ export const installMessages = {
       "retryFlash": "Keep the device powered, reconnect it, and try installing again.",
       "verifyIncomplete": "Verification incomplete",
       "downloadIncomplete": "Download incomplete",
-      "releaseNotice": "The serial port did not close cleanly. The device may still be in download mode. Hold the power button for about 10 seconds to force it off, release it, then hold it for at least 1 second to turn it on. If you still can't connect, reload this page.",
+      "releaseNotice": "The device restart or serial port release could not be confirmed. The device may still be in download mode. Hold the power button for about 10 seconds to force it off, release it, then hold it for at least 1 second to turn it on. If you still can't connect, reload this page.",
       "unsupportedBrowser": "This browser can't connect to the device. Open this page in desktop Chrome or Edge.",
       "sentenceSpace": " "
     }
