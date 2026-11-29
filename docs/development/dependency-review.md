@@ -35,7 +35,7 @@ GB18030 解码表用 CPython 3.14.7 重新生成后与仓库文件逐字节相�
 | `platform_read_pico/page_sweep.cpp` | Read Pico 厂商的 `e0470_page_turn`，公开副本见 [kiikoread](https://github.com/wegooo-cell/read-pico-reader/tree/8d6f1a6f2f5cbee5bba08df43ebb5001d2584d83) | Apache-2.0 | 限于倒置竖屏全屏扫描，水波纹使用 16 条带和 30 KiB PSRAM 表。斜掠的列段与 13 KiB 内部 RAM 滚动相位表由项目实现 |
 | `firmware/board/patches/epdiy-row-phases.patch` | 同上 commit 的 epdiy `render.c`、`render_context.h`、`render_lcd.c` | LGPL-3.0-or-later | 逐行相位 LUT 借用接口、相位范围与单相差分检查 |
 | `firmware/board/patches/epdiy-footer-hold.patch` 与 `epdiy-unchanged-pixels.h` | 本项目实现，修改 BSP 的 epdiy | LGPL-3.0-or-later | 页脚相同像素的驱动位清零，复用 `epd_apply_line_mask_VE` |
-| `epdiy-underrun-diagnostics.patch`、`epdiy-feed-start.patch`、`epdiy-phase-spans.patch` | 本项目实现，修改 BSP 的 epdiy | LGPL-3.0-or-later | 欠载诊断与清屏检查；LCD 双供数任务的启动屏障；斜掠翻页的列段相位 |
+| `epdiy-underrun-diagnostics.patch`、`epdiy-feed-start.patch`、`epdiy-phase-spans.patch`、`epdiy-scheduled-phases.patch` | 本项目实现，修改 BSP 的 epdiy | LGPL-3.0-or-later | 欠载与清屏检查、双供数任务启动屏障、斜掠列段相位及翻页效果的逐拍调度 |
 | BSP SD 卸载、SD 忙状态、PMU RTC 校验与触摸复位自检补丁 | Read Pico BSP | Apache-2.0 | 见 [BSP 审查](bsp-review.md) |
 
 补丁只应用到构建目录副本，原始 BSP 检出不变。分发固件时须提供修改后 epdiy 的对应源码，并保留原文件署名与许可证。
