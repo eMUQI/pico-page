@@ -55,7 +55,8 @@ struct Device {
     ReaderApp app;
     std::uint64_t sequence = 0;
 
-    Device(const fs::path& root, bool async) : app(root.string(), "statistics-test", true, async) {
+    Device(const fs::path& root, bool async, bool controlled_storage = true)
+        : app(root.string(), "statistics-test", controlled_storage, async) {
         app.set_statistics_clock_for_test([this] { return clock.read(); });
         assert(app.initialize());
         settle();
@@ -75,6 +76,12 @@ struct Device {
 
     void tap(int x, int y) {
         press(Input::TouchCenter, x, y);
+        settle();
+    }
+
+    void tap_cached(int x, int y) {
+        press(Input::TouchCenter, x, y);
+        assert(app.pending_frame() && !app.content_busy());
         settle();
     }
 
@@ -471,7 +478,7 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     const auto year = device.app.canvas().pixels();
     assert(year != overview);
     device.check_full_refresh();
-    device.tap(342, 893);
+    device.tap_cached(342, 893);
     const auto month = device.app.canvas().pixels();
     assert(month != year);
     device.capture(shots, "month");
@@ -489,13 +496,13 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     device.tap(342, 258);
     device.capture(shots, "book");
     assert(device.app.canvas().pixels() != day);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == day);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == month);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == year);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == overview);
 
     device.tap(342, 745);
@@ -514,6 +521,56 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     assert(device.app.canvas().pixels() == list);
     device.tap(50, 52);
     assert(device.app.canvas().pixels() == overview);
+}
+
+void statistics_pagination(const fs::path& root, const fs::path& font) {
+    prepare_card(root, font);
+    FileStore store(root.string());
+    std::uint64_t writer = 0;
+    assert(store.begin_statistics_writer(writer) == StoreStatus::Ok);
+    for (unsigned index = 1; index <= 15; ++index) {
+        const auto title = "Book " + std::to_string(index);
+        const auto path = "Books/" + title + ".txt";
+        std::ofstream(root / path) << title << '\n';
+        const StatisticsBookSource source{path, sha256_file((root / path).string()), title, -1, "txt-utf8-v1"};
+        assert(store.commit_statistics(writer, source, {{index, november_24, 60000 * index}}) == StoreStatus::Ok);
+    }
+
+    std::vector<std::uint8_t> second_page, third_page, book;
+    {
+        Device uncached(root, true, false);
+        uncached.open_statistics();
+        uncached.tap(300, 875);
+        uncached.tap(550, 1166);
+        second_page = uncached.app.canvas().pixels();
+        uncached.tap(300, 250);
+        book = uncached.app.canvas().pixels();
+        uncached.tap(50, 52);
+        uncached.tap(550, 1166);
+        third_page = uncached.app.canvas().pixels();
+    }
+
+    Device cached(root, true);
+    cached.open_statistics();
+    cached.tap(300, 875);
+    cached.tap_cached(550, 1166);
+    assert(cached.app.canvas().pixels() == second_page);
+    cached.tap(300, 250);
+    assert(cached.app.canvas().pixels() == book);
+    cached.tap_cached(50, 52);
+    assert(cached.app.canvas().pixels() == second_page);
+    cached.press(Input::TouchCenter, 550, 1166);
+    assert(cached.app.content_busy());
+    cached.settle();
+    assert(cached.app.canvas().pixels() == third_page);
+    cached.tap(110, 1166);
+    cached.tap(300, 250);
+    cached.tap(300, 1030);
+    cached.tap(520, 1128);
+    cached.press(Input::TouchCenter, 50, 52);
+    assert(cached.app.content_busy());
+    cached.settle();
+    assert(cached.app.canvas().pixels() != second_page && report(root).book_count == 14);
 }
 
 void settings_and_clear(Device& device, const fs::path& root, const fs::path& shots) {
@@ -770,6 +827,7 @@ int main(int argc, char** argv) {
     failed_write_and_remount(directory / "write-failure", fixtures, font);
     catalog_capacity(directory / "capacity", fixtures, font);
     clear_with_failed_mirror(directory / "clear-mirror", fixtures, font);
+    statistics_pagination(directory / "list-pages", font);
     const auto root = directory / "calendar";
     prepare_card(root, font);
     seed_history(root);

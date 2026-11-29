@@ -171,6 +171,8 @@ std::shared_ptr<StatisticsWork> ReaderApp::Impl::statistics_batch() {
 
 void ReaderApp::Impl::request_statistics(StatisticsQuery query, std::optional<StatisticsBookSource> lookup) {
     cancel_statistics_query();
+    if (!statistics_cache_available()) statistics_browse = {};
+    else if (auto* entry = statistics_cache_entry()) *entry = {};
     statistics_last_query = query;
     statistics_lookup = std::move(lookup);
     statistics_pending = std::make_shared<StatisticsWork>();
@@ -279,7 +281,12 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         (work.kind == StatisticsWork::Kind::Options || work.kind == StatisticsWork::Kind::Clear))
         request_statistics(statistics_last_query, statistics_lookup);
     else {
-        statistics_report = std::move(work.report);
+        if (work.kind == StatisticsWork::Kind::Query) {
+            statistics_report = std::make_shared<StatisticsReport>(std::move(work.report));
+            if (okay && statistics_cache_available()) {
+                if (auto* entry = statistics_cache_entry()) *entry = {work.query, statistics_report};
+            }
+        } else statistics_report.reset();
         statistics_resolved_id = work.book_id;
         statistics_redraw = true;
     }
@@ -322,6 +329,8 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
 }
 
 void ReaderApp::Impl::start_statistics_work(std::shared_ptr<StatisticsWork> work) {
+    if (work->kind == StatisticsWork::Kind::Commit || work->kind == StatisticsWork::Kind::Options ||
+        work->kind == StatisticsWork::Kind::Clear) statistics_browse = {};
     ContentJob::Request request;
     request.kind = ContentJob::Kind::ReadingStatistics;
     request.root = root;
@@ -331,6 +340,7 @@ void ReaderApp::Impl::start_statistics_work(std::shared_ptr<StatisticsWork> work
 }
 
 bool ReaderApp::Impl::statistics_worker_idle() {
+    statistics_browse = {};
     if (!counting_job || !counting_job->request.statistics) return true;
     if (counting_job->request.statistics->kind == StatisticsWork::Kind::Query) counting_job->cancel();
     poll_counting_job();
@@ -352,6 +362,8 @@ bool ReaderApp::Impl::flush_statistics_for_handoff() {
 
 void ReaderApp::Impl::retire_statistics_mount() {
     ++statistics_mount;
+    statistics_browse = {};
+    statistics_report.reset();
     statistics_writer = 0;
     statistics_running = false;
     statistics_session = 0;

@@ -337,7 +337,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     Session session{display};
     ReadingStatistics statistics_collector;
     StatisticsOptions statistics_options;
-    StatisticsReport statistics_report;
+    std::shared_ptr<const StatisticsReport> statistics_report;
     StoreStatus statistics_status = StoreStatus::Ok;
     std::uint64_t statistics_resolved_id = 0;
     bool statistics_loading = false, statistics_save_failed = false;
@@ -3565,6 +3565,13 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
     }
     enum class StatisticsPage { Overview, Year, Month, Day, Books, Book, Settings, ClearBook, ClearAll };
+    struct StatisticsCacheEntry {
+        StatisticsQuery query;
+        std::shared_ptr<const StatisticsReport> report;
+    };
+    struct StatisticsBrowseCache {
+        StatisticsCacheEntry overview, year, month, list;
+    } statistics_browse;
     StatisticsPage statistics_page = StatisticsPage::Overview, statistics_book_parent = StatisticsPage::Books;
     bool statistics_from_details = false;
     int statistics_today = -1, statistics_year = 1970, statistics_month = 1, statistics_day = -1;
@@ -3575,6 +3582,11 @@ struct ReaderApp::Impl final : DisplayBackend {
     const char* statistics_entry(bool book) const;
     void open_statistics(bool book);
     void load_statistics_page();
+    bool statistics_cache_available() const;
+    StatisticsCacheEntry* statistics_cache_entry();
+    std::shared_ptr<const StatisticsReport> find_statistics_report(const StatisticsQuery& query);
+    const StatisticsReport& statistics_data() const;
+    const StatisticsBook* statistics_list_row(unsigned index) const;
     void draw_statistics();
     void draw_statistics_overview();
     void draw_statistics_calendar();

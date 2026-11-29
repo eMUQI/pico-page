@@ -1,11 +1,17 @@
 #include "app_impl.h"
 
 #include <limits>
+#include <tuple>
 
 namespace pico_page {
 namespace {
 constexpr unsigned books_per_statistics_page = 7;
+constexpr unsigned statistics_pages_per_batch = 2;
 constexpr std::uint64_t minute_ms = 60000;
+
+auto statistics_query_key(const StatisticsQuery& query) {
+    return std::tie(query.from_day, query.to_day, query.selected_day, query.book_id, query.offset, query.limit);
+}
 
 struct StatisticsHeatLevel {
     std::uint64_t minimum_ms;
@@ -96,6 +102,7 @@ std::string ReaderApp::Impl::statistics_duration(std::uint64_t duration_ms) cons
 
 void ReaderApp::Impl::open_statistics(bool book) {
     if ((book && view != View::BookDetails) || (!book && view != View::Library)) return;
+    statistics_browse = {};
     statistics_from_details = book;
     statistics_book_parent = StatisticsPage::Books;
     statistics_book_title = book ? (detail_metadata.title.empty() ? basename(detail_path) : detail_metadata.title) : "";
@@ -107,11 +114,65 @@ void ReaderApp::Impl::open_statistics(bool book) {
     load_statistics_page();
 }
 
+bool ReaderApp::Impl::statistics_cache_available() const {
+#ifdef ESP_PLATFORM
+    constexpr unsigned statistics_browse_min_psram_bytes = 256U * 1024;
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < statistics_browse_min_psram_bytes ||
+        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 32U * 1024) return false;
+#endif
+    return controlled_storage && card_available && !statistics_serial_transfer &&
+           !statistics_collector.pending_count() && !statistics_mutating();
+}
+
+ReaderApp::Impl::StatisticsCacheEntry* ReaderApp::Impl::statistics_cache_entry() {
+    switch (statistics_page) {
+    case StatisticsPage::Overview: return &statistics_browse.overview;
+    case StatisticsPage::Year: return &statistics_browse.year;
+    case StatisticsPage::Month: return &statistics_browse.month;
+    case StatisticsPage::Day:
+    case StatisticsPage::Books: return &statistics_browse.list;
+    default: return nullptr;
+    }
+}
+
+std::shared_ptr<const StatisticsReport> ReaderApp::Impl::find_statistics_report(const StatisticsQuery& query) {
+    if (!statistics_cache_available()) return {};
+    const auto* entry = statistics_cache_entry();
+    if (entry && entry->report && statistics_query_key(entry->query) == statistics_query_key(query))
+        return entry->report;
+
+    const auto& year = statistics_browse.year;
+    if (statistics_page != StatisticsPage::Month || !year.report || query.from_day < year.query.from_day ||
+        query.to_day > year.query.to_day || query.to_day < query.from_day) return {};
+    const auto first = query.from_day - year.query.from_day;
+    const auto last = query.to_day - year.query.from_day + 1;
+    const auto& annual = *year.report;
+    if (static_cast<std::size_t>(last) > annual.day_ms.size()) return {};
+    return std::make_shared<StatisticsReport>(StatisticsReport{
+        annual.total_ms, annual.unknown_ms, annual.days, annual.book_count, annual.matching_books,
+        annual.first_day, annual.last_day, {annual.day_ms.begin() + first, annual.day_ms.begin() + last}, {}});
+}
+
+const StatisticsReport& ReaderApp::Impl::statistics_data() const {
+    static const StatisticsReport empty;
+    return statistics_report ? *statistics_report : empty;
+}
+
+const StatisticsBook* ReaderApp::Impl::statistics_list_row(unsigned index) const {
+    const auto offset = statistics_list_page * books_per_statistics_page;
+    if (index >= books_per_statistics_page || offset < statistics_last_query.offset) return nullptr;
+    const auto row = offset - statistics_last_query.offset + index;
+    const auto& books = statistics_data().books;
+    return row < books.size() ? &books[row] : nullptr;
+}
+
 void ReaderApp::Impl::load_statistics_page() {
     const auto utc = statistics_now().unix_seconds;
     constexpr auto calendar_end_utc = static_cast<std::int64_t>(statistics_day_limit) * 86400 - 8 * 3600;
-    statistics_today = utc && *utc >= 0 && *utc < calendar_end_utc
+    const int today = utc && *utc >= 0 && *utc < calendar_end_utc
         ? static_cast<int>((*utc + 8 * 3600) / 86400) : -1;
+    if (today != statistics_today) statistics_browse = {};
+    statistics_today = today;
     StatisticsQuery query;
     std::optional<StatisticsBookSource> lookup;
     switch (statistics_page) {
@@ -135,8 +196,13 @@ void ReaderApp::Impl::load_statistics_page() {
         if (statistics_day >= 0) query.from_day = query.to_day = statistics_day;
         [[fallthrough]];
     case StatisticsPage::Books:
-        query.limit = books_per_statistics_page;
-        query.offset = statistics_list_page * books_per_statistics_page;
+        if (statistics_cache_available()) {
+            query.limit = books_per_statistics_page * statistics_pages_per_batch;
+            query.offset = statistics_list_page / statistics_pages_per_batch * query.limit;
+        } else {
+            query.limit = books_per_statistics_page;
+            query.offset = statistics_list_page * query.limit;
+        }
         break;
     case StatisticsPage::Book:
         query.limit = 1;
@@ -149,7 +215,14 @@ void ReaderApp::Impl::load_statistics_page() {
     case StatisticsPage::ClearAll:
         break;
     }
-    request_statistics(query, std::move(lookup));
+    if (auto report = find_statistics_report(query)) {
+        cancel_statistics_query();
+        statistics_last_query = query;
+        statistics_lookup.reset();
+        statistics_report = std::move(report);
+        statistics_status = StoreStatus::Ok;
+        statistics_resolved_id = 0;
+    } else request_statistics(query, std::move(lookup));
     draw_statistics();
     overlay();
 }
@@ -164,7 +237,7 @@ bool ReaderApp::Impl::draw_statistics_status_footer() {
 }
 
 void ReaderApp::Impl::draw_statistics_overview() {
-    const auto& report = statistics_report;
+    const auto& report = statistics_data();
     const bool has_today = statistics_today >= 0;
     int first = 0, month_start = 0;
     if (has_today) {
@@ -234,6 +307,7 @@ void ReaderApp::Impl::draw_statistics_overview() {
 }
 
 void ReaderApp::Impl::draw_statistics_calendar() {
+    const auto& report = statistics_data();
     const bool annual = statistics_page == StatisticsPage::Year;
     const int first = annual ? first_day_of_year(statistics_year) : first_day_of_month(statistics_year, statistics_month);
     const auto year = std::to_string(statistics_year);
@@ -242,7 +316,7 @@ void ReaderApp::Impl::draw_statistics_calendar() {
     text(heading, 36, 128, 32, heading_width, 1, true);
     std::uint64_t duration_ms = 0;
     unsigned active_days = 0;
-    for (const auto day_ms : statistics_report.day_ms) {
+    for (const auto day_ms : report.day_ms) {
         duration_ms += std::min(day_ms, std::numeric_limits<std::uint64_t>::max() - duration_ms);
         if (day_ms) ++active_days;
     }
@@ -262,7 +336,7 @@ void ReaderApp::Impl::draw_statistics_calendar() {
             text(trf("{month} 月", {{"month", std::to_string(month)}}) + " ›", x, y, 26, month_width, 1, true);
             for (int i = 0; i < days; ++i) {
                 const int cell = weekday + i;
-                const auto gray = statistics_heat_gray(day_duration(statistics_report, first, start + i));
+                const auto gray = statistics_heat_gray(day_duration(report, first, start + i));
                 canvas.fill_rect(x + 2 + cell % 7 * 27, y + 40 + cell / 7 * 23, 20, 19, gray);
             }
             canvas.line(x, y + month_height - 12, x + month_width, y + month_height - 12, 12, 2);
@@ -282,7 +356,7 @@ void ReaderApp::Impl::draw_statistics_calendar() {
             const int y = grid_top + cell / 7 * (card_height + card_gap);
             const bool today = day_number == statistics_today;
             const bool future = statistics_today >= 0 && day_number > statistics_today;
-            const auto day_ms = day_duration(statistics_report, first, day_number);
+            const auto day_ms = day_duration(report, first, day_number);
             const auto day = std::to_string(i + 1);
             if (future && !day_ms) {
                 center(day, x, top_for_middle(ui, 26, y + 26), card_width, 26, 5);
@@ -314,8 +388,8 @@ void ReaderApp::Impl::draw_statistics_calendar() {
         text(level.legend, legend_x + 32, legend_text_top, 24, 118);
         legend_x += 154;
     }
-    const int earliest = statistics_report.first_day >= 0 ? statistics_report.first_day : statistics_today;
-    const int latest = std::max<int>(statistics_report.last_day, statistics_today);
+    const int earliest = report.first_day >= 0 ? report.first_day : statistics_today;
+    const int latest = std::max<int>(report.last_day, statistics_today);
     const int first_year = calendar_date(std::min(earliest, statistics_today >= 0 ? statistics_today : earliest)).year;
     const int last_year = calendar_date(latest).year;
     const bool previous = statistics_year > first_year || (!annual && statistics_month > 1);
@@ -336,7 +410,7 @@ void ReaderApp::Impl::draw_statistics_data_management(bool all) {
 }
 
 void ReaderApp::Impl::draw_statistics_books() {
-    const auto& report = statistics_report;
+    const auto& report = statistics_data();
     auto& book_font = library_text_font();
     if (statistics_page == StatisticsPage::Book) {
         const int title_height = title_lines(book_font, statistics_book_title, 36, 136, 612, 32, true, 2);
@@ -391,10 +465,10 @@ void ReaderApp::Impl::draw_statistics_books() {
     text(summary, 648 - summary_width, top_for_middle(ui, 24, 144), 24, summary_width, 3);
     canvas.line(36, 184, 648, 184, 1, 2);
     constexpr int top = 196, row_height = 124;
-    if (report.books.empty())
+    if (!statistics_list_row(0))
         text(tr("暂无有效阅读记录"), 36, top + 40, 28, 612, 3);
-    for (unsigned i = 0; i < report.books.size(); ++i) {
-        const auto& book = report.books[i];
+    for (unsigned i = 0; const auto* row = statistics_list_row(i); ++i) {
+        const auto& book = *row;
         const int y = top + static_cast<int>(i) * row_height;
         const int title_middle = y + 40, subtitle_middle = y + 84;
         const auto time = statistics_duration(daily ? book.selected_day_ms : book.total_ms) + " ›";
@@ -415,7 +489,7 @@ void ReaderApp::Impl::draw_statistics_books() {
         auto& subtitle_font = subtitle.empty() ? book_font : ui;
         text(subtitle_font, subtitle.empty() ? book.path : subtitle, 36,
              top_for_middle(subtitle_font, 24, subtitle_middle), 24, 612, 3);
-        if (i + 1 < report.books.size()) canvas.line(36, y + row_height - 1, 647, y + row_height - 1, 12, 2);
+        if (statistics_list_row(i + 1)) canvas.line(36, y + row_height - 1, 647, y + row_height - 1, 12, 2);
         hits.push_back({24, y, 636, row_height, StatisticsBookBase + static_cast<int>(i)});
     }
     const auto pages = (report.matching_books + books_per_statistics_page - 1) / books_per_statistics_page;
@@ -528,6 +602,8 @@ void ReaderApp::Impl::statistics_back() {
     cancel_statistics_query();
     switch (statistics_page) {
     case StatisticsPage::Overview:
+        statistics_browse = {};
+        statistics_report.reset();
         draw_library(); overlay(); return;
     case StatisticsPage::Year:
     case StatisticsPage::Books:
@@ -538,7 +614,11 @@ void ReaderApp::Impl::statistics_back() {
     case StatisticsPage::Day:
         statistics_page = statistics_day < 0 ? StatisticsPage::Overview : StatisticsPage::Month; break;
     case StatisticsPage::Book:
-        if (statistics_from_details) { draw_details(); overlay(); return; }
+        if (statistics_from_details) {
+            statistics_browse = {};
+            statistics_report.reset();
+            draw_details(); overlay(); return;
+        }
         statistics_page = statistics_book_parent; break;
     case StatisticsPage::ClearBook:
         statistics_page = StatisticsPage::Book; break;
@@ -556,7 +636,7 @@ void ReaderApp::Impl::statistics_control(int id) {
         statistics_page = StatisticsPage::Settings;
         load_statistics_page(); return;
     }
-    if (id == StatisticsRetry) { load_statistics_page(); return; }
+    if (id == StatisticsRetry) { statistics_browse = {}; load_statistics_page(); return; }
     if (statistics_status != StoreStatus::Ok && statistics_status != StoreStatus::Missing && statistics_status != StoreStatus::Cleared) return;
     if (id == Prev || id == Next) {
         const int delta = id == Prev ? -1 : 1;
@@ -570,7 +650,7 @@ void ReaderApp::Impl::statistics_control(int id) {
             }
         } else if (statistics_page == StatisticsPage::Day || statistics_page == StatisticsPage::Books) {
             if (id == Prev && statistics_list_page > 0) --statistics_list_page;
-            else if (id == Next && (statistics_list_page + 1) * books_per_statistics_page < statistics_report.matching_books) ++statistics_list_page;
+            else if (id == Next && (statistics_list_page + 1) * books_per_statistics_page < statistics_data().matching_books) ++statistics_list_page;
             else return;
         } else return;
         load_statistics_page();
@@ -584,18 +664,17 @@ void ReaderApp::Impl::statistics_control(int id) {
         statistics_page = StatisticsPage::Day;
         statistics_list_page = 0;
     } else if ((statistics_page == StatisticsPage::Books || statistics_page == StatisticsPage::Day) && id >= StatisticsBookBase) {
-        const auto index = static_cast<unsigned>(id - StatisticsBookBase);
-        if (index >= statistics_report.books.size()) return;
-        const auto& book = statistics_report.books[index];
-        statistics_book_title = book.title.empty() ? basename(book.path) : book.title;
-        statistics_book_path = book.path;
-        statistics_book_id = book.id;
+        const auto* book = statistics_list_row(static_cast<unsigned>(id - StatisticsBookBase));
+        if (!book) return;
+        statistics_book_title = book->title.empty() ? basename(book->path) : book->title;
+        statistics_book_path = book->path;
+        statistics_book_id = book->id;
         statistics_book_parent = statistics_page;
         statistics_page = StatisticsPage::Book;
     } else if (statistics_page == StatisticsPage::Overview) {
         switch (id) {
         case StatisticsCalendar: {
-            const int day_number = statistics_today >= 0 ? statistics_today : statistics_report.last_day;
+            const int day_number = statistics_today >= 0 ? statistics_today : statistics_data().last_day;
             if (day_number < 0) return;
             statistics_year = calendar_date(day_number).year;
             statistics_page = StatisticsPage::Year;
