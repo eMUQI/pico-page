@@ -758,6 +758,13 @@ int main(int argc, char** argv) {
         assert(txt.open(directory + "sample.txt", error));
         assert(txt.metadata().title == "sample" && txt.spine().size() == 1 && txt.toc().size() == 1);
         assert(txt.metadata().book_id == sha256_file(directory + "sample.txt"));
+        {
+            const auto path = directory + "partial-md5.txt";
+            std::ofstream(path, std::ios::binary) << std::string(16384, 'a') << std::string(513, 'b');
+            EpubDocument sampled;
+            assert(sampled.open(path, error));
+            assert(sampled.metadata().partial_md5 == "066494374af98563a660994383b920fe");
+        }
         for (const auto* encoding : {"utf-8", "gb18030", "utf-16-le", "utf-16-be"}) {
             EpubDocument headings;
             const auto path = directory + "toc-" + encoding + ".txt";

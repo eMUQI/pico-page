@@ -1862,7 +1862,10 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
                 return fail(error, "TXT 阅读位置索引无效");
         } else {
             identity_scans.fetch_add(1, std::memory_order_relaxed);
-            std::array<unsigned char, 8192> buffer{};
+            constexpr std::size_t md5_sample_bytes = 1024;
+            constexpr std::size_t scan_buffer_bytes = 8 * 1024;
+            static_assert(scan_buffer_bytes % md5_sample_bytes == 0);
+            std::array<unsigned char, scan_buffer_bytes> buffer{};
 #ifdef ESP_PLATFORM
             auto yielded_at = xTaskGetTickCount();
 #endif
@@ -1914,10 +1917,35 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
             std::vector<std::uint32_t> part_offsets{0};
             std::uint32_t utf16_cr_boundary = 0;
             std::uint32_t position = 0, next_boundary = kTxtPartBytes;
+            std::size_t md5_sample_offset = 0;
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+            std::int64_t read_us = 0, hash_us = 0, decode_us = 0;
+#endif
             for (;;) {
                 if (cancelled()) return fail(error, "TXT 读取已取消", ContentFailureKind::Cancelled);
-                const auto count = std::fread(buffer.data(), 1, buffer.size(), next->file);
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+                const auto read_started_us = esp_timer_get_time();
+#endif
+                const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), next->file);
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+                const auto hash_started_us = esp_timer_get_time();
+                read_us += hash_started_us - read_started_us;
+#endif
+                if (count < buffer.size() && std::ferror(next->file)) return fail(error, "无法读取 TXT 文件");
+                if (count != std::min<std::size_t>(buffer.size(), next->txt_bytes - position))
+                    return fail(error, "无法读取 TXT 文件", ContentFailureKind::SourceChanged);
                 if (count && !sha.update(buffer.data(), count)) return fail(error, "TXT SHA-256 failed");
+                const std::size_t block_end = position + count;
+                for (; md5_sample_offset < block_end;
+                     md5_sample_offset = md5_sample_offset ? md5_sample_offset * 4 : md5_sample_bytes) {
+                    const auto sample_bytes = std::min(md5_sample_bytes, block_end - md5_sample_offset);
+                    if (!md5.update(buffer.data() + (md5_sample_offset - position), sample_bytes))
+                        return fail(error, "TXT partial MD5 failed");
+                }
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+                const auto decode_started_us = esp_timer_get_time();
+                hash_us += decode_started_us - hash_started_us;
+#endif
                 if (!position && count >= 2 && ((buffer[0] == 0xff && buffer[1] == 0xfe) || (buffer[0] == 0xfe && buffer[1] == 0xff))) {
                     utf16 = true; utf16_decoder.big_endian = buffer[0] == 0xfe;
                     parsed->metadata.txt_encoding = utf16_decoder.big_endian ? TxtEncoding::Utf16Be : TxtEncoding::Utf16Le;
@@ -1981,11 +2009,11 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
                         }
                     }
                 }
-                position += static_cast<std::uint32_t>(count);
-                if (count < buffer.size()) {
-                    if (std::ferror(next->file)) return fail(error, "无法读取 TXT 文件");
-                    break;
-                }
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+                decode_us += esp_timer_get_time() - decode_started_us;
+#endif
+                position = static_cast<std::uint32_t>(block_end);
+                if (count < buffer.size()) break;
             }
             utf8_valid = utf8_valid && remaining == 0;
             gb_valid = gb_valid && !gb_decoder.pending();
@@ -2001,12 +2029,12 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
             selected_toc.finish_line();
             parsed->metadata.txt_headings = std::move(selected_toc.headings);
             if (!sha.finish(parsed->metadata.book_id)) return fail(error, "TXT SHA-256 failed");
-            for (std::uint64_t offset = 0; offset < static_cast<std::uint64_t>(length); offset = offset == 0 ? 1024 : offset * 4) {
-                const auto size = static_cast<std::size_t>(std::min<std::uint64_t>(1024, length - offset));
-                if (Impl::read(next.get(), offset, buffer.data(), size) != size || !md5.update(buffer.data(), size))
-                    return fail(error, "TXT partial MD5 failed");
-            }
             if (!md5.finish(parsed->metadata.partial_md5)) return fail(error, "TXT partial MD5 failed");
+#ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
+            ESP_LOGI("reader_perf", "stage=txt_scan_breakdown us=%lld min_us=0 read_us=%lld hash_us=%lld decode_us=%lld bytes=%u",
+                     static_cast<long long>(read_us + hash_us + decode_us), static_cast<long long>(read_us),
+                     static_cast<long long>(hash_us), static_cast<long long>(decode_us), static_cast<unsigned>(position));
+#endif
         }
         parsed->spine.push_back({"text", "text", true, static_cast<std::uint32_t>(length)});
         for (const auto& heading : parsed->metadata.txt_headings)
