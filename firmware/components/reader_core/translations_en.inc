@@ -825,6 +825,7 @@
     {"暂无可显示释义。", "No definition to display."},
     {"暂无可用网络", "No network available"},
     {"暂无有效阅读记录", "No reading time recorded"},
+    {"暂无记录", "No records"},
     {"暂时无法准备位置，请重新检查。本机位置没有改动。", "Cannot prepare the position right now. Check again. Your position has not changed."},
     {"暂时无法开始，请稍后重试", "Cannot start right now. Try again later"},
     {"暂时无法打开，请返回后重试。", "Cannot open right now. Go back and retry."},

@@ -833,6 +833,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::unique_ptr<graphics::Canvas> detail_cover;
     ProgressResult detail_progress;
     std::optional<std::uint64_t> detail_size;
+    std::uint64_t detail_generation = 0;
+    std::optional<std::uint64_t> detail_statistics_ms;
+    bool detail_statistics_due = false, detail_statistics_redraw = false;
     std::optional<int> battery_percent;
     std::uint64_t ui_sequence = 0;
     bool book_scope = true, card_available = true, font_fallback = false, builtin_body = false, weight_unavailable = false,
@@ -1290,7 +1293,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void value_row(int id, const std::string &title, const std::string &description,
                    const std::string &value, int y, int height = 104, bool bold_value = false, bool opens = true,
-                   bool disabled = false, bool bottom_rule = true) {
+                   bool disabled = false, bool bottom_rule = true, std::uint8_t value_gray = 1) {
         const auto shown = !id || !opens || disabled ? value : value.empty() ? "›" : value + " ›";
         const int value_width = std::min(text_width(shown, 24), 400);
         const int title_width = 612 - value_width - 16;
@@ -1304,7 +1307,8 @@ struct ReaderApp::Impl final : DisplayBackend {
             text(title, 36, y + height / 2 - 42, 28, title_width, gray);
             text(description, 36, y + height / 2 + 4, 24, title_width, disabled ? 5 : 3);
         }
-        text(shown, 648 - value_width, top_for_middle(ui, 24, y + height / 2), 24, value_width, gray, bold_value);
+        text(shown, 648 - value_width, top_for_middle(ui, 24, y + height / 2), 24, value_width,
+             disabled ? gray : value_gray, bold_value);
         if (bottom_rule) canvas.line(36, y + height - 1, 647, y + height - 1, 12, 2);
         if (id && !disabled) hits.push_back({24, y, 636, height, id});
     }
@@ -3242,6 +3246,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         danger_button(ManageConfirm, remove ? tr("删除原书") : tr("清除进度"), 354, 1080, 306);
     }
     void manage_book();
+    void draw_detail_statistics_row();
+    void redraw_detail_statistics_row();
     void cover_title(const std::string &title, int x, int top, int width, int height, int initial_size) {
         const auto content = decode_utf8(title);
         graphics::LayoutSpec spec;

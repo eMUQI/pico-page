@@ -254,6 +254,9 @@ public:
     StoreStatus save_statistics_options(const StatisticsOptions& options, const StatisticsOptions* expected = nullptr) const;
     StoreStatus begin_statistics_writer(std::uint64_t& writer) const;
     StoreStatus statistics_book_id(const StatisticsBookSource& source, std::uint64_t& id, bool create) const;
+    /** Reads the committed duration for a caller-verified book. Ok sets zero for unbound or cleared history. */
+    StoreStatus statistics_total_ms(const StatisticsBookSource& source, std::uint64_t& total_ms,
+                                    const std::function<bool()>& stop = {}) const;
     StoreStatus commit_statistics(std::uint64_t writer, const StatisticsBookSource& source,
                                   const std::vector<StatisticsWrite>& records) const;
     StoreStatus query_statistics(const StatisticsQuery& query, StatisticsReport& report,

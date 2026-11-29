@@ -652,6 +652,103 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
     assert(report(root).book_count == 0);
 }
 
+void check_details_statistics_value(const Device& device, std::u32string_view text, std::uint8_t gray) {
+    constexpr int left = 248, top = 760, width = 412, height = 94, size = 24, middle = 808;
+    graphics::Canvas expected(width, height);
+    graphics::Font ui;
+    assert(ui.open_fallback() && ui.set_pixel_size(size));
+    int advance = 0;
+    for (const auto scalar : text) advance += ui.advance(scalar);
+    int above = 0, rows = 0;
+    assert(ui.ink_rows(U'中', above, rows) && rows > 0);
+    const int baseline = middle - top + above - rows / 2;
+    int x = 648 - left - advance;
+    for (const auto scalar : text) {
+        ui.draw(expected, scalar, x, baseline, gray);
+        x += ui.advance(scalar);
+    }
+    for (int row = 0; row < height; ++row)
+        for (int col = 0; col < width; ++col)
+            assert(device.app.canvas().pixel(left + col, top + row) == expected.pixel(col, row));
+}
+
+void details_statistics_summary(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string path = "Books/sample.txt";
+    fs::copy_file(fixtures / "sample.txt", root / path);
+    FileStore store(root.string());
+    std::string error;
+    assert(store.save_last_book(path, error, november_24_noon) == StoreStatus::Ok);
+    const StatisticsBookSource source{path, sha256_file((root / path).string()), "sample", -1, "txt-utf8-v1"};
+    std::uint64_t writer = 0;
+    assert(store.begin_statistics_writer(writer) == StoreStatus::Ok);
+    assert(store.commit_statistics(writer, source, {{1, november_24, 192000}}) == StoreStatus::Ok);
+
+    Device device(root, true);
+    const auto open_details = [&] {
+        assert(device.app.can_long_press_at(200, 251));
+        device.press(Input::TouchCenter, 200, 251, true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (device.app.view() != View::BookDetails || !device.app.pending_frame()) {
+            if (device.app.pending_frame() && device.app.prepare_frame()) device.app.complete_frame(true);
+            device.app.poll_background();
+            assert(std::chrono::steady_clock::now() < until);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check_details_statistics_value(device, U"›", 1);
+        assert(device.app.prepare_frame());
+        device.app.complete_frame(true);
+    };
+    const auto finish_summary = [&] {
+        device.app.poll_background();
+        wait_for(device.app, [&] { return !device.app.background_due() && !device.app.pending_frame(); });
+    };
+
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
+    open_details();
+    finish_summary();
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+
+    device.tap(50, 52);
+    open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.tap(50, 52);
+    finish_summary();
+    assert(device.app.view() == View::Library);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, {});
+
+    open_details();
+    finish_summary();
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+    device.tap(342, 815);
+    device.tap(342, 1030);
+    device.tap(507, 1128);
+    assert(report(root).total_ms == 0);
+    device.tap(50, 52);
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"暂无记录 ›", 3);
+    device.tap(50, 52);
+
+    open_details();
+    finish_summary();
+    check_details_statistics_value(device, U"暂无记录 ›", 3);
+    device.tap(50, 52);
+
+    const auto catalog = root / "PicoPage/data/statistics";
+    for (const auto* slot : {"catalog.0", "catalog.1"}) {
+        std::ofstream output(catalog / slot);
+        output << "invalid catalog";
+        assert(output.good());
+    }
+    open_details();
+    finish_summary();
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"›", 1);
+    device.tap(342, 815);
+    assert(device.app.view() == View::Statistics);
+}
+
 void cancel_query(Device& device) {
     ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
     device.press(Input::TouchCenter, 300, 50);
@@ -828,6 +925,7 @@ int main(int argc, char** argv) {
     catalog_capacity(directory / "capacity", fixtures, font);
     clear_with_failed_mirror(directory / "clear-mirror", fixtures, font);
     statistics_pagination(directory / "list-pages", font);
+    details_statistics_summary(directory / "details-summary", fixtures, font);
     const auto root = directory / "calendar";
     prepare_card(root, font);
     seed_history(root);

@@ -23,6 +23,10 @@ void StatisticsWork::run(const FileStore& store, const std::function<bool()>& st
     case Kind::Options:
         status = store.save_statistics_options(options, &previous_options);
         return;
+    case Kind::DetailSummary:
+        if (!stop()) status = store.statistics_total_ms(*source, detail_total_ms, stop);
+        if (stop()) status = StoreStatus::Cancelled;
+        return;
     case Kind::Clear:
         for (const auto& binding : bindings) {
             std::uint64_t id = 0;
@@ -206,7 +210,7 @@ void ReaderApp::Impl::cancel_statistics_query() {
                                statistics_pending->kind == StatisticsWork::Kind::LoadOptions))
         statistics_pending.reset();
     if (counting_job && counting_job->request.statistics &&
-        counting_job->request.statistics->kind == StatisticsWork::Kind::Query) counting_job->cancel();
+        counting_job->request.statistics->is_cancellable_read()) counting_job->cancel();
 }
 
 void ReaderApp::Impl::save_statistics_options(StatisticsOptions options) {
@@ -223,6 +227,10 @@ void ReaderApp::Impl::save_statistics_options(StatisticsOptions options) {
 
 void ReaderApp::Impl::clear_statistics(std::uint64_t book_id) {
     cancel_statistics_query();
+    if (book_id && statistics_from_details && statistics_page == StatisticsPage::Book) {
+        detail_statistics_ms.reset();
+        detail_statistics_due = false;
+    }
     statistics_pending = std::make_shared<StatisticsWork>();
     statistics_pending->kind = StatisticsWork::Kind::Clear;
     statistics_pending->book_id = book_id;
@@ -240,6 +248,14 @@ void ReaderApp::Impl::clear_statistics(std::uint64_t book_id) {
 void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
     if (work.mount != statistics_mount) return;
     const bool okay = work.status == StoreStatus::Ok;
+    if (work.kind == StatisticsWork::Kind::DetailSummary) {
+        if (okay && view == View::BookDetails && work.request == detail_generation && work.source &&
+            work.source->path == detail_path && work.source->content_id == detail_metadata.book_id) {
+            detail_statistics_ms = work.detail_total_ms;
+            detail_statistics_redraw = true;
+        }
+        return;
+    }
     if (work.kind == StatisticsWork::Kind::Commit) {
         if (work.writer) statistics_writer = work.writer;
         statistics_save_failed = !okay || statistics_lost_on_handoff;
@@ -275,6 +291,12 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         statistics_retry_ms = 0;
     }
     if (!current) return;
+    if (statistics_from_details && statistics_page == StatisticsPage::Book && statistics_book_path == detail_path) {
+        if (work.kind == StatisticsWork::Kind::Query) {
+            detail_statistics_ms = okay ? std::optional<std::uint64_t>{work.report.total_ms} : std::nullopt;
+            detail_statistics_due = false;
+        } else if (work.kind == StatisticsWork::Kind::Clear && okay) detail_statistics_ms = 0;
+    }
     statistics_status = work.status;
     statistics_loading = false;
     if (okay && statistics_page != StatisticsPage::Settings &&
@@ -304,7 +326,13 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
     if (!allow_start || !card_available || usb_prepared || portal_live || statistics_serial_transfer ||
         sleep_destination_captured || active_network || network_worker_id || view == View::Sleeping ||
         view == View::PowerOff || view == View::PowerMenu || power_menu_wait || display.busy()) return;
-    if (!statistics_pending && !statistics_running && !statistics_collector.pending_count()) return;
+    if (detail_statistics_redraw && view == View::BookDetails) {
+        redraw_detail_statistics_row();
+        return;
+    }
+    const bool detail_due = detail_statistics_due && view == View::BookDetails && detail_error.empty() &&
+                            !detail_metadata.book_id.empty() && !statistics_collector.pending_count();
+    if (!statistics_pending && !statistics_running && !statistics_collector.pending_count() && !detail_due) return;
     const auto now_ms = statistics_milliseconds();
     if (statistics_running && now_ms >= statistics_next_sample_ms) {
         statistics_collector.sample(statistics_now());
@@ -314,7 +342,7 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
     if (statistics_retry_ms && now_ms >= statistics_retry_ms) statistics_retry_ms = 0;
     const bool commit_due = statistics_flush_requested && statistics_collector.pending_count() && !statistics_retry_ms &&
         !save_failed && (statistics_pending || (idle && now_ms >= statistics_commit_after_ms));
-    if (!commit_due && !statistics_pending) return;
+    if (!commit_due && !statistics_pending && !detail_due) return;
     if (save_job || bookmark_job || foreground_job || pending_content || cover_job || counting_job || content_loading) return;
     if (session.needs_save() && !save_failed) {
         if (statistics_pending) schedule_save();
@@ -324,6 +352,15 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
     if (commit_due && !(statistics_pending && statistics_pending->kind == StatisticsWork::Kind::Clear))
         work = statistics_batch();
     if (!work) work = std::exchange(statistics_pending, {});
+    if (!work && detail_due) {
+        detail_statistics_due = false;
+        work = std::make_shared<StatisticsWork>();
+        work->kind = StatisticsWork::Kind::DetailSummary;
+        work->source = StatisticsBookSource{detail_path, detail_metadata.book_id, {}, -1,
+                                            revision_for(detail_path, detail_metadata)};
+        work->mount = statistics_mount;
+        work->request = detail_generation;
+    }
     if (!work) return;
     start_statistics_work(std::move(work));
 }
@@ -341,8 +378,9 @@ void ReaderApp::Impl::start_statistics_work(std::shared_ptr<StatisticsWork> work
 
 bool ReaderApp::Impl::statistics_worker_idle() {
     statistics_browse = {};
+    detail_statistics_due = detail_statistics_redraw = false;
     if (!counting_job || !counting_job->request.statistics) return true;
-    if (counting_job->request.statistics->kind == StatisticsWork::Kind::Query) counting_job->cancel();
+    if (counting_job->request.statistics->is_cancellable_read()) counting_job->cancel();
     poll_counting_job();
     return !counting_job;
 }
@@ -364,6 +402,8 @@ void ReaderApp::Impl::retire_statistics_mount() {
     ++statistics_mount;
     statistics_browse = {};
     statistics_report.reset();
+    detail_statistics_ms.reset();
+    detail_statistics_due = detail_statistics_redraw = false;
     statistics_writer = 0;
     statistics_running = false;
     statistics_session = 0;

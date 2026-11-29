@@ -1348,6 +1348,7 @@
   "{data}没有保存到 TF 卡，仍要关机吗？": "{data} was not saved to the microSD card. Shut down anyway?",
   "{saved}请长按电源键强制关机；若连接 USB，请拔下电源线。": "{saved} Hold power to force shutdown. If USB is connected, unplug the power cable.",
   "本书统计": "Book statistics",
+  "暂无记录": "No records",
   "阅读统计": "Statistics",
   "不足 1 秒": "<1 s",
   " 秒": " s",
