@@ -193,6 +193,12 @@ bool finish_panel_shutdown(std::string& error) {
     return failure(error, "Panel shutdown", result);
 }
 
+void shutdown_panel_if_due(std::int64_t now_us) {
+    if (!panel_power.shutdown_due(now_us)) return;
+    std::string error;
+    finish_panel_shutdown(error);
+}
+
 bool suspend_sleep_io_locked(bool host_off, std::string& error) {
     if (!restore_sleep_io_locked(error)) return false;
     suppress_touch = true;
@@ -839,15 +845,15 @@ bool poll(Event& event, std::string& error) {
             system_event(long_press ? EventKind::PowerLong : EventKind::Power, event);
             return true;
         }
-        if (!read) return false;
+        if (!read) {
+            shutdown_panel_if_due(esp_timer_get_time());
+            return false;
+        }
         if (suppress_power && !(read_pico_pmu_get()->key_state & 1) && now >= power_ignore_until) suppress_power = false;
     }
     if (xQueueReceive(touch_events, &event, 0) == pdTRUE) {
         touch_moves.receive(event);
-    } else if (panel_power.shutdown_due(now)) {
-        std::string shutdown_error;
-        finish_panel_shutdown(shutdown_error);
-    }
+    } else shutdown_panel_if_due(now);
     return true;
 }
 
