@@ -1,0 +1,332 @@
+--- a/src/output_lcd/lcd_driver.c
++++ b/src/output_lcd/lcd_driver.c
+@@ -140,6 +140,15 @@
+     // DMA descriptors pool
+     dma_descriptor_t* dma_nodes;
+
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++    int dma_channel_id;
++    dma_descriptor_t* static_dma_nodes;
++    size_t static_dma_node_count;
++    bool static_dma_active;
++    uint32_t static_dma_vsync_status;
++    uint32_t static_dma_vsync_eof_addr;
++#endif
++
+     /// LCD peripheral source clock frequency (Hz), from clock tree when available.
+     uint32_t src_clk_hz;
+
+@@ -157,6 +166,14 @@
+ } s3_lcd_t;
+
+ static s3_lcd_t lcd = { 0 };
++
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++static IRAM_ATTR void capture_static_dma_completion(void) {
++    gdma_dev_t* dma = GDMA_LL_GET_HW(0);
++    lcd.static_dma_vsync_status = gdma_ll_tx_get_interrupt_status(dma, lcd.dma_channel_id, true);
++    lcd.static_dma_vsync_eof_addr = gdma_ll_tx_get_eof_desc_addr(dma, lcd.dma_channel_id);
++}
++#endif
+
+ void IRAM_ATTR epd_lcd_line_source_cb(line_cb_func_t line_source, void* payload) {
+     lcd.line_source_cb = line_source;
+@@ -275,6 +292,9 @@
+         // (e.g. 688 < 1000) run a duplicate second batch and roughly 2x frame time.
+         int batches_needed = lcd.display_lines / LINE_BATCH;
+         if (lcd.batches >= batches_needed) {
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++            if (lcd.static_dma_active) capture_static_dma_completion();
++#endif
+             lcd_ll_stop(lcd.hal.dev);
+             if (lcd.frame_done_cb != NULL) {
+                 (*lcd.frame_done_cb)(lcd.frame_cb_payload);
+@@ -345,6 +365,7 @@
+     ESP_RETURN_ON_ERROR(
+         gdma_new_ahb_channel(&dma_chan_config, &lcd.dma_chan, NULL), TAG, "alloc DMA channel failed"
+     );
++    ESP_RETURN_ON_ERROR(gdma_get_channel_id(lcd.dma_chan, &lcd.dma_channel_id), TAG, "get DMA channel ID failed");
+     // IDF 6.0's gdma_connect no longer implicitly resets the channel (removed).
+     // Do it explicitly to match IDF 5.4 behavior.
+     gdma_reset(lcd.dma_chan);
+@@ -528,6 +549,13 @@
+     assert(lcd.bb_size < DMA_DESCRIPTOR_BUFFER_MAX_SIZE);
+     lcd.dma_nodes = heap_caps_calloc(1, sizeof(dma_descriptor_t) * 2, dma_flags);
+     ESP_RETURN_ON_FALSE(lcd.dma_nodes, ESP_ERR_NO_MEM, TAG, "no mem for dma nodes");
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++    if (lcd.display_lines > 0 && lcd.display_lines < LINE_BATCH) {
++        lcd.static_dma_node_count = lcd.display_lines / BOUNCE_BUF_LINES;
++        lcd.static_dma_nodes = heap_caps_calloc(lcd.static_dma_node_count, sizeof(dma_descriptor_t), dma_flags);
++        if (!lcd.static_dma_nodes) ESP_LOGW(TAG, "Static DMA descriptors unavailable");
++    }
++#endif
+     return ESP_OK;
+ }
+
+@@ -544,6 +572,10 @@
+         heap_caps_free(lcd.dma_nodes);
+         lcd.dma_nodes = NULL;
+     }
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++    heap_caps_free(lcd.static_dma_nodes);
++    lcd.static_dma_nodes = NULL;
++#endif
+ }
+
+ /**
+@@ -788,7 +820,7 @@
+     );
+ }
+
+-void IRAM_ATTR epd_lcd_start_frame() {
++static void IRAM_ATTR start_lcd_frame(dma_descriptor_t* nodes, bool static_lines) {
+     int initial_lines = min(LINE_BATCH, lcd.display_lines);
+
+     // hsync: pulse width, back porch, active width, front porch
+@@ -812,15 +844,17 @@
+     lcd_ll_stop(lcd.hal.dev);
+     lcd_ll_reset(lcd.hal.dev);
+     lcd_ll_fifo_reset(lcd.hal.dev);
+-    lcd_ll_enable_auto_next_frame(lcd.hal.dev, true);
++    lcd_ll_enable_auto_next_frame(lcd.hal.dev, !static_lines);
+
+     lcd.batches = 0;
+     lcd.bb_eof_count = 0;
+-    fill_bounce_buffer(lcd.bounce_buffer[0]);
+-    fill_bounce_buffer(lcd.bounce_buffer[1]);
++    if (!static_lines) {
++        fill_bounce_buffer(lcd.bounce_buffer[0]);
++        fill_bounce_buffer(lcd.bounce_buffer[1]);
++    }
+
+     // the start of DMA should be prior to the start of LCD engine
+-    gdma_start(lcd.dma_chan, (intptr_t)&lcd.dma_nodes[0]);
++    gdma_start(lcd.dma_chan, (intptr_t)nodes);
+
+     // enter a critical section to ensure the frame start timing is correct
+     taskENTER_CRITICAL(&frame_start_spinlock);
+@@ -843,6 +877,90 @@
+     taskEXIT_CRITICAL(&frame_start_spinlock);
+ }
+
++void IRAM_ATTR epd_lcd_start_frame() {
++    start_lcd_frame(lcd.dma_nodes, false);
++}
++
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++static void stop_static_dma(void) {
++    gdma_dev_t* dma = GDMA_LL_GET_HW(0);
++    lcd_ll_stop(lcd.hal.dev);
++    gdma_stop(lcd.dma_chan);
++    gdma_reset(lcd.dma_chan);
++    const uint32_t raw = gdma_ll_tx_get_interrupt_status(dma, lcd.dma_channel_id, true);
++    gdma_ll_tx_clear_interrupt_status(dma, lcd.dma_channel_id, raw);
++    lcd_ll_clear_interrupt_status(lcd.hal.dev, LCD_LL_EVENT_VSYNC_END);
++}
++#endif
++
++bool epd_lcd_start_static_frame(const uint8_t* line, int lines, frame_done_func_t done, void* payload) {
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++    if (!lcd.static_dma_nodes || lines <= 0 || lines > lcd.display_lines || lines % BOUNCE_BUF_LINES) {
++        return false;
++    }
++
++    gdma_dev_t* dma = GDMA_LL_GET_HW(0);
++    // The SDK interrupt handler clears the EOF latch before invoking its callback.
++    gdma_ll_tx_enable_interrupt(dma, lcd.dma_channel_id, GDMA_LL_EVENT_TX_EOF, false);
++    stop_static_dma();
++    gdma_ll_tx_set_eof_mode(dma, lcd.dma_channel_id, true);
++
++    memset(lcd.bounce_buffer[0], 0, lcd.bb_size);
++    memset(lcd.bounce_buffer[1], 0, lcd.bb_size);
++    for (int i = 0; i < BOUNCE_BUF_LINES; ++i) {
++        const int offset = i * (lcd.line_bytes + lcd.dummy_bytes) + lcd.dummy_bytes % 2;
++        memcpy(lcd.bounce_buffer[0] + offset, line, lcd.line_bytes);
++    }
++
++    const size_t active_nodes = lines / BOUNCE_BUF_LINES;
++    for (size_t i = 0; i < lcd.static_dma_node_count; ++i) {
++        const bool final_node = i + 1 == lcd.static_dma_node_count;
++        dma_descriptor_t* node = &lcd.static_dma_nodes[i];
++        node->dw0.size = lcd.bb_size;
++        node->dw0.length = lcd.bb_size;
++        node->dw0.owner = DMA_DESCRIPTOR_BUFFER_OWNER_DMA;
++        node->dw0.suc_eof = final_node;
++        node->buffer = lcd.bounce_buffer[i >= active_nodes];
++        node->next = final_node ? NULL : node + 1;
++    }
++
++    lcd.static_dma_vsync_status = 0;
++    lcd.static_dma_vsync_eof_addr = 0;
++    lcd.static_dma_active = true;
++    epd_lcd_frame_done_cb(done, payload);
++    start_lcd_frame(lcd.static_dma_nodes, true);
++    return true;
++#else
++    return false;
++#endif
++}
++
++bool epd_lcd_finish_static_frame(bool vsync_received) {
++#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
++    taskENTER_CRITICAL(&frame_start_spinlock);
++    lcd.static_dma_active = false;
++    epd_lcd_frame_done_cb(NULL, NULL);
++    stop_static_dma();
++    gdma_dev_t* dma = GDMA_LL_GET_HW(0);
++    gdma_ll_tx_set_eof_mode(dma, lcd.dma_channel_id, false);
++    gdma_ll_tx_enable_interrupt(dma, lcd.dma_channel_id, GDMA_LL_EVENT_TX_EOF, true);
++    taskEXIT_CRITICAL(&frame_start_spinlock);
++
++    const uint32_t expected_eof = (uintptr_t)&lcd.static_dma_nodes[lcd.static_dma_node_count - 1];
++    const uint32_t status = lcd.static_dma_vsync_status;
++    const bool complete = vsync_received && (status & GDMA_LL_EVENT_TX_EOF) &&
++        !(status & GDMA_LL_EVENT_TX_DESC_ERROR) && lcd.static_dma_vsync_eof_addr == expected_eof;
++    if (!complete) {
++        ESP_LOGW(TAG, "static DMA incomplete vsync=%d status=0x%lx eof=0x%lx expected=0x%lx",
++            vsync_received, (unsigned long)status,
++            (unsigned long)lcd.static_dma_vsync_eof_addr, (unsigned long)expected_eof);
++    }
++    return complete;
++#else
++    return false;
++#endif
++}
++
+ #else
+
+ /// Dummy implementation to link on the old ESP32
+--- a/src/output_lcd/lcd_driver.h
++++ b/src/output_lcd/lcd_driver.h
+@@ -11,3 +11,5 @@
+ void epd_lcd_frame_done_cb(frame_done_func_t, void* payload);
+ void epd_lcd_line_source_cb(line_cb_func_t, void* payload);
+ void epd_lcd_start_frame();
++bool epd_lcd_start_static_frame(const uint8_t* line, int lines, frame_done_func_t done, void* payload);
++bool epd_lcd_finish_static_frame(bool vsync_received);
+--- a/src/output_lcd/render_lcd.c
++++ b/src/output_lcd/render_lcd.c
+@@ -63,6 +63,18 @@
+     return awoken;
+ }
+
++static void IRAM_ATTR notify_lcd_frame_done(void* payload) {
++    RenderContext_t* ctx = payload;
++    BaseType_t task_awoken = pdFALSE;
++    xSemaphoreGiveFromISR(ctx->frame_done, &task_awoken);
++    portYIELD_FROM_ISR();
++}
++
++static void IRAM_ATTR record_short_scan(RenderContext_t* ctx) {
++    atomic_fetch_add_explicit(&ctx->short_scans, 1, memory_order_relaxed);
++    atomic_fetch_or_explicit(&ctx->error, EPD_DRAW_EMPTY_LINE_QUEUE, memory_order_relaxed);
++}
++
+ /// start the next frame in the current update cycle
+ static void IRAM_ATTR handle_lcd_frame_done(RenderContext_t* ctx) {
+     epd_lcd_frame_done_cb(NULL, NULL);
+@@ -71,14 +83,10 @@
+     // 扫描先于供数结束时解除生产者等待，禁止残留行进入下一相位。
+     // Release producers if scan ends before consumption; never carry stale lines into the next phase.
+     if (ctx->lines_consumed < ctx->lines_total) {
+-        atomic_fetch_add_explicit(&ctx->short_scans, 1, memory_order_relaxed);
+-        atomic_fetch_or_explicit(&ctx->error, EPD_DRAW_EMPTY_LINE_QUEUE, memory_order_relaxed);
+-    }
+-
+-    BaseType_t task_awoken = pdFALSE;
+-    xSemaphoreGiveFromISR(ctx->frame_done, &task_awoken);
+-
+-    portYIELD_FROM_ISR();
++        record_short_scan(ctx);
++    }
++
++    notify_lcd_frame_done(ctx);
+ }
+
+ void lcd_do_update(RenderContext_t* ctx) {
+@@ -187,12 +195,19 @@
+     assert(ctx->static_line_buffer != NULL);
+
+     push_pixels_populate_line(ctx, color);
+-    epd_lcd_frame_done_cb((frame_done_func_t)handle_lcd_frame_done, ctx);
+-    epd_lcd_line_source_cb((line_cb_func_t)&push_pixels_isr, ctx);
+-
+     epd_set_mode(1);
+-    epd_lcd_start_frame();
+-    xSemaphoreTake(ctx->frame_done, portMAX_DELAY);
++    const bool full_height = ctx->area.y == 0 && ctx->area.height == ctx->display_height;
++    if (full_height && epd_lcd_start_static_frame(ctx->static_line_buffer, ctx->lines_total,
++                                                  notify_lcd_frame_done, ctx)) {
++        const bool vsync_received = xSemaphoreTake(ctx->frame_done, pdMS_TO_TICKS(100)) == pdTRUE;
++        if (!epd_lcd_finish_static_frame(vsync_received)) record_short_scan(ctx);
++        xSemaphoreTake(ctx->frame_done, 0);
++    } else {
++        epd_lcd_frame_done_cb((frame_done_func_t)handle_lcd_frame_done, ctx);
++        epd_lcd_line_source_cb((line_cb_func_t)&push_pixels_isr, ctx);
++        epd_lcd_start_frame();
++        xSemaphoreTake(ctx->frame_done, portMAX_DELAY);
++    }
+     epd_set_mode(0);
+
+     free(ctx->static_line_buffer);
+--- a/src/render.c
++++ b/src/render.c
+@@ -33,6 +33,7 @@
+ }
+
+ const int clear_cycle_time = 15;
++static const int default_clear_cycle_count = 3;
+
+ #define RTOS_ERROR_CHECK(x)       \
+     do {                          \
+@@ -422,26 +423,25 @@
+     }
+ }
+
++static void clear_area_cycles(EpdRect area, int cycles, int cycle_time, bool stop_on_error) {
++    // 此面板擦白需要比压黑更多相位，否则容易停在浅灰。
++    const int phases_per_color[] = { 10, 13, 3 };
++    for (int cycle = 0; cycle < cycles; ++cycle) {
++        for (int color = 0; color < 3; ++color) {
++            for (int phase = 0; phase < phases_per_color[color]; ++phase) {
++                epd_push_pixels(area, cycle_time, color);
++                if (stop_on_error && atomic_load_explicit(&render_context.error, memory_order_relaxed)) return;
++            }
++        }
++    }
++}
++
+ void epd_clear_area(EpdRect area) {
+-    epd_clear_area_cycles(area, 3, clear_cycle_time);     //  3 --->   1  20251124 test
++    epd_clear_area_cycles(area, default_clear_cycle_count, clear_cycle_time);
+ }
+
+ void epd_clear_area_cycles(EpdRect area, int cycles, int cycle_time) {
+-    const short white_time = cycle_time;
+-    const short dark_time = cycle_time;
+-
+-    for (int c = 0; c < cycles; c++) {
+-        for (int i = 0; i < 10; i++) {                       //  10 --->   3  20251124 test
+-            epd_push_pixels(area, dark_time, 0);
+-        }
+-        // 此面板擦白需要比压黑更多相位，否则容易停在浅灰。
+-        for (int i = 0; i < 13; i++) {
+-            epd_push_pixels(area, white_time, 1);
+-        }
+-        for (int i = 0; i < 3; i++) {                       //  3 --->   1  20251124 test
+-            epd_push_pixels(area, white_time, 2);
+-        }
+-    }
++    clear_area_cycles(area, cycles, cycle_time, false);
+ }
+
+ enum EpdDrawError epd_clear_checked(void) {
+@@ -450,7 +450,7 @@
+     atomic_store(&render_context.empty_line_queues, 0);
+     atomic_store(&render_context.short_scans, 0);
+     atomic_store(&render_context.first_empty_line, -1);
+-    epd_clear();
++    clear_area_cycles(epd_full_screen(), default_clear_cycle_count, clear_cycle_time, true);
+     if (render_context.error != EPD_DRAW_SUCCESS) {
+         ESP_LOGE("epdiy", "clear failed error=%u short=%u",
+             (unsigned)render_context.error, atomic_load(&render_context.short_scans));
