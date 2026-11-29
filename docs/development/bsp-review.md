@@ -44,6 +44,7 @@ ESP-IDF 锁为 v6.1，完整提交见 `firmware/board/esp-idf-revision.txt`。ID
 | `sy7636a-power-off.patch`、`read-pico-panel-power-off.patch` | `sy7636a.c`、`read_pico_board.c` | 面板关电仍依次尝试各步骤并保留放电等待。板级入口返回驱动错误，成功后才清除面板上电标记 | Apache-2.0 |
 | `epdiy-underrun-diagnostics.patch` | epdiy 渲染 | 欠载分支增加原子计数与行号，区分无效生产者、空队列和扫描未消费完；新增 `epd_clear_checked()` 返回清屏扫描的累计错误 | LGPL-3.0-or-later |
 | `epdiy-underrun-ownership.patch` | epdiy LCD 输出 | 供数任务读取原子错误位并在欠载后退出；扫描完成且两个供数任务交还队列之后，由显示所有者统一清理 | LGPL-3.0-or-later |
+| `epdiy-static-clear-dma.patch` | epdiy 清屏与 LCD 输出 | 全屏清理的每个相位由有限 DMA 描述符链发送固定行数据，在 LCD 扫描结束时核对末描述符；描述符分配失败时沿用原供数路径 | LGPL-3.0-or-later |
 | `epdiy-row-phases.patch` | epdiy 渲染 | 逐行相位查找表的借用接口，用于水波纹翻页；关闭时原查找路径不变 | LGPL-3.0-or-later |
 | `epdiy-phase-spans.patch` | epdiy 渲染 | 按列段为每行相位减去延迟，用于斜掠翻页；借用缓冲在绘制返回前不可修改 | LGPL-3.0-or-later |
 | `epdiy-scheduled-phases.patch` | epdiy 渲染 | 翻页效果的一次扫描事务内逐拍准备行相位；每拍供数汇合后更新借用缓冲，失败退出时关闭扫描并释放借用 | LGPL-3.0-or-later |

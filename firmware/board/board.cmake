@@ -33,6 +33,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-phase-spans.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-scheduled-phases.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-underrun-ownership.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-static-clear-dma.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-unchanged-pixels.h"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-rtc-response.patch"
     "${CMAKE_CURRENT_LIST_DIR}/patches/read-pico-sd-busy.patch"
@@ -121,6 +122,12 @@ execute_process(COMMAND git apply --unsafe-paths
     WORKING_DIRECTORY "${READ_PICO_ADAPTED}/epdiy" RESULT_VARIABLE underrun_ownership_patch_result)
 if(NOT underrun_ownership_patch_result EQUAL 0)
     message(FATAL_ERROR "Cannot apply EPD underrun ownership patch")
+endif()
+execute_process(COMMAND git apply --unsafe-paths --whitespace=fix
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-static-clear-dma.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/epdiy" RESULT_VARIABLE static_clear_dma_patch_result)
+if(NOT static_clear_dma_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply EPD static clear DMA patch")
 endif()
 file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/read_pico_pmu")
 file(COPY "${READ_PICO_SOURCE}/components/read_pico_pmu" DESTINATION "${READ_PICO_ADAPTED}")
