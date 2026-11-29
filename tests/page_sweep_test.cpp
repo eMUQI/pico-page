@@ -18,12 +18,9 @@ const EpdWaveformTempInterval interval{0, 50};
 bool allocation_fails = false, source_missing = false, reverse = false;
 PageWaveform waveform = PageWaveform::Ripple;
 PageTurnOrigin origin = PageTurnOrigin::Middle;
-int allocations = 0, frees = 0, builds = 0, draws = 0, fail_at = -1, rotation = EPD_ROT_INVERTED_PORTRAIT;
-const std::uint8_t* const* borrowed = nullptr;
-const std::int8_t* rows = nullptr;
-unsigned count = 0;
-const EpdPhaseSpan* spans = nullptr;
-unsigned span_count = 0;
+int allocations = 0, frees = 0, builds = 0, transactions = 0, scans = 0, fail_at = -1;
+int rotation = EPD_ROT_INVERTED_PORTRAIT;
+bool scanning = false;
 }
 extern const EpdWaveform E0470_WAVEFORM{0, 0, nullptr, nullptr};
 extern const EpdWaveform E0470_GRAY8_WAVEFORM{0, 1, nullptr, &interval};
@@ -43,9 +40,9 @@ void* heap_caps_aligned_alloc(std::size_t alignment, std::size_t bytes, unsigned
     ++allocations;
     return std::aligned_alloc(alignment, bytes);
 }
-void heap_caps_free(void* p) { assert(!borrowed); if (p) ++frees; std::free(p); }
+void heap_caps_free(void* p) { assert(!scanning); if (p) ++frees; std::free(p); }
 extern "C" void epd_build_1ppB_lut_1k(std::uint8_t* lut, const EpdWaveformPhases* source, int phase) {
-    assert(!borrowed && source == &source_phases && phase >= 0 && phase < source->phases);
+    assert(!scanning && source == &source_phases && phase >= 0 && phase < source->phases);
     ++builds;
     std::memset(lut, phase, 1024);
 }
@@ -54,16 +51,11 @@ int epd_height() { return width; }
 int epd_get_rotation() { return rotation; }
 EpdRect epd_full_screen() { return {0, 0, height, width}; }
 void epd_difference_image_cropped(const std::uint8_t*, const std::uint8_t*, EpdRect, std::uint8_t*, bool*, std::uint8_t*) {}
-void epd_set_line_phase_luts(const std::uint8_t* const* p, const std::int8_t* r, unsigned n,
-                            const EpdPhaseSpan* draw_spans, unsigned draw_span_count) {
-    borrowed = p; rows = r; count = n; spans = draw_spans; span_count = draw_span_count;
-}
-EpdDrawError epd_draw_base(EpdRect, const std::uint8_t*, EpdRect, EpdDrawMode mode, int temperature,
-                          const bool* dirty, const std::uint8_t*, const EpdWaveform* drive_waveform) {
-    assert(borrowed && rows && count > 0 && temperature == 24);
-    assert(mode == (MODE_PACKING_1PPB_DIFFERENCE | MODE_GL16));
-    assert(drive_waveform->num_temp_ranges == 1 && drive_waveform->temp_intervals == &interval);
-    assert(drive_waveform->mode_data[0]->range_data[0]->phases == 1);
+static void check_scan(int frame, const bool* dirty, const EpdLinePhaseSchedule& schedule, unsigned count) {
+    const auto* const* luts = schedule.luts;
+    const auto* rows = schedule.rows;
+    const auto* spans = schedule.spans;
+    const auto span_count = schedule.span_count;
     const bool touch = waveform == PageWaveform::TouchPosition;
     const bool diagonal = waveform == PageWaveform::Diagonal || (touch && origin != PageTurnOrigin::Middle);
     if (diagonal) {
@@ -83,11 +75,11 @@ EpdDrawError epd_draw_base(EpdRect, const std::uint8_t*, EpdRect, EpdDrawMode mo
             const int row_delay = (reverse ? width - 1 - row : row) * 5 / width;
             bool active = false;
             for (unsigned i = 0; i < span_count; ++i) {
-                const int expected = draws - row_delay - spans[i].delay;
+                const int expected = frame - row_delay - spans[i].delay;
                 const int phase_index = rows[row] - spans[i].delay;
                 if (expected >= 0 && expected < E0470_GRAY8_GL16_FRAMES) {
                     assert(phase_index >= 0 && static_cast<unsigned>(phase_index) < count);
-                    assert(borrowed[phase_index][0] == expected);
+                    assert(luts[phase_index][0] == expected);
                     active = true;
                 } else {
                     assert(phase_index < 0 || static_cast<unsigned>(phase_index) >= count);
@@ -101,14 +93,33 @@ EpdDrawError epd_draw_base(EpdRect, const std::uint8_t*, EpdRect, EpdDrawMode mo
         else assert(count == E0470_GRAY8_GL16_FRAMES);
         for (int row = 0; row < width; ++row) {
             const int distance = reverse ? width - 1 - row : row;
-            const int expected = draws - distance * 16 / width;
+            const int expected = frame - distance * 16 / width;
             const bool active = expected >= 0 && expected < E0470_GRAY8_GL16_FRAMES;
             assert(dirty[row] == active);
             assert((rows[row] >= 0 && static_cast<unsigned>(rows[row]) < count) == active);
-            if (active) assert(borrowed[rows[row]][0] == expected);
+            if (active) assert(luts[rows[row]][0] == expected);
         }
     }
-    return draws++ == fail_at ? EPD_DRAW_EMPTY_LINE_QUEUE : EPD_DRAW_SUCCESS;
+}
+EpdDrawError epd_draw_line_phases(const std::uint8_t* data, int temperature, const bool* dirty,
+                                  const std::uint8_t* columns, const EpdWaveform* carrier,
+                                  const EpdLinePhaseSchedule* schedule) {
+    assert(data && dirty && columns && temperature == 24);
+    assert(!scanning && schedule && schedule->frame_count > 0 && schedule->prepare_frame);
+    assert(schedule->luts && schedule->rows);
+    assert(carrier->num_modes == 1 && carrier->num_temp_ranges == 1 && carrier->temp_intervals == &interval);
+    assert(carrier->mode_data[0]->type == MODE_GL16);
+    assert(carrier->mode_data[0]->range_data[0]->phases == 1);
+    ++transactions;
+    for (unsigned frame = 0; frame < schedule->frame_count; ++frame) {
+        const unsigned count = schedule->prepare_frame(frame, schedule->context);
+        assert(count > 0 && count <= schedule->lut_capacity);
+        scanning = true;
+        check_scan(static_cast<int>(frame), dirty, *schedule, count);
+        scanning = false;
+        if (scans++ == fail_at) return EPD_DRAW_EMPTY_LINE_QUEUE;
+    }
+    return EPD_DRAW_SUCCESS;
 }
 int main() {
     source_missing = true; assert(!prepare_page_sweep(PageWaveform::Ripple)); source_missing = false;
@@ -134,15 +145,18 @@ int main() {
             reverse = direction;
             std::fill(back.begin(), back.end(), 0x15);
             for (fail_at = 0; fail_at < ticks; ++fail_at) {
-                draws = 0;
+                transactions = 0;
+                scans = 0;
                 assert(present_page_sweep(display, 24, reverse, origin) == EPD_DRAW_EMPTY_LINE_QUEUE);
-                assert(!borrowed && !rows && count == 0 && !spans && span_count == 0 && draws == fail_at + 1);
+                assert(transactions == 1 && scans == fail_at + 1);
                 for (auto value : back) assert(value == 0x15);
             }
-            fail_at = -1; draws = 0;
+            fail_at = -1;
+            transactions = 0;
+            scans = 0;
             const int before_builds = builds;
-            assert(present_page_sweep(display, 24, reverse, origin) == EPD_DRAW_SUCCESS && draws == ticks);
-            assert(!borrowed && !spans && back == front);
+            assert(present_page_sweep(display, 24, reverse, origin) == EPD_DRAW_SUCCESS);
+            assert(transactions == 1 && scans == ticks && back == front);
             assert(builds - before_builds == (waveform == PageWaveform::Ripple ? 0 : E0470_GRAY8_GL16_FRAMES));
         }
     };

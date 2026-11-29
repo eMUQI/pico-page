@@ -19,5 +19,15 @@ int epd_get_rotation();
 EpdRect epd_full_screen();
 void epd_difference_image_cropped(const std::uint8_t*, const std::uint8_t*, EpdRect, std::uint8_t*, bool*, std::uint8_t*);
 struct EpdPhaseSpan { std::uint16_t end_column; std::uint8_t delay; };
-void epd_set_line_phase_luts(const std::uint8_t* const*, const std::int8_t*, unsigned, const EpdPhaseSpan*, unsigned);
-EpdDrawError epd_draw_base(EpdRect, const std::uint8_t*, EpdRect, EpdDrawMode, int, const bool*, const std::uint8_t*, const EpdWaveform*);
+struct EpdLinePhaseSchedule {
+    unsigned frame_count;
+    unsigned (*prepare_frame)(unsigned frame, void* context);
+    void* context;
+    const std::uint8_t* const* luts;
+    unsigned lut_capacity;
+    const std::int8_t* rows;
+    const EpdPhaseSpan* spans;
+    unsigned span_count;
+};
+EpdDrawError epd_draw_line_phases(const std::uint8_t*, int, const bool*, const std::uint8_t*,
+                                  const EpdWaveform*, const EpdLinePhaseSchedule*);

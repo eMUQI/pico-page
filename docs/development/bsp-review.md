@@ -43,11 +43,12 @@ ESP-IDF 锁为 v6.1，完整提交见 `firmware/board/esp-idf-revision.txt`。ID
 | `epdiy-underrun-diagnostics.patch` | epdiy 渲染 | 欠载分支增加原子计数与行号，区分无效生产者、空队列和扫描未消费完；新增 `epd_clear_checked()` 返回清屏扫描的累计错误 | LGPL-3.0-or-later |
 | `epdiy-row-phases.patch` | epdiy 渲染 | 逐行相位查找表的借用接口，用于水波纹翻页；关闭时原查找路径不变 | LGPL-3.0-or-later |
 | `epdiy-phase-spans.patch` | epdiy 渲染 | 按列段为每行相位减去延迟，用于斜掠翻页；借用缓冲在绘制返回前不可修改 | LGPL-3.0-or-later |
+| `epdiy-scheduled-phases.patch` | epdiy 渲染 | 翻页效果的一次扫描事务内逐拍准备行相位；每拍供数汇合后更新借用缓冲，失败退出时关闭扫描并释放借用 | LGPL-3.0-or-later |
 | `epdiy-feed-start.patch` | epdiy LCD 输出 | 每个相位让两个供数任务经静态 `xEventGroupSync()` 汇合后再开扫，修复启动竞态；不增加堆、任务或队列 | LGPL-3.0-or-later |
 | `epdiy-footer-hold.patch` 与 `epdiy-unchanged-pixels.h` | epdiy 渲染 | 页脚和非正文更新中相同像素的驱动位清零，复用 `epd_apply_line_mask_VE` | LGPL-3.0-or-later |
 | `esp-idf-ext-ram-linker.patch` | ESP-IDF 链接脚本 | 限制外部 RAM 段位置计数器的下界，用于正式构建环境，见[发布工具链](environment.md#发布工具链) | Apache-2.0 |
 
-这些补丁不改变波形数据、电源时序或 VCOM 电压；显示效果和耗时只能在真机上确认。
+翻页效果在整个扫描事务内保持扫描模式。波形数据、单拍扫描时序和工厂 VCOM 电压沿用 BSP 设置；显示效果和耗时以真机结果为准。
 
 ## 睡眠 IO 停放
 

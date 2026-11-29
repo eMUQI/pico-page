@@ -53,6 +53,43 @@ const EpdWaveformPhases* single_ranges[] = {&single_phase};
 const EpdWaveformMode single_mode{MODE_GL16, 1, single_ranges};
 const EpdWaveformMode* single_modes[] = {&single_mode};
 static_assert(sweep_phases == E0470_GRAY8_GL16_FRAMES);
+
+struct SweepFrameContext {
+    bool* dirty_lines;
+    int max_delay;
+    bool reverse;
+    bool diagonal;
+    bool prebuilt_luts;
+};
+
+unsigned prepare_sweep_frame(unsigned frame, void* context) {
+    const auto& sweep = *static_cast<const SweepFrameContext*>(context);
+    const int tick = static_cast<int>(frame);
+    int first_phase = 0;
+    int phase_count = sweep_phases;
+    if (!sweep.prebuilt_luts) {
+        const int slots = sweep.max_delay + 1;
+        const int last_phase = std::min(tick, sweep_phases - 1);
+        first_phase = std::max(0, tick - sweep.max_delay);
+        phase_count = last_phase - first_phase + 1;
+        if (tick < sweep_phases) {
+            auto* lut = phase_data + tick % slots * EPD_1PPB_LUT_1K_SIZE;
+            epd_build_1ppB_lut_1k(lut, source_phases, tick);
+        }
+        for (int phase = first_phase; phase <= last_phase; ++phase) {
+            phase_luts[phase - first_phase] = phase_data + phase % slots * EPD_1PPB_LUT_1K_SIZE;
+        }
+    }
+    const int column_delay = sweep.diagonal ? diagonal_column_bands - 1 : 0;
+    for (int row = 0; row < width; ++row) {
+        const int source_row = sweep.reverse ? width - 1 - row : row;
+        const int row_phase = (sweep.diagonal ? tick - source_row * diagonal_row_bands / width
+                                             : ripple_phase(tick, row, width, sweep.reverse)) - first_phase;
+        line_phases[row] = static_cast<std::int8_t>(row_phase);
+        sweep.dirty_lines[row] = row_phase >= 0 && row_phase < phase_count + column_delay;
+    }
+    return static_cast<unsigned>(phase_count);
+}
 }
 bool prepare_page_sweep(PageWaveform waveform) {
     if (waveform != PageWaveform::Ripple && waveform != PageWaveform::Diagonal && waveform != PageWaveform::TouchPosition)
@@ -97,40 +134,21 @@ EpdDrawError present_page_sweep(EpdiyHighlevelState& display, int temperature, b
     const bool diagonal = prepared_sweep == PageWaveform::Diagonal || (touch_position && origin != PageTurnOrigin::Middle);
     const auto& spans = touch_position && origin == PageTurnOrigin::Top ? top_spans : bottom_spans;
     const int max_delay = diagonal ? diagonal_max_delay : ripple_bands - 1;
-    const int slots = max_delay + 1;
-    const int column_delay = diagonal ? diagonal_column_bands - 1 : 0;
-    const int ticks = sweep_phases + max_delay;
-    for (int tick = 0; tick < ticks; ++tick) {
-        int first_phase = 0;
-        int phase_count = sweep_phases;
-        if (prepared_sweep != PageWaveform::Ripple) {
-            const int last_phase = std::min(tick, sweep_phases - 1);
-            first_phase = std::max(0, tick - max_delay);
-            phase_count = last_phase - first_phase + 1;
-            if (tick < sweep_phases) {
-                auto* lut = phase_data + tick % slots * EPD_1PPB_LUT_1K_SIZE;
-                epd_build_1ppB_lut_1k(lut, source_phases, tick);
-            }
-            for (int phase = first_phase; phase <= last_phase; ++phase) {
-                phase_luts[phase - first_phase] =
-                    phase_data + phase % slots * EPD_1PPB_LUT_1K_SIZE;
-            }
-        }
-        for (int row = 0; row < width; ++row) {
-            const int source_row = reverse ? width - 1 - row : row;
-            const int row_phase = (diagonal ? tick - source_row * diagonal_row_bands / width
-                                            : ripple_phase(tick, row, width, reverse)) - first_phase;
-            line_phases[row] = static_cast<std::int8_t>(row_phase);
-            display.dirty_lines[row] = row_phase >= 0 && row_phase < phase_count + column_delay;
-        }
-        epd_set_line_phase_luts(phase_luts, line_phases, phase_count,
-                               diagonal ? spans.data() : nullptr, diagonal ? spans.size() : 0);
-        const auto result = epd_draw_base(area, display.difference_fb, area,
-            static_cast<EpdDrawMode>(MODE_PACKING_1PPB_DIFFERENCE | MODE_GL16), temperature,
-            display.dirty_lines, display.dirty_columns, &waveform);
-        epd_set_line_phase_luts(nullptr, nullptr, 0, nullptr, 0);
-        if (result != EPD_DRAW_SUCCESS) return result;
-    }
+    SweepFrameContext context{
+        display.dirty_lines, max_delay, reverse, diagonal, prepared_sweep == PageWaveform::Ripple};
+    const EpdLinePhaseSchedule schedule{
+        static_cast<unsigned>(sweep_phases + max_delay),
+        prepare_sweep_frame,
+        &context,
+        phase_luts,
+        sweep_phases,
+        line_phases,
+        diagonal ? spans.data() : nullptr,
+        diagonal ? static_cast<unsigned>(spans.size()) : 0U,
+    };
+    const auto result = epd_draw_line_phases(
+        display.difference_fb, temperature, display.dirty_lines, display.dirty_columns, &waveform, &schedule);
+    if (result != EPD_DRAW_SUCCESS) return result;
     std::memcpy(display.back_fb, display.front_fb, framebuffer_bytes);
     return EPD_DRAW_SUCCESS;
 }

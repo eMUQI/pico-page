@@ -93,6 +93,12 @@ execute_process(COMMAND git apply --unsafe-paths
 if(NOT phase_spans_patch_result EQUAL 0)
     message(FATAL_ERROR "Cannot apply EPD phase span patch")
 endif()
+execute_process(COMMAND git apply --unsafe-paths
+    "${CMAKE_CURRENT_LIST_DIR}/patches/epdiy-scheduled-phases.patch"
+    WORKING_DIRECTORY "${READ_PICO_ADAPTED}/epdiy" RESULT_VARIABLE scheduled_phases_patch_result)
+if(NOT scheduled_phases_patch_result EQUAL 0)
+    message(FATAL_ERROR "Cannot apply EPD scheduled phases patch")
+endif()
 file(REMOVE_RECURSE "${READ_PICO_ADAPTED}/read_pico_pmu")
 file(COPY "${READ_PICO_SOURCE}/components/read_pico_pmu" DESTINATION "${READ_PICO_ADAPTED}")
 execute_process(COMMAND git apply --unsafe-paths
