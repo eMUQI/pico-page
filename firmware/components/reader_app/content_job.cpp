@@ -1297,8 +1297,9 @@ void ContentJob::open_book() {
         if (!verify_source()) return;
     }
     if (stop()) return;
+    const bool inspect = request.kind == Kind::Inspect;
     FileStore store(request.root);
-    result.configuration = store.load_settings(request.relative_path);
+    if (!inspect) result.configuration = store.load_settings(request.relative_path);
     const auto detail = result.configuration.settings.original_epub ? ChapterLoad::Original : ChapterLoad::Reading;
     if (parked_reader && (detail != ChapterLoad::Original || request.chapter_session->path != request.path ||
         parked_reader->metadata().book_id != document.metadata().book_id)) drop_parked_stream();
@@ -1307,12 +1308,13 @@ void ContentJob::open_book() {
     result.progress = store.load_progress(request.relative_path, document.metadata().book_id, revision);
     if (request.kind == Kind::Open && !stop())
         result.bookmarks = store.load_bookmarks(request.relative_path, document.metadata().book_id, revision);
-    if (request.kind != Kind::Inspect && result.progress.status != StoreStatus::Ok && result.progress.status != StoreStatus::Missing &&
+    if (!inspect && result.progress.status != StoreStatus::Ok && result.progress.status != StoreStatus::Missing &&
         result.progress.status != StoreStatus::Cleared) {
         result.error = "Reading progress cannot be read; original record preserved"; return;
     }
-    if (request.kind == Kind::Inspect) prepare_cover();
-    else if (result.progress.record) {
+    if (inspect) {
+        if (!document.txt_index()) prepare_cover();
+    } else if (result.progress.record) {
         const auto& anchor = result.progress.record->anchor;
         std::uint32_t offset = 0;
         if (!document.chapter_index_for(anchor.resource, result.chapter_index) ||
@@ -1328,7 +1330,8 @@ void ContentJob::open_book() {
             ++result.chapter_index;
         if (!load_content(store, document, result.chapter_index, result.chapter, result.error, detail, 0, stop, &result.content_cache, false, !!request.chapter_session)) return;
     }
-    result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
+    if (!inspect)
+        result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
     if (stop()) return;
     if (stat(request.path.c_str(), &after) != 0 || before.st_size != after.st_size ||
         before.st_mtime != after.st_mtime || before.st_ino != after.st_ino) {
