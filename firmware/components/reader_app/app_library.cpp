@@ -1,6 +1,9 @@
 #include "app_impl.h"
 
 namespace pico_page {
+namespace {
+constexpr RefreshRegion book_details_statistics_region{0, 760, 684, 96};
+}
 
 const char* ReaderApp::Impl::library_scan_notice() const {
     switch (library_scan) {
@@ -433,6 +436,9 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
 
 void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
     if (!keep_message) message.clear();
+    ++detail_generation;
+    detail_statistics_ms.reset();
+    detail_statistics_due = true;
     detail_path = path; detail_metadata = {}; detail_progress = {}; detail_cover.reset();
     detail_position.clear(); detail_error.clear(); detail_size.reset();
     if (async_content && safe_existing(root, path)) {
@@ -460,8 +466,30 @@ void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
     draw_details();
 }
 
+void ReaderApp::Impl::draw_detail_statistics_row() {
+    const bool no_records = detail_statistics_ms && !*detail_statistics_ms;
+    const auto value = no_records ? std::string(tr("暂无记录")) :
+        detail_statistics_ms ? statistics_duration(*detail_statistics_ms) : std::string{};
+    value_row(StatisticsOpenBook, statistics_entry(true), "", value,
+              book_details_statistics_region.y, book_details_statistics_region.height,
+              false, true, false, true, no_records ? 3 : 1);
+}
+
+void ReaderApp::Impl::redraw_detail_statistics_row() {
+    detail_statistics_redraw = false;
+    const auto& region = book_details_statistics_region;
+    canvas.fill_rect(region.x, region.y, region.width, region.height, 15);
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [](const Hit& hit) {
+        return hit.id == StatisticsOpenBook;
+    }), hits.end());
+    draw_detail_statistics_row();
+    display.present({{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay,
+                     RefreshIntent::Content, region});
+}
+
 void ReaderApp::Impl::draw_details() {
     view = View::BookDetails;
+    detail_statistics_redraw = false;
     hits.clear(); canvas.clear(); header(tr("书籍详情"), Back, tr("书库"));
     auto& font = library_text_font();
     const auto title = detail_metadata.title.empty() ? basename(detail_path) : detail_metadata.title;
@@ -493,10 +521,10 @@ void ReaderApp::Impl::draw_details() {
     info_row(tr("原书占用"), detail_size ? file_size(*detail_size) : tr("未知"), ui, 570);
     if (detail_error.empty()) button(DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍"), 36, 630, 612, 96, true);
     else wrapped(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 36, 620, 612, 24);
-    canvas.line(0, 764, 683, 764, 1, 3);
-    if (detail_error.empty()) value_row(StatisticsOpenBook, statistics_entry(true), "", "", 768, 96);
-    if (detail_error.empty()) button(DetailReset, tr("清除本地阅读进度"), 36, 872, 612, 96);
-    button(DetailDelete, tr("删除原书文件"), 36, 972, 612, 96);
+    canvas.line(0, 756, 683, 756, 1, 3);
+    if (detail_error.empty()) draw_detail_statistics_row();
+    if (detail_error.empty()) button(DetailReset, tr("清除本地阅读进度"), 36, 884, 612, 96);
+    button(DetailDelete, tr("删除原书文件"), 36, 996, 612, 96);
     footer_bar(notice());
 }
 

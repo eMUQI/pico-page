@@ -235,7 +235,7 @@ bool ReaderApp::prepare_frame() {
         return !job || !job->started() || job->done() ||
             (job->request.kind != ContentJob::Kind::Pagination &&
              job->request.kind != ContentJob::Kind::Chapter && !ContentJob::dictionary_kind(job->request.kind) &&
-             !(job->request.statistics && job->request.statistics->kind == StatisticsWork::Kind::Query)) || job->pause();
+             !(job->request.statistics && job->request.statistics->is_cancellable_read())) || job->pause();
     };
     const bool foreground = paused(impl_->foreground_job);
     const bool background = paused(impl_->counting_job);

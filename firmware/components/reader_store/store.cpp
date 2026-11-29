@@ -640,11 +640,21 @@ StoreStatus safe_path(const std::string& root, const std::string& path) {
 
 StoreStatus read_file(const std::string& root, const std::string& path,
                       std::size_t limit, std::string& contents,
-                      const std::function<bool(std::size_t)>& admit) {
-    const auto safe = safe_path(root, path);
-    if (safe != StoreStatus::Ok) return safe;
-    const int fd = open_no_follow(root + "/" + path, O_RDONLY);
-    if (fd < 0) return errno == ENOENT ? StoreStatus::Missing : StoreStatus::IoError;
+                      const std::function<bool(std::size_t)>& admit,
+                      [[maybe_unused]] FilePathCheck path_check) {
+    int fd = -1;
+#ifdef ESP_PLATFORM
+    if (path_check == FilePathCheck::GeneratedStatisticsOnFat && !root.empty() && root.front() == '/' &&
+        root.find('\0') == std::string::npos && relative_path(path)) {
+        fd = open_no_follow(root + "/" + path, O_RDONLY);
+    }
+#endif
+    if (fd < 0) {
+        const auto safe = safe_path(root, path);
+        if (safe != StoreStatus::Ok) return safe;
+        fd = open_no_follow(root + "/" + path, O_RDONLY);
+        if (fd < 0) return errno == ENOENT ? StoreStatus::Missing : StoreStatus::IoError;
+    }
     struct stat info{};
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) { close(fd); return StoreStatus::IoError; }
     if (info.st_size < 0 || static_cast<std::uint64_t>(info.st_size) > limit) { close(fd); return StoreStatus::Invalid; }

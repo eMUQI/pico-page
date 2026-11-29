@@ -1320,7 +1320,13 @@ void ReaderApp::Impl::input(const AppInput &input) {
         return;
     }
     if (async_content) {
-        if (counting_job) counting_job->cancel();
+        if (counting_job) {
+            const auto& work = counting_job->request.statistics;
+            if (view == View::BookDetails && !detail_statistics_ms && work &&
+                work->kind == StatisticsWork::Kind::DetailSummary && work->request == detail_generation &&
+                work->mount == statistics_mount) detail_statistics_due = true;
+            counting_job->cancel();
+        }
     } else release_counting();
     if (content_loading) {
         if (!input.touch && input.event.input == Input::K2) force_refresh();

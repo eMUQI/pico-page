@@ -6,7 +6,7 @@
 namespace pico_page {
 
 struct StatisticsWork {
-    enum class Kind { Commit, Query, LoadOptions, Options, Clear };
+    enum class Kind { Commit, Query, LoadOptions, Options, Clear, DetailSummary };
     Kind kind = Kind::Query;
     std::uint64_t mount = 0, request = 0, writer = 0, book_id = 0, discard_through = 0;
     StatisticsQuery query;
@@ -17,7 +17,9 @@ struct StatisticsWork {
     std::vector<std::uint64_t> cleared_tokens;
     StoreStatus status = StoreStatus::IoError;
     StatisticsReport report;
+    std::uint64_t detail_total_ms = 0;
 
+    bool is_cancellable_read() const { return kind == Kind::Query || kind == Kind::DetailSummary; }
     void run(const FileStore& store, const std::function<bool()>& stop);
 };
 

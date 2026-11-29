@@ -20,6 +20,7 @@ constexpr auto missing = StoreStatus::Missing;
 constexpr auto invalid = StoreStatus::Invalid;
 using DayBits = std::array<std::uint64_t, 4>;
 using DayTotals = std::array<std::uint64_t, days_per_segment>;
+using store_internal::FilePathCheck;
 
 std::uint64_t checksum(std::string_view bytes) {
     std::uint64_t hash = 14695981039346656037ULL;
@@ -94,11 +95,14 @@ struct Snapshot {
     }
 };
 
-StoreStatus load(const std::string& root, const std::string& path, char kind, Snapshot& snapshot) {
+StoreStatus load(const std::string& root, const std::string& path, char kind, Snapshot& snapshot,
+                 FilePathCheck path_check = FilePathCheck::AllComponents,
+                 const std::function<bool()>& stop = {}) {
     bool malformed = false;
     for (unsigned slot = 0; slot < 2; ++slot) {
+        if (stop && stop()) return StoreStatus::Cancelled;
         std::string bytes;
-        auto status = store_internal::read_file(root, path + "." + std::to_string(slot), file_limit, bytes);
+        auto status = store_internal::read_file(root, path + "." + std::to_string(slot), file_limit, bytes, {}, path_check);
         if (status == missing) continue;
         if (status != ok) return status;
         snapshot.slots[slot] = std::move(bytes);
@@ -147,9 +151,11 @@ struct Catalog {
         return (std::uint64_t(generation) << 32) | index;
     }
 
-    StoreStatus read(const std::string& root) {
-        auto status = load(root, std::string(directory) + "catalog", 'C', snapshot);
+    StoreStatus read(const std::string& root, FilePathCheck path_check = FilePathCheck::AllComponents,
+                     const std::function<bool()>& stop = {}) {
+        auto status = load(root, std::string(directory) + "catalog", 'C', snapshot, path_check, stop);
         if (status == missing) {
+            if (stop && stop()) return StoreStatus::Cancelled;
             status = store_internal::safe_path(root, std::string(directory) + "books");
             return status == missing ? ok : status == ok ? invalid : status;
         }
@@ -207,8 +213,10 @@ struct Book {
         return *segment;
     }
 
-    StoreStatus read(const std::string& root, std::uint64_t expected) {
-        auto status = load(root, book_directory(expected) + "summary", 'B', snapshot);
+    StoreStatus read(const std::string& root, std::uint64_t expected,
+                     FilePathCheck path_check = FilePathCheck::AllComponents,
+                     const std::function<bool()>& stop = {}) {
+        auto status = load(root, book_directory(expected) + "summary", 'B', snapshot, path_check, stop);
         if (status != ok) return status;
         Reader in{snapshot.body()};
         id = in.number();
@@ -270,8 +278,8 @@ struct Book {
 };
 
 StoreStatus read_marker(const std::string& root, const std::string& path, Snapshot& snapshot,
-                        std::string& content, std::uint64_t& id) {
-    const auto status = load(root, marker(path), 'I', snapshot);
+                        std::string& content, std::uint64_t& id, const std::function<bool()>& stop = {}) {
+    const auto status = load(root, marker(path), 'I', snapshot, FilePathCheck::AllComponents, stop);
     if (status != ok) return status;
     Reader in{snapshot.body()};
     id = in.number();
@@ -280,28 +288,30 @@ StoreStatus read_marker(const std::string& root, const std::string& path, Snapsh
 }
 
 StoreStatus resolve(const std::string& root, Catalog& catalog, const StatisticsBookSource& source,
-                    bool create, Book& book) {
+                    bool create, Book& book, FilePathCheck summary_path_check = FilePathCheck::AllComponents,
+                    const std::function<bool()>& stop = {}) {
     if (!store_internal::relative_path(source.path)) return StoreStatus::UnsafePath;
     if (source.content_id.empty() || source.content_id.size() > 256 || source.title.size() > 1024 ||
         source.progress_percent < -1 || source.progress_percent > 100 || source.content_revision.size() > 256)
         return invalid;
+    if (stop && stop()) return StoreStatus::Cancelled;
     auto status = store_internal::safe_path(root, source.path);
     if (status != ok && status != missing) return status;
     Snapshot sidecar;
     std::string content;
     std::uint64_t id = 0;
-    status = read_marker(root, source.path, sidecar, content, id);
+    status = read_marker(root, source.path, sidecar, content, id, stop);
     if (status != missing && status != ok) return status;
     if (status == ok && content == source.content_id && (id >> 32) == catalog.generation &&
         static_cast<std::uint32_t>(id) && static_cast<std::uint32_t>(id) <= catalog.count) {
-        status = book.read(root, id);
+        status = book.read(root, id, summary_path_check, stop);
         if (status != ok) return status == missing ? invalid : status;
         if (book.source.content_id != content) return invalid;
         if (book.source.path == source.path) return ok;
         Snapshot previous_marker;
         std::string previous_content;
         std::uint64_t previous_id = 0;
-        status = read_marker(root, book.source.path, previous_marker, previous_content, previous_id);
+        status = read_marker(root, book.source.path, previous_marker, previous_content, previous_id, stop);
         if (status != ok && status != missing) return status;
         if (status == missing || previous_id != id) {
             if (create) { book.source.path = source.path; return book.save(root); }
@@ -341,10 +351,10 @@ std::string segment_path(std::uint64_t id, const Segment& segment) {
 }
 
 StoreStatus read_segment(const std::string& root, std::uint64_t id, const Segment& segment,
-                         DayTotals& totals) {
+                         DayTotals& totals, FilePathCheck path_check = FilePathCheck::AllComponents) {
     if (!segment.version) return ok;
     std::string bytes;
-    auto status = store_internal::read_file(root, segment_path(id, segment), file_limit, bytes);
+    auto status = store_internal::read_file(root, segment_path(id, segment), file_limit, bytes, {}, path_check);
     if (status != ok) return status == missing ? invalid : status;
     std::uint64_t version;
     std::string_view body;
@@ -399,6 +409,20 @@ StoreStatus FileStore::statistics_book_id(const StatisticsBookSource& source, st
     status = resolve(root_, catalog, source, create, book);
     if (status == ok) id = book.id;
     return status;
+}
+
+StoreStatus FileStore::statistics_total_ms(const StatisticsBookSource& source, std::uint64_t& total_ms,
+                                           const std::function<bool()>& stop) const {
+    constexpr auto path_check = FilePathCheck::GeneratedStatisticsOnFat;
+    Catalog catalog;
+    auto status = catalog.read(root_, path_check, stop);
+    if (status != ok) return status;
+    Book book;
+    status = resolve(root_, catalog, source, false, book, path_check, stop);
+    if (status != ok && status != missing) return status;
+    if (stop && stop()) return StoreStatus::Cancelled;
+    total_ms = status == ok ? book.total : 0;
+    return ok;
 }
 
 StoreStatus FileStore::commit_statistics(std::uint64_t writer, const StatisticsBookSource& source,
@@ -521,7 +545,8 @@ StoreStatus FileStore::query_statistics(const StatisticsQuery& query, Statistics
         (query.to_day != -1 && (query.to_day < query.from_day || query.to_day - query.from_day >= 372)) ||
         query.selected_day < -2 || query.selected_day >= day_limit || query.limit > 64) return invalid;
     Catalog catalog;
-    auto status = catalog.read(root_);
+    constexpr auto path_check = FilePathCheck::GeneratedStatisticsOnFat;
+    auto status = catalog.read(root_, path_check);
     if (status != ok) return status;
     StatisticsReport result;
     if (query.to_day >= query.from_day) result.day_ms.resize(query.to_day - query.from_day + 1);
@@ -537,7 +562,7 @@ StoreStatus FileStore::query_statistics(const StatisticsQuery& query, Statistics
     for (unsigned index = begin; index <= end; ++index) {
         if (stop && stop()) return StoreStatus::Cancelled;
         Book book;
-        status = book.read(root_, catalog.book_id(index));
+        status = book.read(root_, catalog.book_id(index), path_check);
         if (status != ok) return status == missing ? invalid : status;
         if (!book.total) continue;
         if (!add(result.total_ms, book.total) || !add(result.unknown_ms, book.unknown)) return invalid;
@@ -565,7 +590,7 @@ StoreStatus FileStore::query_statistics(const StatisticsQuery& query, Statistics
             const std::int32_t range_end = std::min<std::int32_t>(finish, query.to_day);
             if (!selected && range_start > range_end) continue;
             DayTotals totals{};
-            status = read_segment(root_, book.id, segment, totals);
+            status = read_segment(root_, book.id, segment, totals, path_check);
             if (status != ok) return status;
             if (book.active_day.duration_ms && segment.index == book.active_day.segment() &&
                 !add(totals[book.active_day.offset()], book.active_day.duration_ms)) return invalid;

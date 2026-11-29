@@ -148,6 +148,9 @@ void totals_and_replay() {
 void file_identity_and_clear() {
     Card card;
     auto original = card.original;
+    std::uint64_t total_ms = UINT64_MAX;
+    assert(card.store.statistics_total_ms(original, total_ms) == ok && total_ms == 0);
+    assert(!fs::exists(card.root / (original.path + ".picopage")));
     assert(card.store.commit_statistics(card.writer, original, {{1, 20, 7000}}) == ok);
     const auto initial_id = card.id(original);
     auto moved = original;
@@ -155,11 +158,16 @@ void file_identity_and_clear() {
     fs::rename(card.root / original.path, card.root / moved.path);
     fs::rename(card.root / (original.path + ".picopage"), card.root / (moved.path + ".picopage"));
     assert(card.id(moved) == initial_id);
+    assert(card.store.statistics_total_ms(moved, total_ms) == ok && total_ms == 7000);
+    unsigned summary_checks = 0;
+    assert(card.store.statistics_total_ms(moved, total_ms, [&] { return ++summary_checks >= 4; }) ==
+           StoreStatus::Cancelled && total_ms == 7000);
     assert(card.store.commit_statistics(card.writer, moved, {{2, 21, 8000}}) == ok);
     auto copy = moved;
     copy.path = "Books/copy.txt";
     fs::copy_file(card.root / moved.path, card.root / copy.path);
     fs::copy(card.root / (moved.path + ".picopage"), card.root / (copy.path + ".picopage"), fs::copy_options::recursive);
+    assert(card.store.statistics_total_ms(copy, total_ms) == ok && total_ms == 0);
     assert(card.store.commit_statistics(card.writer, copy, {{3, 20, 9000}}) == ok);
     const auto copy_id = card.id(copy);
     assert(copy_id != initial_id);
@@ -169,6 +177,7 @@ void file_identity_and_clear() {
     auto replacement = moved;
     replacement.content_id = "second-sha";
     std::ofstream(card.root / replacement.path) << "two";
+    assert(card.store.statistics_total_ms(replacement, total_ms) == ok && total_ms == 0);
     assert(card.store.commit_statistics(card.writer, replacement, {{4, 18, 5000}}) == ok);
     assert(card.id(replacement) != initial_id);
     assert(card.report().book_count == 3);
@@ -183,11 +192,13 @@ void file_identity_and_clear() {
     assert(card.store.clear_statistics(0) == ok);
     fs::remove(card.root / "PicoPage/data/statistics/catalog.0");
     assert(card.report().total_ms == 0);
+    assert(card.store.statistics_total_ms(replacement, total_ms) == ok && total_ms == 0);
     assert(card.store.commit_statistics(card.writer, replacement, {{5, 22, 5000}}) == StoreStatus::ExternalChange);
     assert(card.store.begin_statistics_writer(card.writer) == ok);
     assert(card.store.commit_statistics(card.writer, replacement, {{1, 30, 11000}}) == ok);
     assert(card.id(replacement) != initial_id && card.report().total_ms == 11000);
     assert(card.store.clear_statistics(card.id(replacement)) == ok);
+    assert(card.store.statistics_total_ms(replacement, total_ms) == ok && total_ms == 0);
     assert(card.store.commit_statistics(card.writer, replacement, {{2, 22, 5000}}) == StoreStatus::ExternalChange);
     assert(card.store.begin_statistics_writer(card.writer) == ok);
     assert(card.store.commit_statistics(card.writer, replacement, {{1, 22, 12000}}) == ok);
@@ -382,8 +393,11 @@ void interrupted_batch() {
     assert(card.report({520, 520}).day_ms.front() == 6500);
     std::ofstream(directory / "summary.0", std::ios::trunc) << "torn";
     assert(card.report().total_ms == 36000);
+    std::uint64_t total_ms = 0;
+    assert(reopened.statistics_total_ms(source, total_ms) == ok && total_ms == 36000);
     std::ofstream(directory / "summary.1", std::ios::trunc) << "bad";
     assert(reopened.query_statistics({}, report) == StoreStatus::Invalid);
+    assert(reopened.statistics_total_ms(source, total_ms) == StoreStatus::Invalid && total_ms == 36000);
 }
 
 }

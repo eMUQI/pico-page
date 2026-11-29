@@ -7,9 +7,11 @@ namespace pico_page::store_internal {
 void configure_toml();
 bool relative_path(const std::string& path);
 StoreStatus safe_path(const std::string& root, const std::string& path);
+enum class FilePathCheck { AllComponents, GeneratedStatisticsOnFat };
 StoreStatus read_file(const std::string& root, const std::string& path,
                       std::size_t limit, std::string& contents,
-                      const std::function<bool(std::size_t)>& admit = {});
+                      const std::function<bool(std::size_t)>& admit = {},
+                      FilePathCheck path_check = FilePathCheck::AllComponents);
 /** Publishes exact bytes with comparison, synced temporary verification and backup. */
 StoreStatus commit_file(const std::string& root, const std::string& path,
                         const std::optional<std::string>& expected, const std::string& bytes,

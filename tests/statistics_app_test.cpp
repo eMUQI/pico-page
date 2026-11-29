@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 #include <unistd.h>
@@ -54,7 +55,8 @@ struct Device {
     ReaderApp app;
     std::uint64_t sequence = 0;
 
-    Device(const fs::path& root, bool async) : app(root.string(), "statistics-test", true, async) {
+    Device(const fs::path& root, bool async, bool controlled_storage = true)
+        : app(root.string(), "statistics-test", controlled_storage, async) {
         app.set_statistics_clock_for_test([this] { return clock.read(); });
         assert(app.initialize());
         settle();
@@ -74,6 +76,12 @@ struct Device {
 
     void tap(int x, int y) {
         press(Input::TouchCenter, x, y);
+        settle();
+    }
+
+    void tap_cached(int x, int y) {
+        press(Input::TouchCenter, x, y);
+        assert(app.pending_frame() && !app.content_busy());
         settle();
     }
 
@@ -459,7 +467,8 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     device.open_statistics();
     device.capture(shots, "overview");
     const auto overview = device.app.canvas().pixels();
-    assert(device.app.canvas().pixel(600, 441) == 1);
+    assert(device.app.canvas().pixel(600, 440) == 1);
+    assert(device.app.canvas().pixel(0, 1120) == 15);
     device.check_full_refresh();
     device.key(Input::K3);
     assert(device.app.canvas().pixels() == overview);
@@ -469,7 +478,7 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     const auto year = device.app.canvas().pixels();
     assert(year != overview);
     device.check_full_refresh();
-    device.tap(342, 893);
+    device.tap_cached(342, 893);
     const auto month = device.app.canvas().pixels();
     assert(month != year);
     device.capture(shots, "month");
@@ -478,20 +487,22 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     device.key(Input::K3);
     assert(device.app.canvas().pixels() == month);
     device.check_full_refresh();
-    device.tap(166, 758);
+    device.tap(254, 700);
+    assert(device.app.canvas().pixels() == month);
+    device.tap(166, 700);
     device.capture(shots, "day");
     const auto day = device.app.canvas().pixels();
     assert(day != month);
-    device.tap(342, 344);
+    device.tap(342, 258);
     device.capture(shots, "book");
     assert(device.app.canvas().pixels() != day);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == day);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == month);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == year);
-    device.tap(50, 52);
+    device.tap_cached(50, 52);
     assert(device.app.canvas().pixels() == overview);
 
     device.tap(342, 745);
@@ -505,16 +516,66 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     assert(device.app.canvas().pixels() != list);
     device.tap(342, 1030);
     device.check_full_refresh();
-    device.tap(150, 1048);
+    device.tap(150, 1128);
     device.tap(50, 52);
     assert(device.app.canvas().pixels() == list);
     device.tap(50, 52);
     assert(device.app.canvas().pixels() == overview);
 }
 
+void statistics_pagination(const fs::path& root, const fs::path& font) {
+    prepare_card(root, font);
+    FileStore store(root.string());
+    std::uint64_t writer = 0;
+    assert(store.begin_statistics_writer(writer) == StoreStatus::Ok);
+    for (unsigned index = 1; index <= 15; ++index) {
+        const auto title = "Book " + std::to_string(index);
+        const auto path = "Books/" + title + ".txt";
+        std::ofstream(root / path) << title << '\n';
+        const StatisticsBookSource source{path, sha256_file((root / path).string()), title, -1, "txt-utf8-v1"};
+        assert(store.commit_statistics(writer, source, {{index, november_24, 60000 * index}}) == StoreStatus::Ok);
+    }
+
+    std::vector<std::uint8_t> second_page, third_page, book;
+    {
+        Device uncached(root, true, false);
+        uncached.open_statistics();
+        uncached.tap(300, 875);
+        uncached.tap(550, 1166);
+        second_page = uncached.app.canvas().pixels();
+        uncached.tap(300, 250);
+        book = uncached.app.canvas().pixels();
+        uncached.tap(50, 52);
+        uncached.tap(550, 1166);
+        third_page = uncached.app.canvas().pixels();
+    }
+
+    Device cached(root, true);
+    cached.open_statistics();
+    cached.tap(300, 875);
+    cached.tap_cached(550, 1166);
+    assert(cached.app.canvas().pixels() == second_page);
+    cached.tap(300, 250);
+    assert(cached.app.canvas().pixels() == book);
+    cached.tap_cached(50, 52);
+    assert(cached.app.canvas().pixels() == second_page);
+    cached.press(Input::TouchCenter, 550, 1166);
+    assert(cached.app.content_busy());
+    cached.settle();
+    assert(cached.app.canvas().pixels() == third_page);
+    cached.tap(110, 1166);
+    cached.tap(300, 250);
+    cached.tap(300, 1030);
+    cached.tap(520, 1128);
+    cached.press(Input::TouchCenter, 50, 52);
+    assert(cached.app.content_busy());
+    cached.settle();
+    assert(cached.app.canvas().pixels() != second_page && report(root).book_count == 14);
+}
+
 void settings_and_clear(Device& device, const fs::path& root, const fs::path& shots) {
     const auto history = report(root);
-    device.tap(342, 1060);
+    device.tap(342, 1050);
     const auto simplified = device.app.canvas().pixels();
     const auto language_settings = [&](i18n::Language language, int y) {
         device.tap(50, 52);
@@ -528,20 +589,25 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
         device.tap(30, 50);
         device.tap(30, 50);
         device.open_statistics();
-        device.tap(342, 1060);
+        device.tap(342, 1050);
     };
     language_settings(i18n::Language::TraditionalChinese, 340);
     assert(device.app.canvas().pixels() != simplified);
     device.capture(shots, "settings-zh-hant");
     language_settings(i18n::Language::English, 480);
+    device.tap(606, 336);
+    device.tap(606, 448);
     device.tap(300, 174);
-    device.tap(606, 420);
-    device.tap(606, 540);
-    device.tap(342, 852);
+    const auto paused_draft = device.app.canvas().pixels();
+    for (const int x : {408, 606})
+        for (const int y : {336, 448}) device.tap(x, y);
+    assert(device.app.canvas().pixels() == paused_draft);
+    device.tap(342, 676);
     StatisticsOptions options;
     assert(FileStore(root.string()).load_statistics_options(options) == StoreStatus::Ok);
     assert(!options.enabled && options.minimum_seconds == 6 && options.maximum_seconds == 125);
     device.tap(50, 52);
+    assert(device.app.canvas().pixel(0, 1120) == 1);
     device.capture(shots, "overview-en");
     device.tap(50, 52);
     assert(device.app.view() == View::Library);
@@ -555,20 +621,152 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
     device.key(Input::K3);
     device.check_full_refresh();
     assert(report(root).total_ms == history.total_ms);
-    device.tap(507, 1048);
+    device.press(Input::TouchCenter, 507, 1128);
+    assert(device.app.content_busy() && device.app.pending_frame() && device.app.prepare_frame());
+    device.app.complete_frame(true);
+    graphics::Canvas clearing_label(200, 48);
+    graphics::Font ui;
+    assert(ui.open_fallback() && ui.set_pixel_size(28));
+    int x = 0;
+    for (const auto scalar : std::u32string_view(U"Clearing…")) {
+        ui.draw(clearing_label, scalar, x, ui.metrics().ascender);
+        x += ui.advance(scalar);
+    }
+    for (int row = 0; row < clearing_label.height(); ++row)
+        for (int col = 0; col < clearing_label.width(); ++col)
+            assert(device.app.canvas().pixel(36 + col, 172 + row) == clearing_label.pixel(col, row));
+    device.capture(shots, "clearing-en");
+    device.settle();
     const auto cleared_book = report(root);
     assert(cleared_book.book_count == 1 && cleared_book.total_ms < history.total_ms);
     device.tap(50, 52);
     assert(device.app.view() == View::BookDetails);
     device.tap(50, 52);
     device.open_statistics();
-    device.tap(342, 1060);
+    device.tap(342, 1050);
     device.tap(342, 1036);
-    device.tap(150, 1048);
+    device.tap(150, 1128);
     assert(report(root).total_ms == cleared_book.total_ms);
     device.tap(342, 1036);
-    device.tap(507, 1048);
+    device.tap(507, 1128);
     assert(report(root).book_count == 0);
+}
+
+void check_details_statistics_value(const Device& device, std::u32string_view text, std::uint8_t gray) {
+    constexpr int left = 248, top = 760, width = 412, height = 94, size = 24, middle = 808;
+    graphics::Canvas expected(width, height);
+    graphics::Font ui;
+    assert(ui.open_fallback() && ui.set_pixel_size(size));
+    int advance = 0;
+    for (const auto scalar : text) advance += ui.advance(scalar);
+    int above = 0, rows = 0;
+    assert(ui.ink_rows(U'中', above, rows) && rows > 0);
+    const int baseline = middle - top + above - rows / 2;
+    int x = 648 - left - advance;
+    for (const auto scalar : text) {
+        ui.draw(expected, scalar, x, baseline, gray);
+        x += ui.advance(scalar);
+    }
+    for (int row = 0; row < height; ++row)
+        for (int col = 0; col < width; ++col)
+            assert(device.app.canvas().pixel(left + col, top + row) == expected.pixel(col, row));
+}
+
+void details_statistics_summary(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string path = "Books/sample.txt";
+    fs::copy_file(fixtures / "sample.txt", root / path);
+    FileStore store(root.string());
+    std::string error;
+    assert(store.save_last_book(path, error, november_24_noon) == StoreStatus::Ok);
+    const StatisticsBookSource source{path, sha256_file((root / path).string()), "sample", -1, "txt-utf8-v1"};
+    std::uint64_t writer = 0;
+    assert(store.begin_statistics_writer(writer) == StoreStatus::Ok);
+    assert(store.commit_statistics(writer, source, {{1, november_24, 192000}}) == StoreStatus::Ok);
+
+    Device device(root, true);
+    const auto open_details = [&] {
+        assert(device.app.can_long_press_at(200, 251));
+        device.press(Input::TouchCenter, 200, 251, true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (device.app.view() != View::BookDetails || !device.app.pending_frame()) {
+            if (device.app.pending_frame() && device.app.prepare_frame()) device.app.complete_frame(true);
+            device.app.poll_background();
+            assert(std::chrono::steady_clock::now() < until);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check_details_statistics_value(device, U"›", 1);
+        assert(device.app.prepare_frame());
+        device.app.complete_frame(true);
+    };
+    const auto finish_summary = [&] {
+        device.app.poll_background();
+        wait_for(device.app, [&] { return !device.app.background_due() && !device.app.pending_frame(); });
+    };
+
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
+    open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.press(Input::K2);
+    assert(device.app.pending_frame() && device.app.pending_frame()->refresh == RefreshIntent::FullClean);
+    device.settle();
+    finish_summary();
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+
+    device.tap(50, 52);
+    open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.press(Input::TouchCenter, 342, 815);
+    assert(device.app.view() == View::Statistics && device.app.content_busy());
+    assert(device.app.prepare_frame());
+    device.app.complete_frame(true);
+    device.press(Input::TouchCenter, 50, 52);
+    assert(device.app.view() == View::BookDetails);
+    device.settle();
+    finish_summary();
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+
+    device.tap(50, 52);
+    open_details();
+    device.app.poll_background();
+    assert(device.app.background_due());
+    device.tap(50, 52);
+    finish_summary();
+    assert(device.app.view() == View::Library);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, {});
+
+    open_details();
+    finish_summary();
+    check_details_statistics_value(device, U"3 分钟 ›", 1);
+    device.tap(342, 815);
+    device.tap(342, 1030);
+    device.tap(507, 1128);
+    assert(report(root).total_ms == 0);
+    device.tap(50, 52);
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"暂无记录 ›", 3);
+    device.tap(50, 52);
+
+    open_details();
+    finish_summary();
+    check_details_statistics_value(device, U"暂无记录 ›", 3);
+    device.tap(50, 52);
+
+    const auto catalog = root / "PicoPage/data/statistics";
+    for (const auto* slot : {"catalog.0", "catalog.1"}) {
+        std::ofstream output(catalog / slot);
+        output << "invalid catalog";
+        assert(output.good());
+    }
+    open_details();
+    finish_summary();
+    assert(device.app.view() == View::BookDetails);
+    check_details_statistics_value(device, U"›", 1);
+    device.tap(342, 815);
+    assert(device.app.view() == View::Statistics);
 }
 
 void cancel_query(Device& device) {
@@ -613,6 +811,8 @@ void catalog_capacity(const fs::path& root, const fs::path& fixtures, const fs::
         device.tap(50, 52);
         assert(device.app.view() == View::Library);
     }
+    device.open_statistics();
+    assert(device.app.canvas().pixel(0, 1120) == 1);
     device.handoff();
     StatisticsReport result;
     assert(store.query_statistics({0, -1, -2, existing_id, 0, 1}, result) == StoreStatus::Ok);
@@ -631,11 +831,11 @@ void clear_with_failed_mirror(const fs::path& root, const fs::path& fixtures, co
     device.tap(50, 52);
     device.open_statistics();
     assert(report(root).total_ms == 21000);
-    device.tap(342, 1060);
+    device.tap(342, 985);
     device.tap(342, 1036);
     const auto blocked = root / "PicoPage/data/statistics/catalog.1.tmp";
     fs::create_directory(blocked);
-    device.tap(507, 1048);
+    device.tap(507, 1128);
     assert(device.app.canvas().pixel(60, 194) == 1);
     assert(report(root).total_ms == 0);
     assert(fs::remove(blocked));
@@ -711,8 +911,8 @@ void empty_and_error(const fs::path& root, const fs::path& font, const fs::path&
     assert(device.app.canvas().pixels() == error);
     device.tap(342, 605);
     assert(device.app.canvas().pixels() == settings);
-    device.tap(605, 420);
-    device.tap(342, 852);
+    device.tap(605, 336);
+    device.tap(342, 676);
     StatisticsOptions saved;
     assert(FileStore(root.string()).load_statistics_options(saved) == StoreStatus::Ok);
     assert(saved.minimum_seconds == 6);
@@ -744,6 +944,8 @@ int main(int argc, char** argv) {
     failed_write_and_remount(directory / "write-failure", fixtures, font);
     catalog_capacity(directory / "capacity", fixtures, font);
     clear_with_failed_mirror(directory / "clear-mirror", fixtures, font);
+    statistics_pagination(directory / "list-pages", font);
+    details_statistics_summary(directory / "details-summary", fixtures, font);
     const auto root = directory / "calendar";
     prepare_card(root, font);
     seed_history(root);
