@@ -7,10 +7,11 @@
 #include "page_cache.h"
 #include "content_cache.h"
 #include "statistics_work.h"
+#include "library_listing.h"
 #include "pico_page/graphics.h"
 #include "pico_page/store.h"
 #include "pico_page/sync.h"
-#include <sys/types.h>
+#include <sys/stat.h>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -21,6 +22,21 @@
 #endif
 
 namespace pico_page {
+bool safe_existing(const std::string& root, const std::string& relative, struct stat* info = nullptr);
+unsigned long long path_hash(const std::string& relative);
+struct CoverEntry {
+    std::string name, header;
+    std::size_t bytes;
+};
+CoverEntry cover_entry(const std::string& relative, const struct stat& info, int width, int height, bool crop);
+struct LibraryItemDetails {
+    std::string status, position;
+    std::optional<std::vector<std::uint8_t>> cover;
+};
+void read_library_labels(const FileStore& store, const std::string& root, const std::string& path,
+                         i18n::Language language, bool status, bool position, bool recently_opened,
+                         LibraryItemDetails& item);
+
 inline constexpr std::size_t kCoverFailureBytes = 71;
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind);
 ContentFailureKind cached_cover_failure(std::string_view payload, const std::string& identity);
@@ -89,9 +105,16 @@ struct DictionaryItem {
     dictionary::Result status;
 };
 
+struct LibraryScanWork {
+    ReaderSettings settings;
+    app_detail::LibraryListing listing;
+    std::string resume;
+    bool reuse_listing = false;
+};
+
 class ContentJob {
 public:
-    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics };
+    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan };
     static bool dictionary_kind(Kind kind) {
         return kind == Kind::DictionaryList || kind == Kind::DictionaryPrepare ||
                kind == Kind::DictionaryLookup || kind == Kind::DictionaryRead || kind == Kind::DictionaryPage;
@@ -100,14 +123,14 @@ public:
     enum class StartFailure { None, InternalMemory, TaskCreate };
     static constexpr std::size_t cold_image_memory_required_bytes = 2 * (684U * 1216U / 2) + 768U * 1024;
     struct CoverSource {
-        std::string path, cache_name, cache_header;
-        off_t size = 0;
-        time_t modified = 0;
+        std::string path;
+        bool cover = true, status = false, position = false, recently_opened = false;
     };
     struct Request {
         std::string path, font;
         std::string sleep_image;
         std::shared_ptr<StatisticsWork> statistics;
+        std::shared_ptr<LibraryScanWork> library_scan;
         bool sleep_overlay = false;
         std::shared_ptr<graphics::Canvas> lock_background;
         std::string lock_screen_shown;
@@ -126,6 +149,7 @@ public:
         graphics::LayoutSpec layout;
         graphics::Page page;
         std::vector<CoverSource> covers;
+        i18n::Language library_language = i18n::Language::SimplifiedChinese;
         std::string cache_header;
         std::optional<PageCache> page_cache;
         std::shared_ptr<const ContentCacheEntry> content_cache;
@@ -199,7 +223,7 @@ public:
         std::unique_ptr<graphics::Canvas> image;
         std::vector<std::size_t> failed_images;
         PP_DIAGNOSTIC(std::uint32_t decoded_images = 0;)
-        std::vector<std::optional<std::vector<std::uint8_t>>> covers;
+        std::vector<LibraryItemDetails> covers;
         std::unique_ptr<EpubDocument> document;
         Chapter chapter;
         ContentCacheEntry content_cache;

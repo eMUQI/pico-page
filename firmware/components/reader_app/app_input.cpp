@@ -664,8 +664,8 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     }
     if (id >= DetailBase) {
         const auto index = static_cast<std::size_t>(id - DetailBase);
-        if (index < entries.size() && !entries[index].directory) {
-            inspect_book(entries[index].path); if (!display.busy()) overlay();
+        if (index < library_listing.entries.size() && !library_listing.entries[index].directory) {
+            inspect_book(library_listing.entries[index].path); if (!display.busy()) overlay();
         }
         return;
     }
@@ -721,9 +721,9 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     }
     if (id >= EntryBase) {
         const auto i = static_cast<std::size_t>(id - EntryBase);
-        if (i >= entries.size())
+        if (i >= library_listing.entries.size())
             return;
-        const auto entry = entries[i];
+        const auto entry = library_listing.entries[i];
         if (entry.directory) {
             folder = entry.path;
             library_page = 0;
@@ -766,7 +766,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
                 power_menu_wait = view;
                 return;
             }
-            drain_save(); stop_covers(); clear_prefetch(); stop_counting_job();
+            drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
             power_return_canvas = canvas; power_return_hits = hits; power_return_view = view;
             power_return_message = message; power_selected = PowerAction::None; power_save_failed = false;
             draw_power_menu(); overlay();
@@ -829,7 +829,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
-        scan_library();
+        scan_library(true);
         draw_library();
         overlay(true);
         return;
@@ -891,7 +891,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (store.apply_settings(snapshot, values, false, detail) == StoreStatus::Ok) {
             library_page = 0;
             message = tr("文件夹排序已保存");
-            scan_library();
+            scan_library(true);
         } else message = tr("文件夹排序未保存，请检查 TF 卡或设置文件");
         draw_input_settings(); break;
     }
@@ -905,7 +905,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             library_sort = values.library_sort; settings.library_sort = library_sort;
             library_page = 0;
             message = library_sort == "recent" ? tr("按最近阅读排序") : library_sort == "name" ? tr("按书名升序排列") : tr("按书名降序排列");
-            scan_library();
+            scan_library(true);
         } else message = tr("排序未保存，请检查 TF 卡或设置文件");
         draw_library(); break;
     }
@@ -1463,7 +1463,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
                     int id = action;
                     if (input.long_press && view == View::Library && id == Tools) id = ResumeDetails;
                     if (input.long_press && view == View::Library && id >= EntryBase && id < TocBase &&
-                        !entries[static_cast<std::size_t>(id - EntryBase)].directory)
+                        !library_listing.entries[static_cast<std::size_t>(id - EntryBase)].directory)
                         id += DetailBase - EntryBase;
                     control(id);
                     break;

@@ -456,7 +456,7 @@ bool ContentJob::start() {
     if ((request.kind == Kind::Pagination || request.kind == Kind::FontIdentity || request.kind == Kind::LibraryCovers ||
          request.kind == Kind::PageCacheRead || request.kind == Kind::PageCacheWrite || request.kind == Kind::ContentCacheWrite ||
          request.kind == Kind::SleepCover || request.kind == Kind::LockScreen || request.kind == Kind::LockScreenPreview ||
-         request.kind == Kind::ReadingStatistics || dictionary_kind(request.kind) || request.chapter_prefetch) &&
+         request.kind == Kind::LibraryScan || request.kind == Kind::ReadingStatistics || dictionary_kind(request.kind) || request.chapter_prefetch) &&
         heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < required_internal) {
         start_failure_ = StartFailure::InternalMemory;
         return false;
@@ -550,6 +550,15 @@ void ContentJob::run() {
     } finish{*this};
     result.offset = request.offset;
     const auto stop = [this] { return checkpoint(); };
+    if (request.kind == Kind::LibraryScan) {
+        auto& work = *request.library_scan;
+        FileStore store(request.root);
+        work.settings = store.load_settings().settings;
+        if (!stop())
+            work.listing = app_detail::scan_library_directory(store, request.root, work.settings,
+                request.relative_path, work.resume, stop, work.reuse_listing ? &work.listing : nullptr);
+        return;
+    }
     if (request.kind == Kind::ReadingStatistics) {
         request.statistics->run(FileStore(request.root), stop);
         return;
@@ -1167,6 +1176,79 @@ void ContentJob::prepare_lock_screen() {
     result.lock_screen.clear();
 }
 
+static bool relative_path(const std::string &value) {
+    if (value.empty() || value.front() == '/' || value.find('\\') != std::string::npos ||
+        value.find('\0') != std::string::npos)
+        return false;
+    std::size_t p = 0;
+    while (p < value.size()) {
+        const auto e = value.find('/', p);
+        const auto s = std::string_view(value).substr(p, e == std::string::npos ? e : e - p);
+        if (s.empty() || s == "." || s == "..")
+            return false;
+        if (e == std::string::npos)
+            return true;
+        p = e + 1;
+    }
+    return false;
+}
+bool safe_existing(const std::string &root, const std::string &relative, struct stat* info) {
+    if (!relative_path(relative))
+        return false;
+    struct stat st{};
+#ifdef ESP_PLATFORM
+    if (stat((root + "/" + relative).c_str(), &st) != 0) return false;
+#else
+    std::size_t end = 0;
+    do {
+        end = relative.find('/', end);
+        if (lstat((root + "/" + relative.substr(0, end)).c_str(), &st) != 0 || S_ISLNK(st.st_mode))
+            return false;
+        if (end != std::string::npos) ++end;
+    } while (end != std::string::npos);
+#endif
+    if (info) *info = st;
+    return true;
+}
+
+unsigned long long path_hash(const std::string &relative) {
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (const unsigned char c : relative) hash = (hash ^ c) * 1099511628211ULL;
+    return hash;
+}
+
+CoverEntry cover_entry(const std::string &relative, const struct stat &info, int width, int height, bool crop) {
+    char name[64];
+    std::snprintf(name, sizeof(name), "covers/%016llx-%dx%d%s", path_hash(relative),
+                  width, height, crop ? "c" : "");
+    return {name, "PPCOVER4\n" + relative + "\n" + std::to_string(info.st_size) + " " +
+                      std::to_string(static_cast<long long>(info.st_mtime)) + "\n",
+            static_cast<std::size_t>((width + 1) / 2) * height};
+}
+
+void read_library_labels(const FileStore& store, const std::string& root, const std::string& path,
+                         i18n::Language language, bool status, bool position, bool recently_opened,
+                         LibraryItemDetails& item) {
+    const auto recalled = store.recalled_position(path, language);
+    if (position && !recalled.second.empty()) item.position = recalled.first + " · " + recalled.second;
+    if (!status) return;
+    item.status = recalled.second;
+    if (!item.status.empty()) return;
+    char record[512] = {};
+    std::size_t length = 0;
+    bool unreadable = false;
+    for (const auto* suffix : {"/progress.json", "/progress.json.bak"}) {
+        if (auto* file = std::fopen((root + "/" + path + ".picopage" + suffix).c_str(), "rb")) {
+            length = std::fread(record, 1, sizeof(record) - 1, file);
+            unreadable = unreadable || std::ferror(file);
+            std::fclose(file);
+            if (length) break;
+        } else if (errno != ENOENT) unreadable = true;
+    }
+    item.status = i18n::text(language, unreadable ? "位置未知" : length && !std::strstr(record, "\"cleared\"") ?
+                             "在读" : recently_opened ? "已打开" : "未读");
+}
+
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind) {
     if (identity.size() != 64 || !content_failure_is_permanent(kind)) return {};
     return std::string("NEG3\n") + (kind == ContentFailureKind::NoCover ? "N\n" :
@@ -1483,27 +1565,71 @@ void ContentJob::library_covers() {
     FileStore store(request.root);
     for (const auto& source : request.covers) {
         if (stop()) return;
-        result.covers.emplace_back();
+        auto& details = result.covers.emplace_back();
+        const auto path = request.root + "/" + source.path;
+        struct stat before{};
+        if (!safe_existing(request.root, source.path, &before) || !S_ISREG(before.st_mode)) {
+            if (source.status) details.status = i18n::text(request.library_language, "位置未知");
+            record_failure(ContentFailureKind::IoError, "Cannot stat book for library");
+            continue;
+        }
+        if (source.status || source.position) {
+            read_library_labels(store, request.root, source.path, request.library_language,
+                                source.status, source.position, source.recently_opened, details);
+        }
+        if (!source.cover || stop()) continue;
+        const auto cached = cover_entry(source.path, before, kLibraryCoverWidth, kLibraryCoverHeight, true);
+        std::string negative_payload;
+        {
+            std::unique_ptr<CacheReader> reader;
+            std::string header(cached.header.size(), '\0');
+            if (store.open_cache(cached.name, header.size() + cached.bytes, reader) == StoreStatus::Ok &&
+                reader->read(header.data(), header.size()) && header == cached.header) {
+                if (reader->size() == header.size() + cached.bytes) {
 #ifdef ESP_PLATFORM
-        constexpr std::size_t thumbnail_bytes = kLibraryCoverWidth * kLibraryCoverHeight / 2;
-        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 2 * thumbnail_bytes + 768U * 1024 ||
-            heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < thumbnail_bytes) {
+                    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < cached.bytes + 256U * 1024 ||
+                        heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < cached.bytes) {
+                        record_failure(ContentFailureKind::OutOfMemory); continue;
+                    }
+#endif
+                    std::vector<std::uint8_t> pixels(cached.bytes);
+                    if (reader->read(reinterpret_cast<char*>(pixels.data()), pixels.size())) {
+                        if (std::all_of(pixels.begin(), pixels.end(), [](auto byte) { return byte == 0xff; }))
+                            details.cover.emplace();
+                        else details.cover = std::move(pixels);
+                        continue;
+                    }
+                    record_failure(ContentFailureKind::IoError, "Cannot read cached thumbnail"); continue;
+                }
+                if (reader->size() == header.size() + kCoverFailureBytes) {
+                    negative_payload.resize(kCoverFailureBytes);
+                    if (!reader->read(negative_payload.data(), negative_payload.size())) {
+                        record_failure(ContentFailureKind::IoError, "Cannot read cached cover status"); continue;
+                    }
+                }
+            }
+        }
+        if (stop()) return;
+        std::string identity;
+        if (!negative_payload.empty()) {
+            identity = sha256_file(path, stop);
+            if (stop()) return;
+            if (identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot verify cached cover"); continue; }
+            const auto failure = cached_cover_failure(negative_payload, identity);
+            if (content_failure_is_permanent(failure)) {
+                record_failure(failure, failure == ContentFailureKind::NoCover ? "" : "Cached cover read failure");
+                details.cover.emplace(); continue;
+            }
+        }
+#ifdef ESP_PLATFORM
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 2 * cached.bytes + 768U * 1024 ||
+            heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < cached.bytes) {
             record_failure(ContentFailureKind::OutOfMemory); continue;
         }
 #endif
-        const auto path = request.root + "/" + source.path;
-        const auto identity = sha256_file(path, stop);
+        if (identity.empty()) identity = sha256_file(path, stop);
         if (stop()) return;
         if (identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot read book for cover"); continue; }
-        std::string cached;
-        if (store.load_cache(source.cache_name, source.cache_header.size() + kCoverFailureBytes, cached) == StoreStatus::Ok &&
-            cached.compare(0, source.cache_header.size(), source.cache_header) == 0) {
-            const auto failure = cached_cover_failure(std::string_view(cached).substr(source.cache_header.size()), identity);
-            if (content_failure_is_permanent(failure)) {
-                record_failure(failure, failure == ContentFailureKind::NoCover ? "" : "Cached cover read failure");
-                result.covers.back().emplace(); continue;
-            }
-        }
         graphics::Canvas thumbnail(kLibraryCoverWidth, kLibraryCoverHeight);
         std::vector<std::uint8_t> encoded;
         std::string error;
@@ -1517,7 +1643,7 @@ void ContentJob::library_covers() {
         if (stat(path.c_str(), &info) != 0) {
             record_failure(ContentFailureKind::IoError, "Cannot stat book for cover"); continue;
         }
-        if (info.st_size != source.size || info.st_mtime != source.modified) {
+        if (info.st_size != before.st_size || info.st_mtime != before.st_mtime) {
             record_failure(ContentFailureKind::SourceChanged); continue;
         }
         if (!loaded && !content_failure_is_permanent(failure_kind)) continue;
@@ -1528,10 +1654,17 @@ void ContentJob::library_covers() {
             if (current_identity != identity) { record_failure(ContentFailureKind::SourceChanged); continue; }
             if (failure_kind == ContentFailureKind::NoCover) record_failure(failure_kind);
         }
-        auto& pixels = result.covers.back().emplace();
+        auto& pixels = details.cover.emplace();
         if (loaded) pixels = thumbnail.pixels();
         std::vector<std::uint8_t>().swap(encoded);
-        store.save_cache(source.cache_name, source.cache_header + (loaded ? std::string(pixels.begin(), pixels.end()) : cover_failure_payload(identity, failure_kind)));
+        if (loaded) {
+            store.save_cache(cached.name, cached.header, {},
+                             {reinterpret_cast<const char*>(pixels.data()), pixels.size()});
+            if (std::all_of(pixels.begin(), pixels.end(), [](auto byte) { return byte == 0xff; }))
+                std::vector<std::uint8_t>().swap(pixels);
+        } else {
+            store.save_cache(cached.name, cover_failure_payload(identity, failure_kind), cached.header);
+        }
     }
 }
 

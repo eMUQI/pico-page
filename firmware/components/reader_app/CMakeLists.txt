@@ -23,6 +23,7 @@ set(app_sources
     app_dictionary.cpp
     app_input.cpp
     app_library.cpp
+    library_listing.cpp
     app_onboarding.cpp
     app_power.cpp
     app_reading.cpp
