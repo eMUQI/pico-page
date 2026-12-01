@@ -94,7 +94,9 @@ jobs:
       - name: Report component sizes from the linker map
         run: |
           source "$IDF_PATH/export.sh"
-          idf.py -C firmware -B "$PWD/build/firmware-release" size-components
+          build="$PWD/build/firmware-release"
+          idf.py -C firmware -B "$build" size-components --format csv --output-file "$build/size-components.csv"
+          cat "$build/size-components.csv"
           ccache --show-stats
       - name: Keep ESP-IDF logs on failure
         if: failure()
