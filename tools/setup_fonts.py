@@ -37,10 +37,16 @@ def fetch(path, url, digest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--card", type=Path, default=ROOT / ".local/card")
+    parser.add_argument("--freetype-only", action="store_true", help="prepare the firmware renderer without host card fonts")
     args = parser.parse_args()
     fonts = args.card.resolve() / "Fonts"
     for name, url, digest in ASSETS:
-        destination = ROOT / ".local/downloads" / name if name.endswith(".gz") else fonts / name
+        if name.endswith(".gz"):
+            destination = ROOT / ".local/downloads" / name
+        elif args.freetype_only:
+            continue
+        else:
+            destination = fonts / name
         fetch(destination, url, digest)
         print(f"Verified {destination}")
     source = ROOT / ".local" / f"freetype-{REVISION}"
@@ -51,6 +57,8 @@ def main():
                 if path.is_absolute() or ".." in path.parts or member.issym() or member.islnk():
                     raise ValueError("Unsafe source archive member")
             archive.extractall(ROOT / ".local")
+    if args.freetype_only:
+        return
     licenses = ROOT / "firmware/components/reader_graphics/fonts"
     for name in ("LXGW-OFL.txt", "Noto-OFL.txt"):
         shutil.copyfile(licenses / name, fonts / name)

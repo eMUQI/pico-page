@@ -7,11 +7,11 @@ Pico Page 的 ESP-IDF 工程，目标为 Read Pico（ESP32-S3）。普通安装�
 使用已有的 ESP-IDF v6.1、Python 3.11+ 和 Git。在仓库根目录执行：
 
 ```sh
-python3 tools/setup_fonts.py
+python3 tools/setup_fonts.py --freetype-only
 sh tools/build_firmware.sh
 ```
 
-资源准备脚本下载固定版本的完整字体与 FreeType，并核对摘要，文件保存在 `.local/`。构建脚本优先使用已激活的 `idf.py`，否则通过 EIM 调用已安装的 v6.1；不会安装或升级全局工具链。首次构建需访问 GitHub 下载固定提交的 BSP。
+资源准备脚本下载固定版本的 FreeType，核对 SHA-256 并解包到 `.local/`。构建脚本优先使用已激活的 `idf.py`，否则通过 EIM 调用已安装的 v6.1。首次构建需访问 GitHub 下载固定提交的 BSP。
 
 应用产物为 `firmware/build/pico_page_ota7.bin`，同目录包含 ELF 和 `provenance.json` 来源记录。脚本每次重新配置并核对镜像版本，只构建，不连接或烧录设备。版本来源是 [`version.txt`](version.txt)，构建模式与发布产物规则见[版本管理](../docs/development/versioning.md)。
 
@@ -38,6 +38,6 @@ Read Pico BSP 固定在 `.local/read_pico_firmware`，版本由 [`firmware/board
 
 `main` 仅启动 `reader_runtime` 的 ESP-IDF 应用循环；该组件与诊断组件通过 `platform_contract` 使用平台端口，由板级构建接入 Read Pico 实现。阅读、文档解析、排版、存储和同步组件与桌面版共用，纯输入策略位于 `reader_input`。职责与所有权见[架构](../docs/development/architecture.md)，资源和生命周期约束见[嵌入式开发规则](../docs/development/embedded-development.md)。
 
-修改固件前阅读 [AGENTS.md](../AGENTS.md)，按其中的验证表执行 host 回归、必要的 sanitizer 检查和固件构建。涉及显示、输入、电源或网络的改动另需真机验收。CI 的路径选择和部署规则见[GitHub Actions](../docs/development/environment.md#github-actions)，CI 不构建固件，也不覆盖真机行为。
+修改固件前阅读 [AGENTS.md](../AGENTS.md)，按其中的验证表执行 host 回归、必要的 sanitizer 检查和固件构建。固件相关 PR 自动编译 Release 配置并检查镜像版本和 OTA 槽余量。手动构建、路径选择和报告位置见 [GitHub Actions](../docs/development/environment.md#github-actions)。涉及显示、输入、电源或网络的改动另需真机验收。
 
 [桌面开发](../tools/host/README.md) · [测试说明](../tests/README.md) · [平台实现](../docs/development/platform-runtime.md) · [文档导航](../docs/README.md)

@@ -1,0 +1,106 @@
+name: Firmware build
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: firmware-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      firmware: ${{ steps.changes.outputs.firmware }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select firmware checks
+        id: changes
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 tools/ci_changes.py --base "$PR_BASE_SHA" | tee -a "$GITHUB_OUTPUT"
+      - name: Test firmware build checks
+        run: python3 -m unittest discover -s tests -p test_check_firmware_build.py -v
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
+    defaults:
+      run:
+        shell: bash
+    env:
+      IDF_CCACHE_ENABLE: '1'
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 256Mi
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          clean: true
+          persist-credentials: false
+      - name: Verify ESP-IDF revision and apply project linker patch
+        run: |
+          git config --global --add safe.directory "$PWD"
+          expected=$(cat firmware/board/esp-idf-revision.txt)
+          actual=$(git -C "$IDF_PATH" rev-parse HEAD)
+          if [[ "$expected" != "$actual" ]]; then
+            echo "ESP-IDF image contains $actual, expected $expected from firmware/board/esp-idf-revision.txt" >&2
+            exit 1
+          fi
+          git -C "$IDF_PATH" apply "$PWD/firmware/board/patches/esp-idf-ext-ram-linker.patch"
+          source "$IDF_PATH/export.sh"
+          idf.py --version
+          xtensa-esp32s3-elf-gcc --version
+          python --version
+          cmake --version
+          ninja --version
+          echo "CCACHE_DIR=$PWD/.local/firmware-ccache" >> "$GITHUB_ENV"
+          echo "IDF_COMPONENT_CACHE_PATH=$PWD/.local/idf-component-cache" >> "$GITHUB_ENV"
+      - name: Cache dependency inputs
+        uses: actions/cache@v5
+        with:
+          path: |
+            .local/downloads/freetype.tar.gz
+            .local/idf-component-cache
+          key: firmware-inputs-${{ runner.arch }}-${{ hashFiles('.github/workflows/firmware.yml', 'tools/setup_fonts.py', 'firmware/board/esp-idf-revision.txt', 'firmware/dependencies.lock', 'firmware/**/idf_component.yml') }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v5
+        with:
+          path: .local/firmware-ccache
+          key: firmware-ccache-${{ runner.arch }}-${{ hashFiles('.github/workflows/firmware.yml', 'firmware/board/**', 'firmware/configs/release.defaults', 'firmware/dependencies.lock', 'firmware/**/idf_component.yml', 'tools/setup_fonts.py', 'tools/build_firmware.sh') }}
+      - name: Prepare pinned graphics dependencies
+        run: python3 tools/setup_fonts.py --freetype-only
+      - name: Compile Read Pico release configuration
+        run: |
+          source "$IDF_PATH/export.sh"
+          sh tools/build_firmware.sh release || {
+            git status --short
+            git diff HEAD -- firmware/dependencies.lock
+            exit 1
+          }
+      - name: Check firmware image, OTA slots and build provenance
+        run: |
+          source "$IDF_PATH/export.sh"
+          python tools/check_firmware_build.py build/firmware-release --expect-commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat build/firmware-release/provenance.json
+      - name: Report component sizes from the linker map
+        run: |
+          source "$IDF_PATH/export.sh"
+          idf.py -C firmware -B "$PWD/build/firmware-release" size-components
+          ccache --show-stats
+      - name: Keep ESP-IDF logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: firmware-build-logs
+          path: build/firmware-release/log/
+          if-no-files-found: ignore
+          retention-days: 3
