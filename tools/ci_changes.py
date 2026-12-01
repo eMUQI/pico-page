@@ -8,6 +8,14 @@ import subprocess
 WEB_FILES = {'.github/workflows/web.yml', 'tools/ota_manifest.py', 'tools/release_notes.py',
              'tools/publish_cos.py', 'tools/cos-requirements.txt', 'tools/ci_changes.py',
              'firmware/partitions.build.csv', 'firmware/board/profile.cmake'}
+FIRMWARE_FILES = {
+    '.gitattributes', '.gitignore', '.github/workflows/firmware.yml',
+    'tests/test_check_firmware_build.py',
+    'tools/build_firmware.sh', 'tools/check_firmware_build.py', 'tools/ci_changes.py',
+    'tools/firmware_provenance.py', 'tools/ota_manifest.py', 'tools/package_release.py',
+    'tools/project_version.cmake', 'tools/project_version.py', 'tools/release_notes.py',
+    'tools/setup_bsp.sh', 'tools/setup_fonts.py',
+}
 
 
 def checks_for_paths(paths):
@@ -15,7 +23,9 @@ def checks_for_paths(paths):
                     or path.endswith('.md') or path == '.github/workflows/web.yml')
                for path in paths)
     web = any(path.startswith(('web/', 'docs/releases/')) or path in WEB_FILES for path in paths)
-    return {'host': host, 'web': web}
+    firmware = any((path.startswith('firmware/') and not path.endswith('.md'))
+                   or path in FIRMWARE_FILES for path in paths)
+    return {'host': host, 'web': web, 'firmware': firmware}
 
 
 def main():
@@ -24,7 +34,7 @@ def main():
     comparison.add_argument('--base', default='')
     comparison.add_argument('--compare', default='', help='Compare HEAD directly with a deployment successor.')
     args = parser.parse_args()
-    checks = {'host': True, 'web': True}
+    checks = {'host': True, 'web': True, 'firmware': True}
     if args.base or args.compare:
         revisions = [f'{args.base}...HEAD'] if args.base else ['HEAD', args.compare]
         # NUL separators and disabled rename detection preserve unusual names and both rename paths.

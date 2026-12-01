@@ -88,10 +88,12 @@ def read_provenance(build, version, source):
     path = build / 'provenance.json'
     provenance = json.loads(path.read_text(encoding='utf-8'))
     hashes, _ = artifacts(build)
+    if len(hashes) != 3:
+        raise ValueError(f'{build} must contain the application image, ELF and sdkconfig')
     if (provenance.get('schema') != 1 or provenance.get('version') != version
             or provenance.get('build_mode') != 'release' or provenance.get('artifacts_sha256') != hashes
             or any(provenance.get(key) != value for key, value in source.items())):
-        raise ValueError('Release build provenance does not match the tagged source and output')
+        raise ValueError(f'{path} does not match the source, version, release configuration or output hashes')
     return path
 
 
