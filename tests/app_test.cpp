@@ -1984,6 +1984,30 @@ static void library_recent_ranking_test(const fs::path& card) {
     assert(recovered.recent && !recovered.history_error && recovered.entries[0].opened_at == 99);
 }
 
+static void library_navigation_cover_cache_test(const fs::path& root, const fs::path& fixtures) {
+    fs::create_directories(root / "Books/Child");
+    fs::copy_file(fixtures / "image-cover.epub", root / "Books/Child/book.epub");
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='list'\n");
+    ReaderApp app(root.string(), "library-navigation-cover-cache", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    driver.tap(300, 250); driver.present();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (app.background_due()) {
+        app.poll_background();
+        if (app.pending_frame()) driver.present();
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto cached_bytes = app.cache_usage().cover_pixels;
+    const auto cover_border = app.canvas().pixel(36, 216);
+    assert(cached_bytes && cover_border == 1);
+    driver.tap(50, 50); driver.present();
+    assert(app.cache_usage().cover_pixels == cached_bytes);
+    driver.tap(300, 250); driver.present();
+    assert(app.can_long_press_at(300, 250) && app.canvas().pixel(36, 216) == cover_border);
+    assert(app.prepare_usb_transfer() && app.cache_usage().cover_pixels == 0);
+}
+
 static void library_resume_pagination_test(const fs::path& root, const fs::path& fixtures, bool grid, bool async) {
     fs::create_directories(root / "Books");
     fs::create_directories(root / "Archive");
@@ -5026,6 +5050,7 @@ int main(int argc, char** argv) {
 #endif
     library_recent_ranking_test(card / "LibraryRecentRanking");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
+    library_navigation_cover_cache_test(card / "LibraryNavigationCoverCache", fixtures);
     for (bool async : {false, true})
         for (bool grid : {false, true})
             library_resume_pagination_test(card / (std::string("ResumePages") + (grid ? "Grid" : "List") +

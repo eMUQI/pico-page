@@ -171,7 +171,7 @@ void ReaderApp::Impl::back() {
             const auto parent = p == std::string::npos ? "" : folder.substr(0, p);
             folder = folder_root || parent == library_home_root ? "" : parent;
             library_page = 0;
-            scan_library();
+            scan_library(LibraryScanMode::Navigate);
             draw_library();
             overlay();
         }
@@ -727,7 +727,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (entry.directory) {
             folder = entry.path;
             library_page = 0;
-            scan_library();
+            scan_library(LibraryScanMode::Navigate);
             draw_library();
             overlay();
         } else if (async_content) open(entry.path);
@@ -829,7 +829,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
-        scan_library(true);
+        scan_library(LibraryScanMode::ReuseEntries);
         draw_library();
         overlay(true);
         return;
@@ -891,7 +891,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (store.apply_settings(snapshot, values, false, detail) == StoreStatus::Ok) {
             library_page = 0;
             message = tr("文件夹排序已保存");
-            scan_library(true);
+            scan_library(LibraryScanMode::ReuseEntries);
         } else message = tr("文件夹排序未保存，请检查 TF 卡或设置文件");
         draw_input_settings(); break;
     }
@@ -905,7 +905,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             library_sort = values.library_sort; settings.library_sort = library_sort;
             library_page = 0;
             message = library_sort == "recent" ? tr("按最近阅读排序") : library_sort == "name" ? tr("按书名升序排列") : tr("按书名降序排列");
-            scan_library(true);
+            scan_library(LibraryScanMode::ReuseEntries);
         } else message = tr("排序未保存，请检查 TF 卡或设置文件");
         draw_library(); break;
     }

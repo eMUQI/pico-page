@@ -84,19 +84,19 @@ void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const Reader
     if (library_listing.status != LibraryScan::Complete) message = library_scan_notice();
 }
 
-void ReaderApp::Impl::scan_library(bool reuse_directory) {
+void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
     if (message == library_scan_notice() || message == tr("最近阅读记录无法读取，暂按书名排序")) message.clear();
-    reuse_library_entries = reuse_directory && controlled_storage && !library_listing_dirty &&
+    reuse_library_entries = mode == LibraryScanMode::ReuseEntries && controlled_storage && !library_listing_dirty &&
         (library_listing.status == LibraryScan::Complete || library_listing.status == LibraryScan::Limited);
     if (reuse_library_entries && library_listing.history_error && library_sort == "recent")
         message = tr("最近阅读记录无法读取，暂按书名排序");
-    if (!reuse_library_entries) {
-        invalidate_library_metadata();
-        library_listing = {};
-    } else {
+    if (reuse_library_entries || (mode == LibraryScanMode::Navigate && async_content && controlled_storage && card_available)) {
         cancel_covers();
         library_resume_position.reset();
+    } else {
+        invalidate_library_metadata();
     }
+    if (!reuse_library_entries) library_listing = {};
     folder_root = std::find(settings.library_roots.begin(), settings.library_roots.end(), folder) != settings.library_roots.end();
     library_listing_dirty = card_available;
     if (!card_available || async_content) return;
@@ -115,6 +115,10 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
         auto job = std::move(cover_job);
         if (current) {
             auto& work = *job->request.library_scan;
+            if (work.listing.status == LibraryScan::NoMemory && !covers.empty()) {
+                covers.clear();
+                return true;
+            }
             adopt_library_listing(std::move(work.listing), work.settings);
             draw_library(); overlay();
         }

@@ -1669,7 +1669,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         overlay(true);
         return true;
     }
-    void scan_library(bool reuse_directory = false);
+    enum class LibraryScanMode { Reload, Navigate, ReuseEntries };
+    void scan_library(LibraryScanMode mode = LibraryScanMode::Reload);
     void adopt_library_listing(LibraryListing listing, const ReaderSettings& options);
     bool library_work_allowed() const {
         return view == View::Library && card_available && !usb_prepared && !portal_live &&
