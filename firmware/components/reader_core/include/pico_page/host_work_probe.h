@@ -12,7 +12,7 @@
 
 namespace pico_page::host_work {
 enum Counter : unsigned { ZipNames, ZipComparisons, SpineComparisons, InflatedBytes, XmlBytes,
-    SourceBytes, PageIndexVisits, ReclaimVisits, Count };
+    SourceBytes, PageIndexVisits, ReclaimVisits, LibraryRankComparisons, Count };
 inline constexpr const char* stages[] = {"total", "zip_init", "zip_index_build", "epub_opf",
     "epub_spine_validate", "epub_toc"};
 inline constexpr unsigned stage_count = sizeof(stages) / sizeof(stages[0]);

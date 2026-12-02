@@ -142,6 +142,9 @@ bool ReaderApp::set_diagnostic_transfer(bool active) {
 
 void ReaderApp::invalidate_identity_cache() {
     impl_->library_font_reload = true;
+    impl_->library_listing_dirty = impl_->card_available;
+    impl_->reuse_library_entries = false;
+    impl_->invalidate_library_metadata();
     impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
     impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
@@ -216,7 +219,7 @@ bool ReaderApp::can_long_press_at(int x, int y) const {
         graphics::text_hit(impl_->page, x, y)) return true;
     return impl_->view == View::Library && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
         return hit.contains(x, y) && (hit.id == Tools || (hit.id >= EntryBase && hit.id < TocBase &&
-               !impl_->entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
+               !impl_->library_listing.entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
     });
 }
 bool ReaderApp::can_drag_selection_at(int x, int y) const {
@@ -395,7 +398,8 @@ bool ReaderApp::prepare_usb_transfer(std::string* problem) {
     release(impl_->chapter);
     impl_->page = {};
     impl_->links.clear();
-    impl_->entries.clear();
+    impl_->library_listing = {};
+    impl_->library_listing_dirty = false;
     impl_->clear_page_history();
     impl_->covers.clear();
     impl_->retire_statistics_mount();
@@ -921,8 +925,8 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     if (impl_->usb_prepared) { show_usb_transfer(false, impl_->tr("TF 卡已移除。请退出 USB 传输，插回 TF 卡后重启。")); return; }
     impl_->cancel_sync();
     impl_->covers.clear();
-    impl_->entries.clear();
-    impl_->library_resume_omitted = false;
+    impl_->library_listing = {};
+    impl_->library_listing_dirty = false;
     const bool unsaved = had_card && impl_->session.needs_save();
     impl_->save_error_pending = false;
     impl_->bookmark_error.clear();
@@ -971,6 +975,7 @@ bool ReaderApp::background_due() const {
             !impl_->session.needs_save() && !impl_->sleep_destination_captured &&
             impl_->statistics_milliseconds() >= impl_->statistics_commit_after_ms &&
             impl_->view != View::PowerMenu && impl_->view != View::PowerOff && impl_->view != View::Sleeping) ||
+           (impl_->library_listing_dirty && impl_->library_work_allowed()) ||
            !!impl_->cover_job || impl_->pending_covers.has_value() || !!impl_->counting_job ||
            impl_->chapter_cache_due() || impl_->custom_prepare_due() || impl_->prefetch_due() ||
            impl_->chapter_prefetch_due() || impl_->counting_due();
@@ -992,6 +997,7 @@ const char *ReaderApp::background_state() const {
             kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload ? "mapping" :
             kind == ContentJob::Kind::Chapter ? "chapter" : "image";
     }
+    if (impl_->library_listing_dirty && impl_->library_work_allowed()) return "library-scan";
     if (impl_->cover_job || impl_->pending_covers) return "covers";
     if (impl_->counting_job && impl_->counting_job->request.kind == ContentJob::Kind::Chapter) return "chapter-prefetch";
     if (impl_->counting_job && (impl_->counting_job->request.kind == ContentJob::Kind::SleepCover || impl_->counting_job->request.kind == ContentJob::Kind::LockScreen)) return "sleep-cover";
@@ -1016,7 +1022,7 @@ void ReaderApp::poll_background(bool cancel) {
     if (impl_->sleep_wait_footer && !impl_->sleep_wait_restore_pending && impl_->view == impl_->sleep_wait_view) return;
     if (!cancel || !impl_->dictionary_contact) impl_->flush_dictionary_selection();
     if (impl_->view != View::Reading && !impl_->counting_job) impl_->counting_session.reset();
-    impl_->poll_covers();
+    impl_->poll_covers(cancel);
     impl_->poll_save();
     impl_->poll_bookmark();
     if (!cancel) impl_->reclaim_caches();
@@ -1037,6 +1043,7 @@ void ReaderApp::poll_background(bool cancel) {
     if (!cancel) impl_->poll_dictionary_panel();
     if (!cancel) impl_->flush_entry();
     if (!cancel && impl_->custom_notice_pending &&
+        (impl_->view != View::Library || !impl_->library_listing_dirty) &&
         !impl_->sleep_cover_deadline && !impl_->display.busy() && !impl_->content_loading &&
         !impl_->save_failed && !impl_->recent_save_failed &&
         (impl_->view == View::Library || impl_->view == View::Reading || impl_->view == View::Settings)) {

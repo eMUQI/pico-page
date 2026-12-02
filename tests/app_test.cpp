@@ -2,10 +2,12 @@
 #include "../firmware/components/reader_app/content_cache.h"
 #include "../firmware/components/reader_app/content_job.h"
 #include "../firmware/components/reader_app/help_content.h"
+#include "../firmware/components/reader_app/library_listing.h"
 #include "../firmware/components/reader_app/reading_footer.h"
 #include "image_fixtures.h"
 #include "pico_page/app.h"
 #include "pico_page/document.h"
+#include "pico_page/host_work_probe.h"
 #include "pico_page/store.h"
 #include "pico_page/provision.h"
 #include "pico_page/update.h"
@@ -86,6 +88,7 @@ extern "C" dirent* __wrap_readdir(DIR* directory) {
     auto* item = __real_readdir(directory);
     if (target && item) {
         if (item->d_name[0] != '.') ++library_read_entries;
+        if (std::strcmp(item->d_name, "a.txt") == 0) item->d_type = DT_UNKNOWN;
         if (library_dirty_errno) errno = EIO;
     }
     return item;
@@ -229,6 +232,16 @@ struct Driver {
                 assert(std::chrono::steady_clock::now() < deadline);
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
+        }
+        while (std::string_view(app.background_state()) == "library-scan") {
+            app.poll_background();
+            if (app.pending_frame()) {
+                assert(app.prepare_frame());
+                if (frame_observer) frame_observer(*app.pending_frame());
+                app.complete_frame(true);
+            }
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (app.view() == View::Onboarding) {
             tap(300, 1120);
@@ -1918,6 +1931,104 @@ static void library_scan_failure_test(const fs::path& base) {
     }
 }
 #endif
+
+static void library_recent_ranking_test(const fs::path& card) {
+    ReaderSettings options;
+    options.library_roots = {"Shelf/A", "Shelf/A/Nested", "Shelf/A-other", "Shelf/B"};
+    options.library_folders = "recent";
+    for (const auto& root : options.library_roots) fs::create_directories(card / root);
+    write(card / "Shelf/A/direct.EPUB", "");
+    write(card / "Shelf/A/older.TxT", "");
+    fs::create_symlink(card / "Shelf/A/direct.EPUB", card / "Shelf/A/link.epub");
+    const auto history = card / "PicoPage/data/recent-books.txt";
+    write(history, "PPRECENT1\n50\tShelf/A-other/deleted.epub\n40\tShelf/A/Nested/deleted.epub\n"
+                   "30\tShelf/A/direct.EPUB\n20\tShelf/A\n10\tShelf/B-book/deleted.epub\n");
+    FileStore store(card.string());
+    auto roots = app_detail::scan_library_directory(store, card.string(), options, "", "");
+    assert(roots.status == app_detail::LibraryScan::Complete && roots.recent && roots.folder_count == 4);
+    assert(roots.entries[0].path == "Shelf/A-other" && roots.entries[0].recent_rank == 0);
+    assert(roots.entries[1].path == "Shelf/A" && roots.entries[1].opened_at == 40);
+    assert(roots.entries[2].path == "Shelf/A/Nested" && roots.entries[2].opened_at == 40);
+    assert(roots.entries[3].path == "Shelf/B" && roots.entries[3].recent_rank == RecentBook::limit);
+
+    auto shelf = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "Shelf/A/direct.EPUB");
+    assert(shelf.entries.size() == 2 && shelf.folder_count == 1 && shelf.resume_opened_at == 30);
+    assert(shelf.omitted_entry && shelf.omitted_entry->path == "Shelf/A/direct.EPUB");
+    assert(shelf.entries[0].path == "Shelf/A/Nested" && shelf.entries[0].recent_rank == 1);
+    assert(shelf.entries[1].path == "Shelf/A/older.TxT" && shelf.entries[1].recent_rank == RecentBook::limit);
+    shelf.entries[1].status = "Unread";
+    shelf.entries[1].described = true;
+    write(history, "PPRECENT1\n60\tShelf/A/older.TxT\n");
+    fs::rename(card / "Shelf/A", card / "moved");
+    auto reranked = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "Shelf/A/older.TxT", {}, &shelf);
+    assert(reranked.entries.size() == 2 && reranked.resume_opened_at == 60);
+    assert(reranked.omitted_entry && reranked.omitted_entry->path == "Shelf/A/older.TxT");
+    assert(reranked.omitted_entry->status.empty() && !reranked.omitted_entry->described);
+    assert(reranked.entries[1].path == "Shelf/A/direct.EPUB" && reranked.entries[1].opened_at == 0);
+    options.library_sort = "name_desc";
+    auto by_name = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "", {}, &reranked);
+    assert(!by_name.recent && !by_name.omitted_entry && by_name.entries.size() == 3);
+    assert(by_name.entries[0].directory && by_name.entries[1].name == "older.TxT");
+    options.library_sort = "recent";
+    write(card / "PicoPage/data/recent-books.txt.bak", "PPRECENT1\n99\tShelf/A/direct.EPUB\n");
+    host_work::memory_pressure = true;
+    auto fallback = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "", {}, &by_name);
+    auto no_memory = app_detail::scan_library_directory(store, card.string(), options, "", "");
+    host_work::memory_pressure = false;
+    assert(fallback.history_error && !fallback.recent && !fallback.omitted_entry && fallback.entries.size() == 3);
+    assert(fallback.entries[1].name == "direct.EPUB" && fallback.entries[1].recent_rank == RecentBook::limit);
+    assert(no_memory.status == app_detail::LibraryScan::NoMemory && no_memory.entries.empty());
+    write(history, "broken");
+    fs::rename(card / "moved", card / "Shelf/A");
+    auto recovered = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "");
+    assert(recovered.recent && !recovered.history_error && recovered.entries[0].opened_at == 99);
+}
+
+static void library_navigation_cover_cache_test(const fs::path& root, const fs::path& fixtures) {
+    fs::create_directories(root / "Books/Child");
+    fs::copy_file(fixtures / "image-cover.epub", root / "Books/Child/book.epub");
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='list'\n");
+    ReaderApp app(root.string(), "library-navigation-cover-cache", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    driver.tap(300, 250); driver.present();
+    const auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (app.background_due()) {
+            app.poll_background();
+            if (app.pending_frame()) driver.present();
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    settle();
+    const auto cached_bytes = app.cache_usage().cover_pixels;
+    const auto cover_border = app.canvas().pixel(36, 216);
+    assert(cached_bytes && cover_border == 1);
+    driver.tap(50, 50); driver.present();
+    assert(app.cache_usage().cover_pixels == cached_bytes);
+    driver.tap(300, 250); driver.present();
+    assert(app.can_long_press_at(300, 250) && app.canvas().pixel(36, 216) == cover_border);
+
+    driver.tap(50, 50);
+    assert(app.pending_frame() && app.prepare_frame());
+    app.complete_frame(true);
+    assert(app.cache_usage().cover_pixels == cached_bytes);
+    host_work::memory_pressure = true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (app.cache_usage().cover_pixels) {
+        app.poll_background();
+        assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    assert(std::string_view(app.background_state()) == "library-scan");
+    host_work::memory_pressure = false;
+    settle();
+    driver.tap(300, 250); driver.present();
+    assert(app.can_long_press_at(300, 250));
+    settle();
+    assert(app.cache_usage().cover_pixels == cached_bytes);
+    assert(app.prepare_usb_transfer() && app.cache_usage().cover_pixels == 0);
+}
 
 static void library_resume_pagination_test(const fs::path& root, const fs::path& fixtures, bool grid, bool async) {
     fs::create_directories(root / "Books");
@@ -4959,7 +5070,9 @@ int main(int argc, char** argv) {
 #ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
     library_scan_failure_test(card / "LibraryScanFailure");
 #endif
+    library_recent_ranking_test(card / "LibraryRecentRanking");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
+    library_navigation_cover_cache_test(card / "LibraryNavigationCoverCache", fixtures);
     for (bool async : {false, true})
         for (bool grid : {false, true})
             library_resume_pagination_test(card / (std::string("ResumePages") + (grid ? "Grid" : "List") +

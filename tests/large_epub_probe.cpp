@@ -154,16 +154,13 @@ int main(int argc, char** argv) {
             for (unsigned i = 0; i < 4; ++i) {
                 const auto name = "Books/cover-" + std::to_string(i) + ".epub";
                 fs::copy_file(cover_path, root / name, fs::copy_options::overwrite_existing);
-                struct stat info{}; assert(stat((root / name).c_str(), &info) == 0);
-                covers.covers.push_back({name, "covers/probe-" + std::to_string(i),
-                    "PPCOVER4\n" + name + "\n" + std::to_string(info.st_size) + " " + std::to_string(info.st_mtime) + "\n",
-                    info.st_size, info.st_mtime});
+                covers.covers.push_back({name});
             }
             fs::remove_all(root / "PicoPage/cache");
             ContentJob cover_job(std::move(covers));
             measure("library_covers", chapters, sample, [&] { finish(cover_job); });
             assert(cover_job.result.covers.size() == 4);
-            for (const auto& cover : cover_job.result.covers) assert(cover && !cover->empty());
+            for (const auto& cover : cover_job.result.covers) assert(cover.cover && !cover.cover->empty());
             LargeEpubProbe::reclaim(path, chapters, sample, false);
             reclaims[scale] = LargeEpubProbe::reclaim(path, chapters, sample, true);
         }

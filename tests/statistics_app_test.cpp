@@ -64,7 +64,10 @@ struct Device {
     }
 
     void settle() {
-        wait_for(app, [&] { return !app.pending_frame() && !app.content_busy() && !app.save_busy(); });
+        wait_for(app, [&] {
+            return !app.pending_frame() && !app.content_busy() && !app.save_busy() &&
+                   std::string_view(app.background_state()) != "library-scan";
+        });
     }
 
     void press(Input key, int x = 0, int y = 0, bool hold = false) {
@@ -720,9 +723,8 @@ void details_statistics_summary(const fs::path& root, const fs::path& fixtures, 
     device.app.poll_background();
     assert(device.app.background_due());
     device.press(Input::TouchCenter, 342, 815);
-    assert(device.app.view() == View::Statistics && device.app.content_busy());
-    assert(device.app.prepare_frame());
-    device.app.complete_frame(true);
+    assert(device.app.view() == View::Statistics && device.app.content_busy() && device.app.pending_frame());
+    wait_for(device.app, [&] { return !device.app.pending_frame(); });
     device.press(Input::TouchCenter, 50, 52);
     assert(device.app.view() == View::BookDetails);
     device.settle();

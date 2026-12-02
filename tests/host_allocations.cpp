@@ -45,6 +45,10 @@ void begin() {
     for (auto& entry : entries) entry = {};
     counters = {}; active.store(true);
 }
+Snapshot current() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return counters;
+}
 Snapshot end() {
     active.store(false);
     const auto result = counters;

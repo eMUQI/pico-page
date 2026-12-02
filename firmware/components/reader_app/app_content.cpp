@@ -116,33 +116,51 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
     prefetch_done = true;
 }
 
-void ReaderApp::Impl::poll_covers() {
-    if (view != View::Library) cancel_covers();
+void ReaderApp::Impl::poll_covers(bool input_pending) {
+    if (poll_library_scan(input_pending)) return;
+    if (!library_work_allowed() && (cover_job || pending_covers)) cancel_covers();
     if (cover_job) {
         if (!cover_job->done()) return;
         auto job = std::move(cover_job);
-        if (view == View::Library && job->request.generation == cover_generation &&
+        if (library_work_allowed() && job->request.generation == cover_generation &&
             job->result.covers.size() == job->request.covers.size()) {
-            if (display.busy()) { cover_job = std::move(job); return; }
-            bool changed = false;
+            if (display.busy() || input_pending) { cover_job = std::move(job); return; }
+            bool changed = false, retry = false;
             for (std::size_t i = 0; i < job->request.covers.size(); ++i) {
-                if (!job->result.covers[i]) continue;
                 const auto& source = job->request.covers[i];
+                auto& item = job->result.covers[i];
+                if (source.status) {
+                    const auto end = std::min(library_begin() + library_page_size(), library_listing.entries.size());
+                    for (auto j = library_begin(); j < end; ++j) {
+                        if (library_listing.entries[j].path == source.path) {
+                            library_listing.entries[j].status = std::move(item.status);
+                            library_listing.entries[j].described = true;
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                if (source.position) {
+                    changed |= !item.position.empty();
+                    library_resume_position = std::move(item.position);
+                }
+                if (!source.cover) continue;
+                if (!item.cover) { retry = true; continue; }
                 if (covers.size() == kCoverSlots) covers.erase(covers.begin());
-                covers.push_back({source.path, source.size, source.modified, std::move(*job->result.covers[i])});
+                covers.push_back({source.path, 0, 0, std::move(*item.cover)});
                 changed = true;
             }
             cover_retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             if (changed || cover_attempts >= kCoverAttempts) {
-                if (std::any_of(job->result.covers.begin(), job->result.covers.end(), [](const auto& pixels) { return !pixels; }) &&
-                    cover_attempts >= kCoverAttempts) {
+                if (retry && cover_attempts >= kCoverAttempts) {
                     message.clear(); cover_notice = tr("封面暂未生成，可继续阅读");
                 }
                 draw_library(false, true); overlay();
-            } else pending_covers = std::move(job->request);
+            } else if (retry) pending_covers = job->request;
         }
     }
-    if (!pending_covers || display.busy() || save_job || bookmark_job || foreground_job || pending_content || counting_job ||
+    if (pending_covers && pending_covers->generation != cover_generation) pending_covers.reset();
+    if (input_pending || !pending_covers || display.busy() || save_job || bookmark_job || foreground_job || pending_content || counting_job ||
         std::chrono::steady_clock::now() < cover_retry_after) return;
     cover_job = std::make_unique<ContentJob>(std::move(*pending_covers)); pending_covers.reset();
     ++cover_attempts;
@@ -150,7 +168,10 @@ void ReaderApp::Impl::poll_covers() {
         pending_covers = std::move(cover_job->request); cover_job.reset();
         cover_retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         if (cover_attempts >= kCoverAttempts) {
-            message.clear(); cover_notice = tr("封面暂未生成，可继续阅读");
+            if (std::any_of(pending_covers->covers.begin(), pending_covers->covers.end(),
+                            [](const auto& source) { return source.cover; })) {
+                message.clear(); cover_notice = tr("封面暂未生成，可继续阅读");
+            }
             draw_library(false, true); overlay();
         }
     }

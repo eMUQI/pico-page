@@ -3,6 +3,7 @@
 #include "content_cache.h"
 #include "pico_page/i18n.h"
 #include "content_job.h"
+#include "library_listing.h"
 #include "chapter_jump.h"
 #include "help_content.h"
 #include "font_error_message.h"
@@ -59,14 +60,6 @@ struct FontSizeRestore {
     ~FontSizeRestore() { if (font && pixels > 0 && font->pixel_size() != pixels) font->set_pixel_size(pixels); }
 };
 
-struct Entry {
-    std::string path, name;
-    bool directory;
-    std::string status = {};
-    bool described = false;
-    std::size_t recent_rank = 128;
-    std::int64_t opened_at = 0;
-};
 struct Hit {
     int x, y, w, h, id;
     bool contains(int px, int py) const {
@@ -224,53 +217,10 @@ inline std::string basename(const std::string &path) {
     const auto i = path.find_last_of('/');
     return path.substr(i == std::string::npos ? 0 : i + 1);
 }
-inline bool relative_path(const std::string &value) {
-    if (value.empty() || value.front() == '/' || value.find('\\') != std::string::npos ||
-        value.find('\0') != std::string::npos)
-        return false;
-    std::size_t p = 0;
-    while (p < value.size()) {
-        const auto e = value.find('/', p);
-        const auto s = value.substr(p, e == std::string::npos ? e : e - p);
-        if (s.empty() || s == "." || s == "..")
-            return false;
-        if (e == std::string::npos)
-            return true;
-        p = e + 1;
-    }
-    return false;
-}
-inline bool safe_existing(const std::string &root, const std::string &relative) {
-    if (!relative_path(relative))
-        return false;
-    std::size_t end = 0;
-    do {
-        end = relative.find('/', end);
-        const auto prefix = relative.substr(0, end);
-        struct stat st{};
-#ifdef ESP_PLATFORM
-        if (stat((root + "/" + prefix).c_str(), &st) != 0)
-            return false;
-#else
-        if (lstat((root + "/" + prefix).c_str(), &st) != 0 || S_ISLNK(st.st_mode))
-            return false;
-#endif
-        if (end != std::string::npos)
-            ++end;
-    } while (end != std::string::npos);
-    return true;
-}
 inline bool txt_name(std::string name) {
     for (auto &c : name)
         if (c >= 'A' && c <= 'Z') c += 32;
     return name.size() > 4 && name.substr(name.size() - 4) == ".txt";
-}
-inline bool book_name(std::string name) {
-    for (auto &c : name)
-        if (c >= 'A' && c <= 'Z')
-            c += 32;
-    return (name.size() > 5 && name.substr(name.size() - 5) == ".epub") ||
-           (name.size() > 4 && name.substr(name.size() - 4) == ".txt");
 }
 inline const char* revision_for(const std::string& path, const DocumentMetadata& metadata) {
     return txt_name(path) ? txt_content_revision(metadata.txt_encoding) : content_revision;
@@ -603,7 +553,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     View network_return_view = View::Sync;
     bool sync_checked = false, uploading = false;
     std::string sync_status;
-    std::vector<Entry> entries;
+    LibraryListing library_listing;
+    bool library_listing_dirty = false;
+    bool reuse_library_entries = false;
     struct CoverThumbnail {
         std::string path;
         off_t size;
@@ -614,18 +566,33 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::vector<CoverThumbnail> covers;
     std::unique_ptr<ContentJob> cover_job;
     std::optional<ContentJob::Request> pending_covers;
-    std::vector<ContentJob::CoverSource> missing_covers;
+    std::vector<ContentJob::CoverSource> visible_requests;
+    std::optional<std::string> library_resume_position;
+    ContentJob::CoverSource& request_library_item(const std::string& path);
+    void clear_library_labels() {
+        library_resume_position.reset();
+        for (auto& entry : library_listing.entries) {
+            entry.described = false;
+            entry.status.clear();
+        }
+    }
+    void invalidate_library_metadata() {
+        cancel_covers();
+        covers.clear();
+        library_resume_position.reset();
+    }
     std::uint64_t cover_generation = 0;
     static constexpr unsigned kCoverAttempts = 3;
     unsigned cover_attempts = 0;
     std::string cover_notice;
     std::chrono::steady_clock::time_point cover_retry_after{};
     void cancel_covers() {
-        ++cover_generation; pending_covers.reset(); missing_covers.clear();
+        ++cover_generation; pending_covers.reset(); visible_requests.clear();
         if (cover_job) cover_job->cancel();
     }
     void stop_covers() { cancel_covers(); cover_job.reset(); }
-    void poll_covers();
+    void poll_covers(bool input_pending);
+    void schedule_library_details();
     std::vector<Hit> hits, links;
     std::optional<Anchor> link_return, confirmed_link_return;
     sync::PartPosition confirmed_page_end;
@@ -651,8 +618,6 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::set<std::size_t> toc_collapsed;
     bool toc_locate_current = false, library_grid = false;
     std::string library_sort = "recent";
-    bool library_resume_omitted = false, folders_first = true, library_recent = true;
-    std::int64_t resume_opened_at = 0;
     BookmarkList bookmarks;
     bool contents_bookmarks = false;
     bool contents_jump_open = false, contents_jump_percent = false;
@@ -785,12 +750,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool finish_bookmark(bool redraw);
     std::string library_home_root;
     bool folder_root = false;
-    enum class LibraryScan { Complete, Limited, Partial, Unavailable, Missing, NotDirectory, CreateFailed };
-    LibraryScan library_scan = LibraryScan::Complete;
-    bool library_create_full = false, library_create_denied = false;
     bool library_scan_failed() const {
-        return library_scan != LibraryScan::Complete && library_scan != LibraryScan::Limited &&
-               library_scan != LibraryScan::Partial;
+        return library_listing.status != LibraryScan::Complete && library_listing.status != LibraryScan::Limited &&
+               library_listing.status != LibraryScan::Partial;
     }
     const char* library_scan_notice() const;
     struct LibraryProblem {
@@ -1214,13 +1176,16 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (!card_available) return;
         if (!async_content) { if (!persist()) error(message); return; }
         if (save_job) return;
-        if (cover_job) {
-            pending_covers = cover_job->request;
-            pending_covers->generation = ++cover_generation;
-            cover_job->cancel();
-        }
         saving_request = session.request_save();
         if (!saving_request && (!session.visible_record() || last_recorded == book_path || recent_save_failed)) return;
+        if (cover_job && cover_job->request.generation == cover_generation) {
+            ++cover_generation;
+            if (cover_job->request.kind == ContentJob::Kind::LibraryCovers) {
+                pending_covers = cover_job->request;
+                pending_covers->generation = cover_generation;
+            }
+            cover_job->cancel();
+        }
         ContentJob::Request request;
         request.kind = ContentJob::Kind::SaveProgress; request.root = root; request.relative_path = book_path;
         request.record = saving_request ? saving_request->record : *session.visible_record();
@@ -1691,8 +1656,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
         scan_fonts();
         load_fonts();
-        scan_library();
         if (card_available) {
+            adopt_library_listing(scan_library_directory(store, root, settings, folder, last_book), settings);
             for (const auto* directory : {"Fonts", "LockScreens", "Dictionaries"}) {
                 int error_number = 0;
                 store.create_top_level_directory(directory, error_number);
@@ -1704,14 +1669,21 @@ struct ReaderApp::Impl final : DisplayBackend {
         overlay(true);
         return true;
     }
-    void scan_library();
+    enum class LibraryScanMode { Reload, Navigate, ReuseEntries };
+    void scan_library(LibraryScanMode mode = LibraryScanMode::Reload);
+    void adopt_library_listing(LibraryListing listing, const ReaderSettings& options);
+    bool library_work_allowed() const {
+        return view == View::Library && card_available && !usb_prepared && !portal_live &&
+               !statistics_serial_transfer && !sleep_destination_captured;
+    }
+    bool poll_library_scan(bool input_pending);
     static constexpr int library_list_row_height = 110;
     bool library_resume() const { return (folder.empty() || folder_root) && (has_book() || !last_book.empty()); }
     std::size_t library_page_size() const { return library_grid || library_resume() ? 6 : 8; }
     std::size_t library_begin() const { return library_page * library_page_size(); }
     std::size_t library_pages() const {
         const auto size = library_page_size();
-        return entries.empty() ? 1 : 1 + (entries.size() - 1) / size;
+        return library_listing.entries.empty() ? 1 : 1 + (library_listing.entries.size() - 1) / size;
     }
     std::string recent_date(std::int64_t utc) const {
         const auto now = static_cast<std::int64_t>(std::time(nullptr));
@@ -1727,11 +1699,6 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     static std::string entry_title(const Entry &entry) {
         return entry.directory ? entry.name : entry.name.substr(0, entry.name.size() - (txt_name(entry.name) ? 4 : 5));
-    }
-    static unsigned long long path_hash(const std::string &relative) {
-        std::uint64_t hash = 1469598103934665603ULL;
-        for (const unsigned char c : relative) hash = (hash ^ c) * 1099511628211ULL;
-        return hash;
     }
     struct PendingPosition {
         std::string name, bytes, book_id;
@@ -1751,19 +1718,6 @@ struct ReaderApp::Impl final : DisplayBackend {
         store.save_cache(name, bytes);
     }
     void describe(Entry &entry);
-    struct CoverEntry {
-        std::string name, header;
-        std::size_t bytes;
-    };
-    static CoverEntry cover_entry(const std::string &relative, const struct stat &info, int width,
-                                  int height, bool crop) {
-        char name[64];
-        std::snprintf(name, sizeof(name), "covers/%016llx-%dx%d%s", path_hash(relative),
-                      width, height, crop ? "c" : "");
-        return {name, "PPCOVER4\n" + relative + "\n" + std::to_string(info.st_size) + " " +
-                          std::to_string(static_cast<long long>(info.st_mtime)) + "\n",
-                static_cast<std::size_t>((width + 1) / 2) * height};
-    }
     bool cached_cover(const CoverEntry &entry, std::vector<std::uint8_t> &pixels) {
         std::string cached;
         if (store.load_cache(entry.name, entry.header.size() + entry.bytes, cached) != StoreStatus::Ok ||
