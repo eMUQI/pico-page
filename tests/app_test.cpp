@@ -1991,13 +1991,16 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     ReaderApp app(root.string(), "library-navigation-cover-cache", true, true); Driver driver{app};
     assert(app.initialize()); driver.present();
     driver.tap(300, 250); driver.present();
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (app.background_due()) {
-        app.poll_background();
-        if (app.pending_frame()) driver.present();
-        assert(std::chrono::steady_clock::now() < deadline);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    const auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (app.background_due()) {
+            app.poll_background();
+            if (app.pending_frame()) driver.present();
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    settle();
     const auto cached_bytes = app.cache_usage().cover_pixels;
     const auto cover_border = app.canvas().pixel(36, 216);
     assert(cached_bytes && cover_border == 1);
@@ -2005,6 +2008,25 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     assert(app.cache_usage().cover_pixels == cached_bytes);
     driver.tap(300, 250); driver.present();
     assert(app.can_long_press_at(300, 250) && app.canvas().pixel(36, 216) == cover_border);
+
+    driver.tap(50, 50);
+    assert(app.pending_frame() && app.prepare_frame());
+    app.complete_frame(true);
+    assert(app.cache_usage().cover_pixels == cached_bytes);
+    host_work::memory_pressure = true;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (app.cache_usage().cover_pixels) {
+        app.poll_background();
+        assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    assert(std::string_view(app.background_state()) == "library-scan");
+    host_work::memory_pressure = false;
+    settle();
+    driver.tap(300, 250); driver.present();
+    assert(app.can_long_press_at(300, 250));
+    settle();
+    assert(app.cache_usage().cover_pixels == cached_bytes);
     assert(app.prepare_usb_transfer() && app.cache_usage().cover_pixels == 0);
 }
 
