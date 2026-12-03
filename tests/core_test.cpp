@@ -199,6 +199,19 @@ int main() {
     {
         using namespace pico_page::platform;
         using namespace pico_page::input;
+        constexpr std::int64_t frame_start_us = 2000, frame_settled_us = 3000;
+        const auto during_frame = [&](std::int64_t begin_us, std::int64_t end_us) {
+            return short_tap_started_during_frame({EventKind::Touch, EventPhase::Begin, 1, 60, 50, begin_us},
+                {EventKind::Touch, EventPhase::End, 1, 60, 50, end_us}, frame_start_us, frame_settled_us);
+        };
+        CHECK(!during_frame(frame_start_us - 1, frame_settled_us + 1));
+        CHECK(during_frame(frame_start_us, frame_settled_us + 1));
+        CHECK(!during_frame(frame_settled_us, frame_settled_us + 1));
+        CHECK(!during_frame(frame_start_us, frame_start_us + kLongPressUs));
+    }
+    {
+        using namespace pico_page::platform;
+        using namespace pico_page::input;
         ReleasedTap taps;
         CHECK(!taps.accept({EventKind::K3, EventPhase::Begin, 1}, 1));
         CHECK(!taps.accept({EventKind::InputReset, EventPhase::Cancel, 9}, 1));

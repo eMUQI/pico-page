@@ -5999,10 +5999,23 @@ int main(int argc, char** argv) {
         assert(app.canvas().pixels() != second);
         driver.input_during_refresh(Input::K1); driver.present();
         assert(app.canvas().pixels() == second);
-        driver.tap(342, 500); driver.present();
+        const AppInput::TouchBounds library_back{55, 45, 65, 55};
+        assert(!app.is_tools_library_tap(library_back));
+        driver.tap(342, 500);
+        assert(app.view() == View::Tools && app.pending_frame() && !app.is_tools_library_tap(library_back));
+        assert(app.prepare_frame());
+        app.complete_frame(true);
         driver.input_during_refresh(Input::TouchCenter, true, 68, 1140);
         driver.input_during_refresh(Input::K3);
         assert(!app.pending_frame() && app.view() == View::Tools);
+        assert(!app.is_tools_library_tap({55, 45, 65, 104}));
+        assert(app.is_tools_library_tap(library_back));
+        const auto saved = *app.saved_record();
+        driver.tap(60, 50);
+        assert(app.view() == View::Library && !app.is_tools_library_tap(library_back));
+        assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
+        driver.present();
+        assert(*app.saved_record() == saved);
     }
     {
         EpubDocument source;

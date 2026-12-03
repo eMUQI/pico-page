@@ -33,6 +33,7 @@ constexpr std::int64_t idle_save_us = 2'000'000;
 constexpr std::int64_t idle_background_us = pico_page::ReaderApp::background_idle_ms * 1000;
 std::uint64_t presentation_sequence = 0;
 std::int64_t settled_us = 0;
+std::optional<std::int64_t> tools_frame_started_us;
 constexpr std::int64_t portal_idle_us = 600'000'000;
 constexpr char manual_paused[] = "手动连接已暂停，点「立即连接」可恢复。";
 namespace diag = pico_page::diagnostics;
@@ -541,7 +542,12 @@ Presentation present(pico_page::ReaderApp &app) {
             app.pending_frame()->reverse_page_effect, app.pending_frame()->page_turn_origin);
         PP_DIAGNOSTIC(const auto frame_wait_started = esp_timer_get_time();)
         if (flash_lock) xSemaphoreTake(flash_lock, portMAX_DELAY);
-        PP_DIAGNOSTIC(const auto frame_present_started = esp_timer_get_time();)
+        const bool presenting_tools = app.view() == pico_page::View::Tools;
+#if defined(CONFIG_PICO_PAGE_PERF_METRICS) && CONFIG_PICO_PAGE_PERF_METRICS
+        const auto frame_present_started = esp_timer_get_time();
+#else
+        const auto frame_present_started = presenting_tools ? esp_timer_get_time() : 0;
+#endif
         PP_DIAGNOSTIC(const auto measurement = diag::begin(diag::Kind::Frame,
             {app.pending_frame()->token.session, app.pending_frame()->token.layout,
              presentation_sequence, app.pending_frame()->token.request,
@@ -552,6 +558,8 @@ Presentation present(pico_page::ReaderApp &app) {
             app.pending_frame()->changed_pixels_only,
             app.pending_frame()->purpose == pico_page::FramePurpose::Body && app.has_reading_footer());
         PP_DIAGNOSTIC(const auto frame_present_finished = esp_timer_get_time();)
+        if (okay && presenting_tools) tools_frame_started_us = frame_present_started;
+        else tools_frame_started_us.reset();
         if (flash_lock) xSemaphoreGive(flash_lock);
         PP_DIAGNOSTIC(diag::end(measurement, okay ? diag::Outcome::Success : diag::Outcome::Failure);)
         PP_DIAGNOSTIC(
@@ -984,10 +992,11 @@ void pico_page::runtime::run() {
             pico_page::platform::set_performance(true);
         }
         const auto dispatch_tap = [&](const pico_page::platform::Event& tap,
-                                      const pico_page::platform::Event& end) {
+                                      const pico_page::platform::Event& end,
+                                      bool tools_library_tap = false) {
             pico_page::AppInput input{
                 {physical_sequence, pico_page::Phase::Begin, pico_page::Input::TouchCenter},
-                tap.kind == EventKind::Touch, tap.x, tap.y, tap.time_us < settled_us,
+                tap.kind == EventKind::Touch, tap.x, tap.y, tap.time_us < settled_us && !tools_library_tap,
                 pico_page::input::long_press(tap, end)};
             if (input.touch) {
                 const auto gesture = pico_page::input::released_gesture(tap, end);
@@ -1011,11 +1020,11 @@ void pico_page::runtime::run() {
             app->input(input);
             PP_DIAGNOSTIC(diag::end(measurement, diag::Outcome::Success);)
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
-            ESP_LOGI(tag, "Input dispatch: seq=%llu queued=%d waited=%lld prepare=%lld ms pending=%d",
+            ESP_LOGI(tag, "Input dispatch: seq=%llu queued=%d waited=%lld prepare=%lld ms pending=%d tools_library_during_frame=%d",
                      static_cast<unsigned long long>(end.sequence), input.queued,
                      static_cast<long long>((dispatched - end.time_us) / 1000),
                      static_cast<long long>((esp_timer_get_time() - dispatched) / 1000),
-                     app->pending_frame().has_value());
+                     app->pending_frame().has_value(), tools_library_tap);
 #endif
         };
         if (resume_input.active()) {
@@ -1125,13 +1134,16 @@ void pico_page::runtime::run() {
             const auto tap = released_tap.accept(event, presentation_sequence);
             if (event.phase == pico_page::platform::EventPhase::End || event.phase == pico_page::platform::EventPhase::Cancel)
                 physical_source = 0;
-            if (tap && tap->time_us < settled_us && !app->keyboard_visible() &&
+            const bool tools_library_tap = tap && tools_frame_started_us &&
+                pico_page::input::short_tap_started_during_frame(*tap, event, *tools_frame_started_us, settled_us) &&
+                app->is_tools_library_tap({event.min_x, event.min_y, event.max_x, event.max_y});
+            if (tap && tap->time_us < settled_us && !tools_library_tap && !app->keyboard_visible() &&
                 pico_page::platform::input_waiting_before(settled_us)) {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
                 ESP_LOGI(tag, "Input superseded: seq=%llu",
                          static_cast<unsigned long long>(tap->sequence));
 #endif
-            } else if (tap) dispatch_tap(*tap, event);
+            } else if (tap) dispatch_tap(*tap, event, tools_library_tap);
             if (!physical_source) physical_sequence = 0;
             present(*app);
         }

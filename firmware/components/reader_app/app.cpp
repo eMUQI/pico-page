@@ -207,7 +207,11 @@ void ReaderApp::record_install() {
     impl_->save_update_state();
 }
 void ReaderApp::input(const AppInput &event) {
-    if (event.event.phase == Phase::Begin) impl_->statistics_waiting_control.reset();
+    if (event.event.phase == Phase::Begin) {
+        const bool keep_tools_return = event.queued && impl_->view == View::Tools &&
+            impl_->statistics_waiting_control == std::pair{View::Tools, static_cast<int>(Library)};
+        if (!keep_tools_return) impl_->statistics_waiting_control.reset();
+    }
     const bool reading = impl_->statistics_running && event.event.phase == Phase::Begin;
     if (reading) impl_->pause_statistics();
     impl_->input(event);
@@ -226,6 +230,13 @@ bool ReaderApp::can_drag_selection_at(int x, int y) const {
     return impl_->view == View::Dictionary && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
         return (hit.id == DictionaryStart || hit.id == DictionaryEnd) && hit.contains(x, y);
     });
+}
+bool ReaderApp::is_tools_library_tap(const AppInput::TouchBounds& bounds) const {
+    return impl_->view == View::Tools && !impl_->pending &&
+        std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
+            return hit.id == Library && hit.contains(bounds.min_x, bounds.min_y) &&
+                hit.contains(bounds.max_x, bounds.max_y);
+        });
 }
 const graphics::Canvas &ReaderApp::canvas() const {
     return impl_->canvas;
