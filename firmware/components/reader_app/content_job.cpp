@@ -554,9 +554,12 @@ void ContentJob::run() {
         auto& work = *request.library_scan;
         FileStore store(request.root);
         work.settings = store.load_settings().settings;
-        if (!stop())
+        if (stop()) return;
+        if (work.reuse_listing)
+            work.history = app_detail::load_library_history(store, work.settings);
+        else
             work.listing = app_detail::scan_library_directory(store, request.root, work.settings,
-                request.relative_path, work.resume, stop, work.reuse_listing ? &work.listing : nullptr);
+                request.relative_path, work.resume, stop);
         return;
     }
     if (request.kind == Kind::ReadingStatistics) {

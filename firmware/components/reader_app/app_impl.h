@@ -554,8 +554,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sync_checked = false, uploading = false;
     std::string sync_status;
     LibraryListing library_listing;
+    enum class LibraryListingRefresh { Scan, Reorder, ReorderVisible };
     bool library_listing_dirty = false;
-    bool reuse_library_entries = false;
+    LibraryListingRefresh library_listing_refresh = LibraryListingRefresh::Scan;
     struct CoverThumbnail {
         std::string path;
         off_t size;
@@ -1669,7 +1670,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         overlay(true);
         return true;
     }
-    enum class LibraryScanMode { Reload, Navigate, ReuseEntries };
+    enum class LibraryScanMode { Reload, Navigate, ReuseEntries, ReturnFromReading };
     void scan_library(LibraryScanMode mode = LibraryScanMode::Reload);
     void adopt_library_listing(LibraryListing listing, const ReaderSettings& options);
     bool library_work_allowed() const {

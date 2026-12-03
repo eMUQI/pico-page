@@ -1,6 +1,7 @@
 #pragma once
 
 #include "pico_page/store.h"
+#include <string_view>
 
 namespace pico_page::app_detail {
 
@@ -18,12 +19,23 @@ enum class LibraryScan { Complete, Limited, Partial, Unavailable, Missing, NotDi
 struct LibraryListing {
     std::vector<Entry> entries;
     std::optional<Entry> omitted_entry;
+    std::size_t omitted_entry_index = 0;
     LibraryScan status = LibraryScan::Complete;
     bool create_full = false, create_denied = false;
     bool recent = false, history_error = false;
     std::int64_t resume_opened_at = 0;
     std::size_t folder_count = 0;
 };
+
+struct LibraryHistory {
+    std::vector<RecentBook> books;
+    bool error = false;
+};
+
+LibraryHistory load_library_history(const FileStore& store, const ReaderSettings& settings);
+void update_library_resume_omission(LibraryListing& listing, std::string_view resume, bool show_resume);
+void order_library_listing(LibraryListing& listing, const ReaderSettings& settings, const std::string& folder,
+    const std::string& resume, const LibraryHistory& history, const std::function<bool()>& cancelled = {});
 
 LibraryListing scan_library_directory(const FileStore& store, const std::string& root,
     const ReaderSettings& settings, const std::string& folder, const std::string& resume,
