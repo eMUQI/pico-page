@@ -135,8 +135,9 @@ void enumerate_roots(const std::string& root, const std::vector<std::string>& ro
 void rank_recent_entries(std::vector<Entry>& entries, const std::vector<RecentBook>& recent,
                          const std::function<bool()>& cancelled) {
     static_assert(RecentBook::limit <= 256);
+    const auto count = std::min(recent.size(), RecentBook::limit);
     std::array<std::uint8_t, RecentBook::limit> by_path;
-    auto end = by_path.begin() + recent.size();
+    const auto end = by_path.begin() + count;
     std::iota(by_path.begin(), end, 0);
     std::sort(by_path.begin(), end, [&](auto a, auto b) {
         PP_HOST_WORK(host_work::add(host_work::LibraryRankComparisons);)
@@ -163,10 +164,83 @@ void rank_recent_entries(std::vector<Entry>& entries, const std::vector<RecentBo
                 entry.recent_rank = std::min<std::size_t>(entry.recent_rank, *child);
             }
         }
-        if (entry.recent_rank < recent.size()) entry.opened_at = recent[entry.recent_rank].opened_at;
+        if (entry.recent_rank < count) entry.opened_at = recent[entry.recent_rank].opened_at;
     }
 }
 
+void restore_omitted_entry(LibraryListing& listing) {
+    if (!listing.omitted_entry) return;
+    const auto index = std::min(listing.omitted_entry_index, listing.entries.size());
+    listing.entries.insert(listing.entries.begin() + index, std::move(*listing.omitted_entry));
+    listing.omitted_entry.reset();
+    listing.omitted_entry_index = 0;
+}
+
+bool can_order(const LibraryListing& listing) {
+    return listing.status == LibraryScan::Complete || listing.status == LibraryScan::Limited ||
+        listing.status == LibraryScan::Partial;
+}
+
+}
+
+LibraryHistory load_library_history(const FileStore& store, const ReaderSettings& settings) {
+    if (settings.library_sort != "recent") return {};
+    std::string error;
+    auto books = store.load_recent_books(error, [](std::size_t bytes) {
+        return ListingHeapRoom::current().fits(bytes + 1, 2 * bytes + RecentBook::limit * sizeof(RecentBook));
+    });
+    return {std::move(books), !error.empty()};
+}
+
+void update_library_resume_omission(LibraryListing& listing, std::string_view resume, bool show_resume) {
+    show_resume = listing.recent && show_resume && !resume.empty();
+    if (show_resume && listing.omitted_entry && listing.omitted_entry->path == resume) return;
+    restore_omitted_entry(listing);
+    if (!show_resume) return;
+    const auto found = std::find_if(listing.entries.begin(), listing.entries.end(),
+        [&](const auto& entry) { return !entry.directory && entry.path == resume; });
+    if (found == listing.entries.end()) return;
+    listing.omitted_entry_index = static_cast<std::size_t>(found - listing.entries.begin());
+    listing.omitted_entry = std::move(*found);
+    listing.entries.erase(found);
+}
+
+void order_library_listing(LibraryListing& listing, const ReaderSettings& settings, const std::string& folder,
+    const std::string& resume, const LibraryHistory& history, const std::function<bool()>& cancelled) {
+    if (!can_order(listing) || (cancelled && cancelled())) return;
+    restore_omitted_entry(listing);
+    for (auto& entry : listing.entries) {
+        if (cancelled && cancelled()) return;
+        entry.described = false;
+        entry.status.clear();
+        entry.recent_rank = RecentBook::limit;
+        entry.opened_at = 0;
+    }
+    const bool sort_by_recent = settings.library_sort == "recent";
+    listing.history_error = sort_by_recent && history.error;
+    listing.recent = sort_by_recent && !history.error;
+    listing.resume_opened_at = 0;
+    if (sort_by_recent) {
+        const auto& recent = history.books;
+        if (!recent.empty()) rank_recent_entries(listing.entries, recent, cancelled);
+        if (cancelled && cancelled()) return;
+        const auto end = recent.begin() + std::min(recent.size(), RecentBook::limit);
+        const auto last = std::find_if(recent.begin(), end, [&](const auto& item) { return item.path == resume; });
+        if (last != end) listing.resume_opened_at = last->opened_at;
+    }
+    listing.folder_count = std::count_if(listing.entries.begin(), listing.entries.end(),
+                                        [](const auto& entry) { return entry.directory; });
+    const bool folders_first = settings.library_folders == "first" || !listing.recent;
+    const bool descending = settings.library_sort == "name_desc";
+    std::sort(listing.entries.begin(), listing.entries.end(), [&](const Entry& a, const Entry& b) {
+        if (folders_first && a.directory != b.directory) return a.directory > b.directory;
+        if (listing.recent && a.recent_rank != b.recent_rank) return a.recent_rank < b.recent_rank;
+        if (a.directory != b.directory) return a.directory > b.directory;
+        return descending ? a.name > b.name : a.name < b.name;
+    });
+    const auto& roots = settings.library_roots;
+    update_library_resume_omission(listing, resume,
+        folder.empty() || std::find(roots.begin(), roots.end(), folder) != roots.end());
 }
 
 LibraryListing scan_library_directory(const FileStore& store, const std::string& root,
@@ -176,15 +250,7 @@ LibraryListing scan_library_directory(const FileStore& store, const std::string&
     if (cancelled && cancelled()) return result;
     const auto& roots = settings.library_roots;
     if (previous) {
-        result.entries = std::move(previous->entries);
-        result.status = previous->status;
-        if (previous->omitted_entry) result.entries.push_back(std::move(*previous->omitted_entry));
-        for (auto& entry : result.entries) {
-            entry.described = false;
-            entry.status.clear();
-            entry.recent_rank = RecentBook::limit;
-            entry.opened_at = 0;
-        }
+        result = std::move(*previous);
     } else {
         const auto listing = folder.empty() && roots.size() == 1 ? roots.front() : folder;
         const auto default_root = ReaderSettings::default_library_root;
@@ -203,41 +269,10 @@ LibraryListing scan_library_directory(const FileStore& store, const std::string&
         else enumerate_directory(root, listing, result, cancelled);
     }
     if (cancelled && cancelled()) return {};
-    if (result.status != LibraryScan::Complete && result.status != LibraryScan::Limited &&
-        result.status != LibraryScan::Partial) return result;
-
-    if (settings.library_sort == "recent") {
-        std::string error;
-        const auto recent = store.load_recent_books(error, [](std::size_t bytes) {
-            return ListingHeapRoom::current().fits(bytes + 1, 2 * bytes + RecentBook::limit * sizeof(RecentBook));
-        });
-        if (cancelled && cancelled()) return {};
-        result.history_error = !error.empty();
-        result.recent = error.empty();
-        if (!recent.empty()) rank_recent_entries(result.entries, recent, cancelled);
-        if (cancelled && cancelled()) return {};
-        const auto last = std::find_if(recent.begin(), recent.end(), [&](const auto& item) { return item.path == resume; });
-        if (last != recent.end()) result.resume_opened_at = last->opened_at;
-        if (result.recent && !resume.empty() &&
-            (folder.empty() || std::find(roots.begin(), roots.end(), folder) != roots.end())) {
-            const auto found = std::find_if(result.entries.begin(), result.entries.end(),
-                [&](const auto& entry) { return !entry.directory && entry.path == resume; });
-            if (found != result.entries.end()) {
-                result.omitted_entry = std::move(*found);
-                result.entries.erase(found);
-            }
-        }
-    }
-    result.folder_count = std::count_if(result.entries.begin(), result.entries.end(),
-                                        [](const auto& entry) { return entry.directory; });
-    const bool folders_first = settings.library_folders == "first" || !result.recent;
-    const bool descending = settings.library_sort == "name_desc";
-    std::sort(result.entries.begin(), result.entries.end(), [&](const Entry& a, const Entry& b) {
-        if (folders_first && a.directory != b.directory) return a.directory > b.directory;
-        if (result.recent && a.recent_rank != b.recent_rank) return a.recent_rank < b.recent_rank;
-        if (a.directory != b.directory) return a.directory > b.directory;
-        return descending ? a.name > b.name : a.name < b.name;
-    });
+    if (!can_order(result)) return result;
+    const auto history = load_library_history(store, settings);
+    order_library_listing(result, settings, folder, resume, history, cancelled);
+    if (cancelled && cancelled()) return {};
     return result;
 }
 }

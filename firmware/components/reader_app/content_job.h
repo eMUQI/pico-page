@@ -108,6 +108,7 @@ struct DictionaryItem {
 struct LibraryScanWork {
     ReaderSettings settings;
     app_detail::LibraryListing listing;
+    app_detail::LibraryHistory history;
     std::string resume;
     bool reuse_listing = false;
 };

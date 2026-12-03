@@ -2114,8 +2114,70 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     ReaderApp app(root.string(), "library-resume-open", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
     driver.key(Input::K3); driver.present(); driver.key(Input::K3); driver.present();
+    const auto title_ink = [&] {
+        const int left = grid ? 54 : 36, right = grid ? 202 : 224;
+        const int top = grid ? 486 : 480, bottom = grid ? 568 : 542;
+        std::size_t ink = 0;
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x) ink += app.canvas().pixel(x, y) < 15;
+        return ink;
+    };
+    const auto expected_ink = title_ink();
     driver.tap(300, 220); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Archive/resume.epub"));
+    if (!async) return;
+
+    driver.tap(342, 500); driver.present();
+    assert(app.view() == View::Tools);
+    driver.tap(50, 50);
+    assert(app.view() == View::Library && app.pending_frame() &&
+           app.pending_frame()->refresh == RefreshIntent::FullClean);
+    assert(expected_ink && title_ink() == expected_ink);
+    assert(app.prepare_frame()); app.complete_frame(true);
+    app.poll_background();
+    const int first_row_y = grid ? 566 : 507;
+    assert(!app.pending_frame() && app.can_long_press_at(100, first_row_y));
+    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>(book_path(12)));
+}
+
+static void library_recent_return_test(const fs::path& root) {
+    write(root / "PicoPage/settings.toml",
+          "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='recent'\nview='list'\n");
+    write(root / "Books/a.txt", "First book.\n");
+    write(root / "Books/b.txt", "Second book.\n");
+    write(root / "Books/c.txt", "Third book.\n");
+    FileStore store(root.string()); std::string detail;
+    assert(store.save_last_book("Books/a.txt", detail, 0) == StoreStatus::Ok);
+    ReaderApp app(root.string(), "library-recent-return", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    constexpr int first_row_y = 507;
+    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Books/b.txt"));
+    driver.tap(342, 500); driver.present();
+#ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
+    struct stat info{};
+    assert(stat((root / "Books").c_str(), &info) == 0);
+    library_fault_inode = info.st_ino;
+    library_fault_device = info.st_dev;
+    library_read_entries = 0;
+#endif
+    driver.tap(50, 50);
+    assert(app.view() == View::Library && app.pending_frame() &&
+           app.pending_frame()->refresh == RefreshIntent::FullClean);
+    assert(app.can_long_press_at(100, first_row_y));
+    assert(app.can_long_press_at(100, first_row_y + 110));
+    assert(!app.can_long_press_at(100, first_row_y + 220));
+    assert(app.prepare_frame()); app.complete_frame(true);
+    app.poll_background();
+#ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
+    assert(library_read_entries == 0);
+    library_fault_inode = 0;
+    library_fault_device = 0;
+#endif
+    assert(!app.pending_frame());
+    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Books/a.txt"));
 }
 
 static void swipe_test(const fs::path& root, const fs::path& fixtures, bool grid) {
@@ -5077,6 +5139,7 @@ int main(int argc, char** argv) {
         for (bool grid : {false, true})
             library_resume_pagination_test(card / (std::string("ResumePages") + (grid ? "Grid" : "List") +
                                            (async ? "Async" : "Sync")), fixtures, grid, async);
+    library_recent_return_test(card / "LibraryRecentReturn");
     swipe_test(card / "SwipeList", fixtures, false);
     swipe_test(card / "SwipeGrid", fixtures, true);
     storage_feedback_test(card / "StorageFeedbackSync", false);

@@ -143,7 +143,7 @@ bool ReaderApp::set_diagnostic_transfer(bool active) {
 void ReaderApp::invalidate_identity_cache() {
     impl_->library_font_reload = true;
     impl_->library_listing_dirty = impl_->card_available;
-    impl_->reuse_library_entries = false;
+    impl_->library_listing_refresh = Impl::LibraryListingRefresh::Scan;
     impl_->invalidate_library_metadata();
     impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();

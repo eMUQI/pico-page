@@ -71,7 +71,7 @@ void ReaderApp::Impl::draw_library_problem(int top) {
 void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const ReaderSettings& options) {
     library_listing = std::move(listing);
     library_listing_dirty = false;
-    reuse_library_entries = false;
+    library_listing_refresh = LibraryListingRefresh::Scan;
     const auto& roots = options.library_roots;
     library_home_root = roots.size() == 1 ? roots.front() : "";
     folder_root = std::find(roots.begin(), roots.end(), folder) != roots.end();
@@ -86,23 +86,43 @@ void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const Reader
 
 void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
     if (message == library_scan_notice() || message == tr("最近阅读记录无法读取，暂按书名排序")) message.clear();
-    reuse_library_entries = mode == LibraryScanMode::ReuseEntries && controlled_storage && !library_listing_dirty &&
+    const bool returning = mode == LibraryScanMode::ReturnFromReading;
+    const bool reuse_entries = (returning || mode == LibraryScanMode::ReuseEntries) && controlled_storage &&
+        (!library_listing_dirty || library_listing_refresh != LibraryListingRefresh::Scan) &&
         (library_listing.status == LibraryScan::Complete || library_listing.status == LibraryScan::Limited);
-    if (reuse_library_entries && library_listing.history_error && library_sort == "recent")
+    library_listing_refresh = !reuse_entries ? LibraryListingRefresh::Scan :
+        returning ? LibraryListingRefresh::ReorderVisible : LibraryListingRefresh::Reorder;
+    if (reuse_entries && library_listing.history_error && library_sort == "recent")
         message = tr("最近阅读记录无法读取，暂按书名排序");
-    if (reuse_library_entries || (mode == LibraryScanMode::Navigate && async_content && controlled_storage && card_available)) {
+    if (reuse_entries || (mode == LibraryScanMode::Navigate && async_content && controlled_storage && card_available)) {
         cancel_covers();
         library_resume_position.reset();
     } else {
         invalidate_library_metadata();
     }
-    if (!reuse_library_entries) library_listing = {};
+    if (!reuse_entries) library_listing = {};
     folder_root = std::find(settings.library_roots.begin(), settings.library_roots.end(), folder) != settings.library_roots.end();
     library_listing_dirty = card_available;
-    if (!card_available || async_content) return;
+    if (!card_available) return;
+    const auto& resume = has_book() ? book_path : last_book;
+    if (async_content) {
+        if (library_listing_refresh == LibraryListingRefresh::ReorderVisible) {
+            app_detail::update_library_resume_omission(library_listing, resume, library_resume());
+            library_listing.resume_opened_at = 0;
+            const auto current = std::find_if(library_listing.entries.begin(), library_listing.entries.end(),
+                                              [&](const auto& entry) { return entry.path == resume; });
+            if (current != library_listing.entries.end()) {
+                current->status.clear();
+                current->described = false;
+                current->opened_at = 0;
+            }
+            library_page = std::min(library_page, library_pages() - 1);
+        }
+        return;
+    }
     const auto options = store.load_settings().settings;
-    adopt_library_listing(scan_library_directory(store, root, options, folder, has_book() ? book_path : last_book,
-        {}, reuse_library_entries ? &library_listing : nullptr), options);
+    adopt_library_listing(scan_library_directory(store, root, options, folder, resume,
+        {}, reuse_entries ? &library_listing : nullptr), options);
 }
 
 bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
@@ -115,6 +135,10 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
         auto job = std::move(cover_job);
         if (current) {
             auto& work = *job->request.library_scan;
+            if (work.reuse_listing) {
+                app_detail::order_library_listing(library_listing, work.settings, folder, work.resume, work.history);
+                work.listing = std::move(library_listing);
+            }
             if (work.listing.status == LibraryScan::NoMemory && !covers.empty()) {
                 covers.clear();
                 return true;
@@ -139,16 +163,21 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
     request.library_scan = std::make_shared<LibraryScanWork>();
     auto& work = *request.library_scan;
     work.resume = has_book() ? book_path : last_book;
-    work.reuse_listing = std::exchange(reuse_library_entries, false);
-    if (work.reuse_listing) work.listing = std::move(library_listing);
+    work.reuse_listing = library_listing_refresh != LibraryListingRefresh::Scan;
     cover_job = std::make_unique<ContentJob>(std::move(request));
     if (!cover_job->start()) {
         const auto failure = cover_job->start_failure();
         cover_job.reset();
+        if (library_listing_refresh == LibraryListingRefresh::ReorderVisible) {
+            library_listing_dirty = false;
+            library_listing_refresh = LibraryListingRefresh::Scan;
+            return true;
+        }
         library_listing = {};
         library_listing.status = failure == ContentJob::StartFailure::InternalMemory ?
             LibraryScan::NoMemory : LibraryScan::Unavailable;
         library_listing_dirty = false;
+        library_listing_refresh = LibraryListingRefresh::Scan;
         draw_library(); overlay();
     }
     return true;
@@ -262,7 +291,7 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     canvas.line(540, 0, 540, 102, 1, 2);
     center(tr("设置"), 540, 32, 144, 26);
     hits.push_back({540, 0, 144, 104, Settings});
-    if (library_listing_dirty && card_available) {
+    if (library_listing_dirty && card_available && library_listing_refresh != LibraryListingRefresh::ReorderVisible) {
         footer_bar(tr("正在读取书库目录…"));
         return;
     }
