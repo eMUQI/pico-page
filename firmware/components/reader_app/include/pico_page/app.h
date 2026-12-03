@@ -197,6 +197,7 @@ class ReaderApp {
     bool can_long_press_at(int x, int y) const;
     /** True only for visible selection handles; no file or font access is performed. */
     bool can_drag_selection_at(int x, int y) const;
+    bool is_tools_library_tap(const AppInput::TouchBounds& bounds) const;
     /** The canvas must remain immutable until complete_frame is called. */
     const graphics::Canvas &canvas() const;
     const std::optional<Frame> &pending_frame() const;

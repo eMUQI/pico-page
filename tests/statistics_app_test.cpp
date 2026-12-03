@@ -207,6 +207,25 @@ void immediate_reopen_and_idle_commit(const fs::path& root, const fs::path& fixt
         return false;
     });
     assert(report(root).total_ms == 12000);
+
+    assert(device.app.open_book(path));
+    device.settle();
+    device.clock.milliseconds += 6000;
+    device.tap(342, 500);
+    assert(device.app.view() == View::Tools);
+    device.clock.milliseconds += ReaderApp::background_idle_ms;
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(350));
+    device.app.background_step({});
+    device.press(Input::TouchCenter, 50, 52);
+    assert(device.app.view() == View::Tools && !device.app.pending_frame());
+    AppInput queued_tap{{++device.sequence, Phase::Begin, Input::TouchCenter}, true, 50, 52, true};
+    device.app.input(queued_tap);
+    queued_tap.event.phase = Phase::End;
+    device.app.input(queued_tap);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, {});
+    wait_for(device.app, [&] { return device.app.view() == View::Library || !device.app.background_due(); });
+    device.settle();
+    assert(device.app.view() == View::Library && report(root).total_ms == 18000);
 }
 
 void cancellable_sleep_commit(const fs::path& root, const fs::path& fixtures, const fs::path& font) {

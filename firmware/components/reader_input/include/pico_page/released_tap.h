@@ -34,6 +34,12 @@ inline ReleasedGesture released_gesture(const Event& begin, const Event& end) {
     return ReleasedGesture::Ignore;
 }
 
+inline bool short_tap_started_during_frame(const Event& begin, const Event& end,
+                                           std::int64_t frame_start_us, std::int64_t frame_settled_us) {
+    return begin.time_us >= frame_start_us && begin.time_us < frame_settled_us &&
+        released_gesture(begin, end) == ReleasedGesture::Tap && end.time_us - begin.time_us < kLongPressUs;
+}
+
 /** Released long presses must remain within the per-axis slop throughout the sampled contact. */
 inline bool long_press(const Event& begin, const Event& end) {
     return begin.kind == EventKind::Touch && end.time_us - begin.time_us >= kLongPressUs &&
