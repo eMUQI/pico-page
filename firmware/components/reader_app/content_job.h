@@ -11,6 +11,7 @@
 #include "pico_page/store.h"
 #include "pico_page/sync.h"
 #include <sys/types.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -59,15 +60,28 @@ bool write_body_image_cache(const FileStore& store, const std::string& name, con
 bool read_lock_screen_cache(CacheReader& reader, const std::string& header, graphics::Canvas* image,
                             bool& alpha, const std::function<bool()>& stop);
 
+struct PaginationFontCache {
+    struct Entry {
+        EmbeddedFont font;
+        std::shared_ptr<const CacheReader::BlockChecksums> checksums;
+    };
+    std::array<Entry, document::css::kEmbeddedFontCount> entries;
+    std::size_t next_entry = 0;
+    bool read_failed = false;
+    std::optional<std::pair<std::size_t, std::uint32_t>> retried_part;
+};
+
 struct PaginationSession {
     EpubDocument document;
     graphics::Font font;
     Chapter chapter;
+    PaginationFontCache font_cache;
     graphics::AuthorFonts author_fonts;
     std::string path, font_path;
     std::size_t chapter_index = 0;
     std::uint32_t part = 0;
     bool opened = false, font_opened = false, loaded = false;
+    bool allow_metric_cache = false, metrics_cached = false;
 };
 
 struct ChapterSession {
@@ -138,6 +152,7 @@ public:
         std::vector<Bookmark> bookmarks;
         std::uint64_t bookmark_next = 1;
         std::shared_ptr<PaginationSession> session;
+        std::shared_ptr<const DocumentMetadata> pagination_identity;
         std::shared_ptr<ChapterSession> chapter_session;
         std::shared_ptr<DictionarySession> dictionary_session;
         std::vector<std::string> dictionary_sources;
@@ -170,12 +185,14 @@ public:
     struct Result {
         graphics::AuthorFonts author_fonts;
         bool author_fonts_stable = true;
+        bool pagination_style_unavailable = false;
         StorageUsage storage;
         StoreStatus clear_cache_status = StoreStatus::IoError;
         std::vector<std::uint32_t> starts;
         std::size_t offset = 0;
         bool part_done = false, last_part = false;
         std::string error, font_identity, xpointer;
+        bool page_index_candidate = false;
         std::vector<std::string> lock_screens;
         std::vector<DictionaryItem> dictionaries;
         std::vector<DictionaryItem> dictionary_failed_sources;
@@ -236,6 +253,7 @@ public:
 #endif
     bool started() const { return started_; }
     void cancel() { cancelled_.store(true, std::memory_order_relaxed); }
+    bool cancellation_requested() const { return cancelled_.load(std::memory_order_relaxed); }
     bool pause() {
         auto generation = pause_generation_.load(std::memory_order_relaxed);
         if (!(generation & 1U)) {

@@ -86,10 +86,12 @@ enum class ChapterLoad {
     Mapping,
     /** Keeps run anchors for local position recovery, without source text nodes or stylesheet contents. */
     Reading,
-    /** Pagination only: run anchors are empty as well, so anchor_at only reports whether an offset has a source. */
+    /** Unified pagination. Run anchors are empty and a verified empty body contributes zero pages. */
     Layout,
     /** Source anchors and the supported author styles for native EPUB layout. */
-    Original
+    Original,
+    /** Original EPUB pagination. A verified empty or entirely hidden body contributes zero pages. */
+    OriginalLayout
 };
 
 struct EmbeddedFont {
@@ -124,6 +126,8 @@ struct Chapter {
     std::vector<document::css::ComputedStyle> author_styles;
     std::vector<EmbeddedFont> author_fonts;
     bool author_style_fallback = false;
+    /** All runs in this complete EPUB body are hidden by successfully resolved author styles. */
+    bool author_body_hidden = false;
     /** Style indices are one-based; zero denotes the initial style. */
     const document::css::ComputedStyle& style(std::uint16_t index) const;
     /** Maps a Unicode scalar index in text to a source anchor; inserted separators return false. */
@@ -242,6 +246,8 @@ public:
      */
     bool open_verified(const std::string& path, const DocumentMetadata& identity, std::string& error,
                        const std::function<bool()>& stop = {}, VerifiedIndex index = {});
+    /** Allows a dedicated, open pagination reader to retain one external stylesheet set between OriginalLayout loads. */
+    void enable_pagination_style_cache();
     /** The parsed catalog of a verified EPUB, or an empty handle for TXT or an unopened reader. */
     VerifiedIndex verified_epub_index() const;
     /** The immutable TXT index, or an empty handle for EPUB or an unopened reader. */
@@ -258,6 +264,7 @@ public:
      */
     std::unique_ptr<EpubDocument> detach_reader();
     const DocumentMetadata& metadata() const;
+    std::shared_ptr<const DocumentMetadata> metadata_snapshot() const;
     const std::vector<SpineItem>& spine() const;
     const std::vector<TocEntry>& toc() const;
     /** Reports whether toc() contains EPUB navigation or recognized TXT headings. */
@@ -265,6 +272,8 @@ public:
     /**
      * Parses the spine resource as a stream and keeps one part of it; output is released on
      * failure. Earlier parts are parsed and discarded, so a later part takes longer to reach.
+     * Reading and layout keep the first occurrence of an XHTML fragment ID in each part.
+     * Mapping reports repeated IDs within a part as an error.
      * For Reading loads, visit receives each completed normalized part before it is discarded
      * or returned. Its reference is valid only during the callback; it must not reenter this document.
      * Reading and Layout attempt a bounded text reservation. Reading can fall back to incremental
@@ -273,7 +282,7 @@ public:
      * stop is called synchronously before loading, between XML chunks of at most 4096 bytes,
      * and around linked stylesheet reads. It must not reenter this document. A true result
      * releases output and returns false with kChapterCancelled; retry starts parsing again.
-     * sequential retains a Reading or Original cursor for forward part requests. Backward requests restart;
+     * sequential retains a Reading, Original, or OriginalLayout cursor for forward part requests. Backward requests restart;
      * unsupported streams fall back to the ordinary loader after releasing the cursor.
      * Blocking storage and decompressor calls are not interrupted by this callback.
      */

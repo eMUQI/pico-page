@@ -1208,16 +1208,39 @@ bool CacheReader::read_at(std::size_t byte_offset, char* bytes, std::size_t byte
     offset_ = byte_offset;
     return read(bytes, byte_count);
 }
-bool CacheReader::matches_crc32(std::uint32_t expected, const std::function<bool()>& stop) {
+bool CacheReader::matches_crc32(std::uint32_t expected, const std::function<bool()>& stop,
+                               BlockChecksums* block_checksums) {
+    if (block_checksums) *block_checksums = {};
     if (!rewind()) return false;
-    char buffer[4096];
+    constexpr std::size_t max_proof_bytes = 2U * 1024 * 1024;
+    char buffer[BlockChecksums::block_bytes];
+    std::unique_ptr<std::uint32_t[]> prefixes;
+    if (block_checksums && size_ && size_ <= max_proof_bytes)
+        prefixes.reset(new (std::nothrow) std::uint32_t[(size_ + sizeof(buffer) - 1) / sizeof(buffer)]);
+    std::size_t block = 0;
     std::uint32_t crc = 0;
     while (offset_ < size_) {
         const auto bytes = std::min(sizeof(buffer), size_ - offset_);
         if ((stop && stop()) || !read(buffer, bytes)) return false;
         crc = resource_crc(crc, buffer, bytes);
+        if (prefixes) prefixes[block++] = crc;
     }
-    return crc == expected;
+    if (crc != expected || (block_checksums && stop && stop())) return false;
+    if (prefixes) {
+        block_checksums->file_bytes_ = size_;
+        block_checksums->prefixes_ = std::move(prefixes);
+    }
+    return true;
+}
+bool CacheReader::read_verified_block(std::size_t block_index, char* bytes, const BlockChecksums& checksums) {
+    constexpr auto block_bytes = BlockChecksums::block_bytes;
+    if (!checksums.valid() || size_ != checksums.file_bytes_ || block_index > (size_ - 1) / block_bytes)
+        return false;
+    const auto offset = block_index * block_bytes;
+    const auto count = std::min(block_bytes, size_ - offset);
+    if (!read_at(offset, bytes, count)) return false;
+    const auto previous = block_index ? checksums.prefixes_[block_index - 1] : 0;
+    return resource_crc(previous, bytes, count) == checksums.prefixes_[block_index];
 }
 
 CacheWriter::~CacheWriter() {

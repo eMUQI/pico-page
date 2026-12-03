@@ -687,22 +687,38 @@ void ReaderApp::Impl::poll_counting_job() {
         return;
     }
     if (request.kind == ContentJob::Kind::PageCacheWrite) {
-        if (result.cache_finished) pages_dirty = false;
+        if (result.cache_finished) counted_chapters_since_cache_write = 0;
+        else if (!result.error.empty()) pages_cache_disabled = true;
         return;
     }
     if (request.kind == ContentJob::Kind::FontIdentity) {
-        if (request.font_scan != font_scan) return;
+        if (!request.font_scan || request.font_scan != font_scan || result.failure_kind == ContentFailureKind::Cancelled) return;
+        if (!request.cache_name.empty())
+            font_scan_slice_limit = result.page_index_candidate ? font_scan_slices_with_page_index : 1U;
         if (!result.error.empty()) { pages_cache_disabled = true; font_scan.reset(); }
         else if (!result.font_identity.empty()) {
             font_identity = result.font_identity;
             font_scan.reset();
             load_pages_cache();
+        } else if (completed_font_scan_slices < font_scan_slice_limit.value_or(1U)) {
+            ++completed_font_scan_slices;
         }
         return;
     }
     if (request.chapter != counting_index ||
         request.part != counting_part || request.offset != counting_offset) return;
     if (!result.error.empty()) {
+#if defined(ESP_PLATFORM) && defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
+        ESP_LOGW("page_count", "chapter=%u part=%u offset=%u error=%s",
+            static_cast<unsigned>(request.chapter), static_cast<unsigned>(request.part),
+            static_cast<unsigned>(request.offset), result.error.c_str());
+#endif
+        counting_session.reset();
+        if (request.session && request.session->metrics_cached &&
+            (memory_error(result.error) || !result.author_fonts_stable || result.pagination_style_unavailable)) {
+            allow_pagination_metric_cache = false;
+            return;
+        }
         if (memory_error(result.error)) defer_counting();
         else pages_failed = true;
         return;
@@ -710,6 +726,7 @@ void ReaderApp::Impl::poll_counting_job() {
     auto& starts = chapter_pages[counting_index][counting_part];
     if (!reserve_page_starts(starts, result.starts.size())) return;
     starts.insert(starts.end(), result.starts.begin(), result.starts.end());
+    if (result.part_done || !result.starts.empty()) completed_font_scan_slices = 0;
     counting_offset = result.offset;
     if (result.part_done) {
         if (result.last_part) finish_counting();

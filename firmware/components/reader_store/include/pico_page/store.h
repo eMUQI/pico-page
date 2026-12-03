@@ -179,6 +179,16 @@ private:
 /** A single-owner bounded cache reader. Release it before cache cleanup or card handoff. */
 class CacheReader {
 public:
+    class BlockChecksums {
+    public:
+        static constexpr std::size_t block_bytes = 4096;
+        bool valid() const { return static_cast<bool>(prefixes_); }
+    private:
+        friend class CacheReader;
+        std::size_t file_bytes_ = 0;
+        std::unique_ptr<std::uint32_t[]> prefixes_;
+    };
+
     ~CacheReader();
     CacheReader(const CacheReader&) = delete;
     CacheReader& operator=(const CacheReader&) = delete;
@@ -196,8 +206,17 @@ public:
     bool read_at(std::size_t byte_offset, char* bytes, std::size_t byte_count);
     /** Returns to byte zero on the same open file; refuses a changed length. */
     bool rewind();
-    /** Verifies the published payload against a CRC32 from its source. */
-    bool matches_crc32(std::uint32_t expected, const std::function<bool()>& stop = {});
+    /**
+     * Verifies the published payload against a CRC32 from its source. When requested, provides
+     * block checksums for a verified nonempty file up to 2 MiB if memory is available.
+     */
+    bool matches_crc32(std::uint32_t expected, const std::function<bool()>& stop = {},
+                       BlockChecksums* block_checksums = nullptr);
+    /**
+     * Reads and verifies one aligned block, including a short final block. The buffer holds block_bytes.
+     * A false result leaves its contents unspecified.
+     */
+    bool read_verified_block(std::size_t block_index, char* bytes, const BlockChecksums& checksums);
 private:
     friend class FileStore;
     CacheReader(int fd, std::size_t size) : fd_(fd), size_(size) {}

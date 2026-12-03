@@ -3,6 +3,7 @@
 #include "pico_page/store.h"
 #include <optional>
 namespace pico_page {
+inline constexpr char kPageIndexSignature[] = "PPPAGES3\n";
 inline constexpr std::size_t kPageIndexBytes = 1U << 20;
 using PageIndices = std::vector<std::vector<std::vector<std::uint32_t>>>;
 struct PageCache { PageIndices pages; std::vector<bool> counted; };

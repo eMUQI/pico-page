@@ -245,6 +245,14 @@ struct Driver {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
+    void present_pagination_footer() {
+        const auto& frame = app.pending_frame();
+        assert(frame && frame->purpose == FramePurpose::Overlay && frame->refresh == RefreshIntent::Content &&
+               frame->changed_pixels_only && frame->preserves_input_targets && frame->region);
+        const auto& region = *frame->region;
+        assert(region.x == 0 && region.y == 1128 && region.width == 540 && region.height == 88);
+        present();
+    }
     void close() {
         if (app.view() == View::Tools) tap(342, 500);
         else if (app.view() == View::Typography) {
@@ -901,6 +909,32 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
                 write(payload.path(), std::string(payload.file_size(), '\0'));
         faces = prepare_embedded_fonts(store, document, chapter, stable);
         assert(stable && faces.faces.size() == 2 && faces.faces.front() && faces.faces.front()->contains(U'一'));
+
+        EpubDocument repeated;
+        assert(repeated.open((fixtures / "font-reuse.epub").string(), error));
+        ContentJob::Request request;
+        request.root = root.string(); request.path = (fixtures / "font-reuse.epub").string();
+        request.font = font.string(); request.identity = repeated.metadata(); request.layout = spec;
+        request.book_index = repeated.verified_epub_index(); request.session = std::make_shared<PaginationSession>();
+        request.offset = 1;
+        const auto count_part = [&] {
+            ContentJob job(request);
+            assert(job.start()); job.wait();
+            return std::move(job.result);
+        };
+        const auto first = count_part();
+        assert(first.error.empty() && first.part_done && !first.starts.empty());
+        const auto name = "epub-fonts-v1/" + request.identity.book_id + "-" + md5_hex(chapter.author_fonts.front().resource);
+        const auto payload_path = root / "PicoPage/cache" / name;
+        const auto payload = read(payload_path);
+        assert(payload.size() == chapter.author_fonts.front().bytes);
+        assert(store.save_cache(name, std::string(payload.size(), '\0')) == StoreStatus::Ok);
+        request.chapter = 1;
+        const auto retry = count_part();
+        assert(retry.error.empty() && retry.starts.empty() && retry.offset == request.offset && !retry.part_done);
+        const auto repaired = count_part();
+        assert(repaired.error.empty() && repaired.part_done && repaired.starts == first.starts && repaired.offset == first.offset);
+        assert(read(payload_path) == payload);
     }
     use_unified_footer_layout(root);
     ReaderApp app(root.string(), "original-epub", true, true);
@@ -2194,13 +2228,22 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
     driver.present(); unchanged();
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    unsigned pagination_frames = 0;
     while (app.background_due()) {
         app.background_step(); app.poll_background();
-        assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+        if (app.pending_frame()) {
+            assert(++pagination_frames == 1);
+            driver.present_pagination_footer(); unchanged();
+        }
+        assert(std::chrono::steady_clock::now() < deadline);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     const auto counted = app.book_pages();
-    assert(counted && counted->total > 0 && app.canvas().pixels() == pixels);
+    assert(counted && counted->total > 0 && pagination_frames == 1);
+    expect_text(std::to_string(counted->page) + " / " + std::to_string(counted->total));
+    assert(footer_pixels(app, 540, 684) == battery);
+    app.poll_background();
+    assert(!app.pending_frame());
     toggle(36);
     const auto value = reading_footer::percent(static_cast<double>(counted->page) / counted->total);
     expect_text(value);
@@ -7656,7 +7699,8 @@ int main(int argc, char** argv) {
             app.background_step(); app.poll_background();
             if (app.book_pages() && std::string(app.background_state()) == "font-identity")
                 counted_before_identity = true;
-            assert(app.saved_record() == saved && !app.pending_frame());
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(app.saved_record() == saved);
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -7666,6 +7710,7 @@ int main(int argc, char** argv) {
         opened(app, "Books/book.epub"); driver.present();
         while (app.background_due()) {
             app.background_step(); app.poll_background();
+            if (app.pending_frame()) driver.present_pagination_footer();
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -7726,11 +7771,16 @@ int main(int argc, char** argv) {
         assert(app.initialize()); driver.present(); opened(app, "Count/worker.epub"); driver.present();
         const auto record = *app.saved_record();
         const auto pixels = app.canvas().pixels();
+        const auto battery = footer_pixels(app, 540, 684);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (app.background_due()) {
             app.background_step();
             app.poll_background();
-            assert(!app.pending_frame() && app.canvas().pixels() == pixels && *app.saved_record() == record);
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(*app.saved_record() == record);
+            assert(std::equal(pixels.begin(), pixels.begin() + 1128 * app.canvas().stride(), app.canvas().pixels().begin()));
+            assert(footer_pixels(app, 540, 684) == battery);
+            if (!app.book_pages()) assert(app.canvas().pixels() == pixels);
             assert(app.cache_usage().page_index <= 1024U * 1024);
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -7741,7 +7791,8 @@ int main(int argc, char** argv) {
         assert(!app.book_pages());
         while (app.background_due()) {
             app.background_step(); app.poll_background();
-            assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         assert(app.book_pages() && app.book_pages()->total == total);
@@ -7902,6 +7953,7 @@ int main(int argc, char** argv) {
         while (app.save_due() || app.save_busy() || app.background_due()) {
             if (app.save_due()) app.save_progress();
             app.background_step(); app.poll_background();
+            if (app.pending_frame()) driver.present_pagination_footer();
             assert(std::string(app.background_state()) != "sleep-cover" && !fs::exists(root / "PicoPage/cache/covers"));
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -8041,7 +8093,8 @@ int main(int argc, char** argv) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (app.background_due()) {
             app.background_step(); app.poll_background();
-            assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         assert(app.cache_usage().next_layout && !app.cache_usage().next_bitmap && graphics::image_decode_count() == decodes);
@@ -8062,7 +8115,8 @@ int main(int argc, char** argv) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (app.background_due()) {
             app.background_step(); app.poll_background();
-            assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         assert(!app.cache_usage().next_layout && !app.cache_usage().next_bitmap && app.cache_usage().next_chapter);
@@ -8113,6 +8167,7 @@ int main(int argc, char** argv) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             while (app.background_due()) {
                 app.background_step(); app.poll_background();
+                if (app.pending_frame()) driver.present_pagination_footer();
                 assert(std::chrono::steady_clock::now() < deadline);
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }

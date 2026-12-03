@@ -61,6 +61,8 @@ public:
     /** Replaces the current face and retains the reader while open. Return true only after filling the requested range. */
     bool open_stream(std::size_t bytes, std::function<bool(std::size_t, char*, std::size_t)> read);
     bool open_fallback();
+    /** Cache validated raw SFNT metrics from a file-backed face if memory permits. Failure preserves normal streaming. */
+    bool cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop);
     void close();
     /** SHA-256 of the compiled fallback font bytes. */
     static const char* fallback_identity();
