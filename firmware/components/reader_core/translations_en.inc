@@ -966,6 +966,7 @@
     {"正在结束验证…", "Ending verification…"},
     {"正在统计存储空间…", "Measuring storage…"},
     {"正在统计页数", "Counting pages"},
+    {"正在读取书库目录…", "Reading library folder…"},
     {"正在读取休眠图片", "Reading sleep image"},
     {"正在读取词典名称，可取消…", "Reading dictionary names. You can cancel…"},
     {"正在连接", "Connecting"},

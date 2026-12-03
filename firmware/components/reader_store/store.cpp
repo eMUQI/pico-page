@@ -1381,14 +1381,14 @@ StoreStatus FileStore::save_cache(const std::string& name, const std::string& by
 }
 
 namespace {
-constexpr std::size_t recent_limit = 144 * 1024, recent_count = 128;
+constexpr std::size_t recent_limit = 144 * 1024;
 constexpr const char* recent_path = "PicoPage/data/recent-books.txt";
 bool parse_recent(const std::string& bytes, std::vector<RecentBook>& records) {
     if (bytes.compare(0, 10, "PPRECENT1\n") != 0) return false;
     std::size_t start = 10;
     while (start < bytes.size()) {
         const auto end = bytes.find('\n', start), tab = bytes.find('\t', start);
-        if (end == std::string::npos || tab == std::string::npos || tab >= end || records.size() >= recent_count) return false;
+        if (end == std::string::npos || tab == std::string::npos || tab >= end || records.size() >= RecentBook::limit) return false;
         std::int64_t utc = 0;
         const auto parsed = std::from_chars(bytes.data() + start, bytes.data() + tab, utc);
         const auto path = bytes.substr(tab + 1, end - tab - 1);
@@ -1402,11 +1402,15 @@ bool parse_recent(const std::string& bytes, std::vector<RecentBook>& records) {
 }
 }
 
-std::vector<RecentBook> FileStore::load_recent_books(std::string& error) const {
+std::vector<RecentBook> FileStore::load_recent_books(std::string& error,
+    const std::function<bool(std::size_t)>& admit) const {
     error.clear();
     for (const auto& path : {std::string(recent_path), std::string(recent_path) + ".bak"}) {
         std::string bytes;
-        const auto status = store_internal::read_file(root_, path, recent_limit, bytes);
+        bool admitted = true;
+        const auto status = store_internal::read_file(root_, path, recent_limit, bytes,
+            [&](std::size_t size) { admitted = !admit || admit(size); return admitted; });
+        if (!admitted) { error = "Not enough memory for recent books"; return {}; }
         if (status == StoreStatus::Missing) continue;
         std::vector<RecentBook> records;
         if (status == StoreStatus::Ok && parse_recent(bytes, records)) {
@@ -1501,7 +1505,7 @@ StoreStatus FileStore::save_last_book(const std::string& book_path, std::string&
     records.erase(std::remove_if(records.begin(), records.end(), [&](const auto& item) {
         return item.path == book_path;
     }), records.end());
-    if (records.size() == recent_count) records.pop_back();
+    if (records.size() == RecentBook::limit) records.pop_back();
     records.insert(records.begin(), {book_path, utc >= 1704067200 && utc <= 253402300799LL ? utc : 0});
     std::string bytes = "PPRECENT1\n";
     for (const auto& item : records) bytes += std::to_string(item.opened_at) + "\t" + item.path + "\n";

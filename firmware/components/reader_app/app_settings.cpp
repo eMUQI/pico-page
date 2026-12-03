@@ -435,7 +435,7 @@ bool ReaderApp::Impl::save_language(const SettingsSnapshot& snapshot, i18n::Lang
     }
     settings.language = values.language;
     settings.onboarding_in_progress = values.onboarding_in_progress;
-    for (auto& entry : entries) { entry.described = false; entry.status.clear(); }
+    clear_library_labels();
     message.clear(); cover_notice.clear();
     return true;
 }
@@ -505,7 +505,7 @@ void ReaderApp::Impl::begin_storage(bool clear_cache) {
     clear_prefetch();
     if (clear_cache) {
         release_author_fonts();
-        covers.clear(); dictionary_session.reset();
+        invalidate_library_metadata(); clear_library_labels(); dictionary_session.reset();
         custom_prepare_finished = false; custom_prepare_attempts = 0; custom_sleep_image.reset();
     }
     storage_usage = {};

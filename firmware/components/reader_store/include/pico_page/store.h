@@ -84,6 +84,7 @@ struct BookSnapshot {
 };
 
 struct RecentBook {
+    static constexpr std::size_t limit = 128;
     std::string path;
     std::int64_t opened_at = 0;  // Unix seconds; 0 means that the clock was unset.
 };
@@ -112,7 +113,8 @@ struct ReaderSettings {
     std::string refresh_preset = "balanced";
     int balanced_full_refresh_pages = 25;
     int fast_full_refresh_pages = 30;
-    std::vector<std::string> library_roots = {"Books"};
+    static constexpr const char* default_library_root = "Books";
+    std::vector<std::string> library_roots = {default_library_root};
     std::string library_view = "list";
     std::string library_folders = "first";  // Global only: first or recent.
     std::string library_sort = "recent";  // Global only: recent, name or name_desc.
@@ -365,7 +367,8 @@ public:
                                std::int64_t utc = std::time(nullptr)) const;
 
     /** At most 128 paths in last-opened order. A valid backup can recover a missing or malformed main file. */
-    std::vector<RecentBook> load_recent_books(std::string& error) const;
+    std::vector<RecentBook> load_recent_books(std::string& error,
+        const std::function<bool(std::size_t)>& admit = {}) const;
 
     /** Loads the last existing book, recovering a valid committed backup when needed. */
     std::optional<std::string> load_last_book(std::string& error) const;
