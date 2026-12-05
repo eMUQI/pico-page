@@ -4,7 +4,7 @@ namespace pico_page::platform {
 inline constexpr char upload_page_hant[] = R"HTML(<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Pico Page 傳書</title>
 <style>*{box-sizing:border-box}body{margin:0 auto;max-width:560px;background:#fff;color:#111;font:16px/1.5 system-ui,-apple-system,'PingFang SC','Noto Sans SC',sans-serif}
-header{padding:18px 20px;border-bottom:3px solid #111}h1{font-size:22px;margin:0}.sub{font-size:13px;color:#333}.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+header{padding:18px 20px;border-bottom:3px solid #111}h1{font-size:22px;margin:0}.sub{font-size:13px;color:#333;overflow-wrap:anywhere}.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
 .pick{padding:16px 20px;display:flex;flex-direction:column;gap:12px;border-bottom:2px solid #111}
 .drop{min-height:64px;border:2px solid #111;display:flex;align-items:center;justify-content:center;font-size:17px;cursor:pointer;text-align:center;padding:12px}
 .drop.over{border-width:3px}.drop:focus-visible{outline:3px solid #111;outline-offset:3px}

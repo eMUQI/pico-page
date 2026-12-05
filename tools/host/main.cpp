@@ -165,28 +165,29 @@ struct Host {
         }
         return true;
     }
-    const char* preview_notice(const char* simplified, const char* traditional, const char* english) const {
+    const char* preview_notice(const char* simplified, const char* traditional, const char* english, const char* vietnamese) const {
         switch (app.language()) {
         case i18n::Language::TraditionalChinese: return traditional;
         case i18n::Language::English: return english;
+        case i18n::Language::Vietnamese: return vietnamese;
         default: return simplified;
         }
     }
     void answer_wifi(const WifiOperation& wifi) {
         if (wifi.kind == WifiOperation::Kind::Clock) {
-            app.complete_wifi(wifi.id, {}, preview_notice("桌面预览不校准设备时间，请在真机操作。", "桌面預覽不校準設備時間，請在真機操作。", "The desktop preview cannot set the device clock. Use your Read Pico."), LinkFailure::Other);
+            app.complete_wifi(wifi.id, {}, preview_notice("桌面预览不校准设备时间，请在真机操作。", "桌面預覽不校準設備時間，請在真機操作。", "The desktop preview cannot set the device clock. Use your Read Pico.", "Hãy chỉnh giờ trực tiếp trên Read Pico."), LinkFailure::Other);
             return;
         }
         network::release(wifi.cancelled);
         if (wifi.kind == WifiOperation::Kind::Scan)
             app.complete_wifi(wifi.id, {{"Preview-2.4", -48, false}, {"Preview-Open", -67, true}}, "");
-        else app.complete_wifi(wifi.id, {}, preview_notice("桌面预览不操作设备 Wi-Fi，请在真机连接。", "桌面預覽不操作設備 Wi-Fi，請在真機連接。", "The desktop preview cannot connect device Wi-Fi. Use your Read Pico."), LinkFailure::Other);
+        else app.complete_wifi(wifi.id, {}, preview_notice("桌面预览不操作设备 Wi-Fi，请在真机连接。", "桌面預覽不操作設備 Wi-Fi，請在真機連接。", "The desktop preview cannot connect device Wi-Fi. Use your Read Pico.", "Hãy kết nối Wi-Fi trực tiếp trên Read Pico."), LinkFailure::Other);
     }
     void answer_update() {
         const auto update = app.take_update_request();
         if (!update) return;
         network::release(update->cancelled);
-        app.complete_update(update->id, UpdateFailure::Link, 0, "", preview_notice("桌面预览不检查固件更新，请在真机上操作。", "桌面預覽不檢查韌體更新，請在真機上操作。", "The desktop preview cannot check firmware updates. Use your Read Pico."));
+        app.complete_update(update->id, UpdateFailure::Link, 0, "", preview_notice("桌面预览不检查固件更新，请在真机上操作。", "桌面預覽不檢查韌體更新，請在真機上操作。", "The desktop preview cannot check firmware updates. Use your Read Pico.", "Hãy kiểm tra cập nhật firmware trực tiếp trên Read Pico."));
     }
     void poll_network() {
         if (const auto wifi = app.take_wifi_request()) {
@@ -212,13 +213,13 @@ struct Host {
         if (action == PortalAction::Upload || action == PortalAction::UploadStation) {
             const bool station = action == PortalAction::UploadStation;
             if (!app.prepare_portal(station))
-                app.show_portal({PortalPhase::Closed, "", "", "", preview_notice("无法开启传书，请稍后重试。", "無法開啟傳書，請稍後重試。", "Cannot start file transfer. Try again later."), "", 0, "", app.portal_generation()});
+                app.show_portal({PortalPhase::Closed, "", "", "", preview_notice("无法开启传书，请稍后重试。", "無法開啟傳書，請稍後重試。", "Cannot start file transfer. Try again later.", "Không mở được trang truyền sách. Hãy thử lại sau."), "", 0, "", app.portal_generation()});
             else if (flush() && station)
                 app.show_portal({PortalPhase::Waiting, "", "", "http://192.168.1.23/preview", "", "home-preview", 0, "", app.portal_generation()});
             else if (flush())
                 app.show_portal({PortalPhase::Waiting, "PicoPage-PREVIEW", "preview0", "http://192.168.4.1", "", "", 0, "", app.portal_generation()});
         } else if (action == PortalAction::Stop)
-            app.show_portal({PortalPhase::Closed, "", "", "", preview_notice("桌面预览不提供设备热点。", "桌面預覽不提供設備熱點。", "The desktop preview does not provide a device hotspot."), "", 0, "", app.portal_generation()});
+            app.show_portal({PortalPhase::Closed, "", "", "", preview_notice("桌面预览不提供设备热点。", "桌面預覽不提供設備熱點。", "The desktop preview does not provide a device hotspot.", "Bản xem trước không có điểm phát Wi-Fi."), "", 0, "", app.portal_generation()});
         return flush();
     }
     bool gesture(Input key, bool touch = false, int x = 0, int y = 0, bool hold = false) {

@@ -35,7 +35,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
         const auto found = detail.find(separator);
         if (found < split) { split = found; mark = std::strlen(separator); }
     }
-    if (settings.language == i18n::Language::English) {
+    if (settings.language == i18n::Language::English || settings.language == i18n::Language::Vietnamese) {
         for (const char *separator : {". ", ", ", ": "}) {
             const auto found = detail.find(separator);
             if (found < split) { split = found; mark = std::strlen(separator); }
@@ -735,6 +735,15 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             defer(tr("正在打开书籍…"), [this, path = entry.path] { open(path); });
         return;
     }
+    if (const auto language = language_for_action(id); view == View::LanguageSettings && language) {
+        if (!bookmark_io_ready()) return;
+        if (*language == settings.language && *language == edit_snapshot.config.settings.language) return;
+        const bool saved = save_language(edit_snapshot, *language);
+        if (saved && !begin_settings_edit(true)) return;
+        draw_language_settings();
+        overlay();
+        return;
+    }
     switch (id) {
     case OnboardingReplay:
         start_onboarding(true); break;
@@ -993,18 +1002,6 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (!begin_settings_edit(true)) return;
         draw_language_settings();
         break;
-    case LanguageSimplified:
-    case LanguageTraditional:
-    case LanguageEnglish: {
-        if (view != View::LanguageSettings || !bookmark_io_ready()) return;
-        const auto language = id == LanguageEnglish ? i18n::Language::English :
-            id == LanguageTraditional ? i18n::Language::TraditionalChinese : i18n::Language::SimplifiedChinese;
-        if (language == settings.language && language == edit_snapshot.config.settings.language) return;
-        const bool saved = save_language(edit_snapshot, language);
-        if (saved && !begin_settings_edit(true)) return;
-        draw_language_settings();
-        break;
-    }
     case StorageSettings:
         begin_storage();
         return;

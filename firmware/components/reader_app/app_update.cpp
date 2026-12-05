@@ -2,11 +2,16 @@
 
 namespace pico_page {
 
-void ReaderApp::Impl::layout_notes(const std::string& markdown, bool truncated, int first_top) {
+void ReaderApp::Impl::layout_notes(const update::Manifest* manifest, int first_top) {
+    if (!note_lines.empty() && note_layout_language == settings.language && note_layout_first_top == first_top) return;
+    note_layout_language = settings.language;
+    note_layout_first_top = first_top;
+    note_page = 0;
     note_lines.clear(); note_starts.clear();
-    auto blocks = update::parse_notes(markdown);
+    const auto* notes = manifest ? &update::select_release_notes(*manifest, settings.language) : nullptr;
+    auto blocks = notes ? update::parse_notes(notes->markdown) : std::vector<update::NoteBlock>{};
     if (blocks.empty()) blocks.push_back({update::NoteBlock::Kind::Text, {{tr("这一版没有附更新说明。"), false}}});
-    if (truncated) blocks.push_back({update::NoteBlock::Kind::Text, {{tr("日志过长，后面的内容未显示。"), false}}});
+    if (notes && notes->truncated) blocks.push_back({update::NoteBlock::Kind::Text, {{tr("日志过长，后面的内容未显示。"), false}}});
     for (const auto& block : blocks) {
         const bool heading = block.kind == update::NoteBlock::Kind::Heading;
         const bool item = block.kind == update::NoteBlock::Kind::Item;
@@ -50,7 +55,6 @@ void ReaderApp::Impl::layout_notes(const std::string& markdown, bool truncated, 
         } else y += gap;
         y += height;
     }
-    note_page = std::min(note_page, note_starts.size() - 1);
 }
 
 void ReaderApp::Impl::draw_update_home(update::Offer offer, int preview_bottom) {
@@ -105,7 +109,7 @@ void ReaderApp::Impl::draw_update_home(update::Offer offer, int preview_bottom) 
         check_button(1080, manifest ? tr("重新检查") : tr("检查更新"));
         return;
     }
-    if (note_lines.empty()) layout_notes(manifest->notes, manifest->notes_truncated, notes_first_top);
+    layout_notes(&*manifest, notes_first_top);
     if (offer == update::Offer::Development) {
         update_head(tr("当前版本 · 开发构建"), running_version);
         canvas.line(36, 300, 647, 300, 1, 2);
@@ -159,7 +163,7 @@ void ReaderApp::Impl::draw_update() {
     case UpdatePage::Result: {
         header(tr("已更新"), 0);
         const bool described = manifest && manifest->version == update_to;
-        if (note_lines.empty()) layout_notes(described ? manifest->notes : "", described && manifest->notes_truncated, 284);
+        layout_notes(described ? &*manifest : nullptr, 284);
         if (!note_page) {
             text(update_from + " →", 36, 136, 24, 612, 3);
             text(update_to, 36, 176, 44, 612, 1, true);
@@ -172,7 +176,7 @@ void ReaderApp::Impl::draw_update() {
     }
     case UpdatePage::Notes:
         header(manifest->version, Back, tr("返回"));
-        if (note_lines.empty()) layout_notes(manifest->notes, manifest->notes_truncated, notes_first_top);
+        layout_notes(&*manifest, notes_first_top);
         if (!note_page)
             text((manifest->published_at.empty() ? "" : tr("发布于 ") + manifest->published_at + " · ") + update_stage(manifest->version),
                  36, notes_top, 24, 612, 3);

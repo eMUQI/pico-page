@@ -23,7 +23,7 @@ import struct
 import sys
 import urllib.parse
 
-from release_notes import TRANSLATED_LANGUAGES, validate_notes
+from release_notes import LEGACY_TRANSLATED_LANGUAGES, TRANSLATED_LANGUAGES, validate_notes
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = 'read_pico'
@@ -33,6 +33,7 @@ TABLE_BYTES = 0x1000
 APP_OFFSET = 0x10000
 MANIFEST_LIMIT = 32 * 1024
 LOCALIZED_MANIFEST_LIMIT = 23 * 1024
+LOCALIZED_NOTE_LANGUAGE_SETS = (set(LEGACY_TRANSLATED_LANGUAGES), set(TRANSLATED_LANGUAGES))
 ESP32S3_CHIP_ID = 9
 NUMBER = r'(?:0|[1-9][0-9]{0,8})'
 RELEASE = re.compile(rf'{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(?:beta|rc)\.[1-9][0-9]{{0,8}})?')
@@ -147,10 +148,10 @@ def build_manifest(image, notes, base_url, published, schema, *, notes_i18n=None
     if layout == OTA7:
         manifest['layout'] = layout.name
     if notes_i18n is not None:
-        if layout != OTA7 or not isinstance(notes_i18n, dict) or set(notes_i18n) != set(TRANSLATED_LANGUAGES):
-            raise ValueError('Localized OTA7 manifests require zh-Hant and en release notes')
-        for language in TRANSLATED_LANGUAGES:
-            validate_notes(notes_i18n[language], language, required=True)
+        if layout != OTA7 or not isinstance(notes_i18n, dict) or notes_i18n.keys() not in LOCALIZED_NOTE_LANGUAGE_SETS:
+            raise ValueError('Localized OTA7 manifests require zh-Hant and en release notes, with optional vi')
+        for language, translated in notes_i18n.items():
+            validate_notes(translated, language, required=True)
         manifest['notes_i18n'] = notes_i18n
     serialize_manifest(manifest)
     return name, manifest
@@ -318,6 +319,7 @@ def main():
     parser.add_argument('--notes', type=Path, help='Markdown release notes, UTF-8')
     parser.add_argument('--notes-hant', type=Path, help='traditional Chinese release notes, UTF-8')
     parser.add_argument('--notes-en', type=Path, help='English release notes, UTF-8')
+    parser.add_argument('--notes-vi', type=Path, help='Vietnamese release notes, UTF-8')
     parser.add_argument('--base-url', default='https://picopage.wulu.zone/firmware/')
     parser.add_argument('--publish-base-url', help='with --check: publish the verified manifest using this download origin')
     parser.add_argument('--published', default=datetime.date.today().isoformat(), help='YYYY-MM-DD')
@@ -329,9 +331,12 @@ def main():
         parser.error('--expect-layout and --require-full require --check')
     if arguments.after_version and not arguments.pick_release:
         parser.error('--after-version requires --pick-release')
-    if bool(arguments.notes_hant) != bool(arguments.notes_en) or (
-            arguments.notes_hant and (not arguments.notes or arguments.check or arguments.pick_release)):
-        parser.error('--notes-hant and --notes-en must be supplied together with --notes for generation')
+    note_paths = {language: path for language, path in (
+        ('zh-Hant', arguments.notes_hant), ('en', arguments.notes_en), ('vi', arguments.notes_vi),
+    ) if path is not None}
+    if note_paths and (note_paths.keys() not in LOCALIZED_NOTE_LANGUAGE_SETS or not arguments.notes
+                       or arguments.check or arguments.pick_release):
+        parser.error('Use --notes-hant and --notes-en, optionally --notes-vi, together with --notes for generation')
     if arguments.pick_release:
         try:
             print(newest_release(json.loads(arguments.pick_release.read_text(encoding='utf-8')),
@@ -366,12 +371,9 @@ def main():
         parser.error('--image, --notes and --out are required unless --check is given')
     try:
         image = arguments.image.read_bytes()
-        translations = None
-        if arguments.notes_hant:
-            translations = {language: path.read_text(encoding='utf-8') for language, path in
-                            zip(TRANSLATED_LANGUAGES, (arguments.notes_hant, arguments.notes_en))}
+        translations = {language: path.read_text(encoding='utf-8') for language, path in note_paths.items()}
         name, manifest = build_manifest(image, arguments.notes.read_text(encoding='utf-8'),
-                                        arguments.base_url, arguments.published, schema_defaults(), notes_i18n=translations)
+                                        arguments.base_url, arguments.published, schema_defaults(), notes_i18n=translations or None)
         build = arguments.image.parent
         full = arguments.full and build_full((build / 'bootloader/bootloader.bin').read_bytes(),
                                              (build / 'partition_table/partition-table.bin').read_bytes(), image)

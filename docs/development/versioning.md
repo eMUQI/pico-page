@@ -37,7 +37,7 @@ ESP-IDF 应用描述的版本字段为 32 字节，其中一字节用于终止�
 
 ## 发布说明
 
-每个版本在 `docs/releases/<版本>.md` 维护简体中文，并在同目录的 `zh-Hant/` 和 `en/` 下维护同名译文。三份说明记录相同的变更、适用条件和迁移步骤。网站按页面语言选择译文，GitHub Release 正文由三份说明生成，OTA 清单携带三种正文。版本号和日期由各入口显示。
+新版本在 `docs/releases/<版本>.md` 维护简体中文，并在同目录的 `zh-Hant/`、`en/`、`vi/` 下维护同名译文。四份说明记录相同的变更、适用条件和迁移步骤。GitHub Release 正文与 OTA 清单使用四份说明。官网在其现有页面语言中选择说明。
 
 按 [Keep a Changelog 2.0.0](https://keepachangelog.com/en/2.0.0/) 记录读者可感知的变化。按需使用「新增」「变更」「弃用」「移除」「修复」「安全」二级标题，只保留有内容的分组。每条写清受影响的操作和实际变化。需要重新安装或迁移时，写明原因及操作。测试记录、内部格式版本和已知问题留在发布 PR、Issue 或[开发状态](../development-status.md)。
 
@@ -62,7 +62,7 @@ ESP-IDF 应用描述的版本字段为 32 字节，其中一字节用于终止�
 
 ## 发布到 GitHub
 
-确认远端标签、候选构建与本地附件一致。运行 `python3 tools/release_notes.py <版本> > build/release/<版本>-notes.md` 生成 Release 正文：简体中文直接显示，繁体中文和英文放在以语言名为标题的折叠区。GitHub Release 只有一份正文，不提供语言切换。用该标签创建 GitHub Release 草稿，将生成文件传给 `--notes-file`，附上打包目录的四个文件。核对草稿的正文、两个折叠区、附件名称与 SHA-256 后再公开。Beta 和 RC 默认标为预发布，已公开的预发布也参与新布局版本选择。首次发布双 7 MiB 版本前，须先部署渠道隔离并验收[分区迁移方案](../planning/ota-partition-migration.md#验收顺序)。发布说明应引导旧布局用户直接通过电脑完整重装。
+确认远端标签、候选构建与本地附件一致。运行 `python3 tools/release_notes.py <版本> > build/release/<版本>-notes.md` 生成 Release 正文。简体中文直接显示，繁體中文、English 和 Tiếng Việt 各在对应的折叠区。用该标签创建 GitHub Release 草稿，将生成文件传给 `--notes-file`，附上打包目录的四个文件。核对草稿正文、译文和附件名称与 SHA-256 后再公开。Beta 和 RC 默认标为预发布，已公开的预发布也参与新布局版本选择。首次发布双 7 MiB 版本前，须先部署渠道隔离并验收[分区迁移方案](../planning/ota-partition-migration.md#验收顺序)。发布说明应引导旧布局用户直接通过电脑完整重装。
 
 官网更新日志列出 `docs/releases/` 中已发布的版本。日期优先取 [`docs/releases/release-dates.json`](../releases/release-dates.json) 中固定的原始发布日期，其余版本取 GitHub Release 的发布时间（北京时间）；GitHub 上删除旧 Release 不影响已固定的版本。
 
@@ -72,6 +72,6 @@ ESP-IDF 应用描述的版本字段为 32 字节，其中一字节用于终止�
 
 设备端的版本比较在 `firmware/components/reader_sync/update.cpp`，与 `tools/project_version.py` 接受同一组版本形式：`+` 后的构建元数据不参与排序；带构建元数据的版本视为开发构建，不能据此判断新旧。清单中的版本必须是不带构建元数据的发布版本，并与镜像应用描述中的版本一致，否则设备拒绝写入。
 
-打包入口使用 `tools/ota_manifest.py` 的镜像校验和清单生成逻辑。新布局的应用镜像上限为 7 MiB，旧布局为 4 MiB。每种语言的发布说明上限为 8 KiB。三语清单保留简体 `notes`，通过 `notes_i18n` 写入 `zh-Hant` 和 `en`。生成后的 JSON 上限为 23 KiB，为设备的 24 KiB 状态缓存留出元数据空间。校验器也接受已有的单语清单。全量镜像中的应用必须与 OTA 镜像逐字节一致。网站工作流分别验证旧布局固定的 0.6.2 和新布局的最高公开版本。清单的 `data_schema` 取自设备源码中的 `progress_schema` 和 `config_schema`，修改进度或配置文件格式时同步更新相应常量。
+打包入口使用 `tools/ota_manifest.py` 校验镜像并生成清单。新布局的应用镜像上限为 7 MiB，旧布局为 4 MiB。新清单在 `notes` 中保留简体正文，在 `notes_i18n` 中写入 `zh-Hant`、`en`、`vi`。每种语言的说明上限为 8 KiB，多语言清单序列化后上限为 23 KiB，为设备的 24 KiB 状态缓存留出元数据空间。校验器继续接受已发布的单语和三语清单。设备按当前界面语言显示更新说明，缺少对应译文时显示 `notes`。全量镜像中的应用必须与 OTA 镜像逐字节一致。网站工作流分别验证旧布局固定的 0.6.2 和新布局的最高公开版本。清单的 `data_schema` 取自设备源码中的 `progress_schema` 和 `config_schema`，修改进度或配置文件格式时同步更新相应常量。
 
 网站部署以 COS 为固件下载源。工作流使用 `--check --publish-base-url` 指向[固件托管](firmware-hosting.md#下载源与职责)中的正式地址，先校验原清单和镜像，再原子替换部署副本清单的 `url`；其他字段与 GitHub Release 原附件不变。认证上传、完整读回、匿名核验及网站发布的顺序和失败条件见[自动部署](firmware-hosting.md#自动部署)。旧服务器仅供人工恢复，不用作新发布命令的目标。

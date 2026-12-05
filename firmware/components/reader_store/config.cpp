@@ -91,7 +91,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
 
     auto value = toml_seek(table, "system.language");
     diagnostic.field = "system.language";
-    diagnostic.detail = "expected zh-Hans or zh-Hant";
+    diagnostic.detail = "expected zh-Hans, zh-Hant, en or vi";
     std::string language;
     if (value.type != TOML_UNKNOWN && (!string_value(value, language) || !i18n::parse_language(language, settings.language))) return false;
 
@@ -218,7 +218,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         value = toml_seek(table, "statistics.language");
         if (value.type != TOML_UNKNOWN) {
             diagnostic.field = "statistics.language";
-            diagnostic.detail = "expected zh-Hans, zh-Hant or en";
+            diagnostic.detail = "expected zh-Hans, zh-Hant, en or vi";
             std::string name;
             i18n::Language previous_language;
             if (!string_value(value, name) || !i18n::parse_language(name, previous_language)) return false;

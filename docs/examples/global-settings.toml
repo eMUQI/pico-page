@@ -2,7 +2,7 @@
 schema_version = 1
 
 [system]
-# Interface language: zh-Hans / zh-Hant / en; global only.
+# Interface language: zh-Hans / zh-Hant / en / vi (global setting).
 language = "zh-Hans"
 
 [library]

@@ -2,12 +2,17 @@
 import argparse
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = ROOT / "firmware/components/reader_core"
 PLATFORM = ROOT / "firmware/components/platform_read_pico"
-LOCALES = (("zh-Hant", "translations.inc", "hant"), ("en", "translations_en.inc", "en"))
+LOCALES = (
+    ("zh-Hant", "translations.inc", "hant"),
+    ("en", "translations_en.inc", "en"),
+    ("vi", "translations_vi.inc", "vi"),
+)
 
 
 def unique_messages(pairs):
@@ -25,10 +30,12 @@ def read_catalog(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_messages)
 
 
-def validate_placeholders(messages, label):
+def validate_messages(messages, label):
     for source, translated in messages.items():
         if sorted(re.findall(r"\{[a-zA-Z_]\w*\}", source)) != sorted(re.findall(r"\{[a-zA-Z_]\w*\}", translated)):
             raise SystemExit(f"Placeholder mismatch in {label}: {source}")
+        if label in {"vi", "upload-vi"} and not unicodedata.is_normalized("NFC", translated):
+            raise SystemExit(f"Expected NFC translation in {label}: {source}")
 
 
 def write_generated(path, contents, check):
@@ -48,7 +55,7 @@ def main():
     for language, messages in catalogs.items():
         if set(messages) != keys:
             raise SystemExit(f"Message keys differ for {language}: {sorted(keys ^ set(messages))}")
-        validate_placeholders(messages, language)
+        validate_messages(messages, language)
     message_paths = [path for name in ("reader_app", "reader_sync")
                      for path in (ROOT / "firmware/components" / name).glob("*.*")]
     for path in message_paths:
@@ -75,7 +82,7 @@ def main():
         upload = read_catalog(PLATFORM / f"upload-{language}.json")
         if phrases != set(upload):
             raise SystemExit(f"Upload page translation keys differ for {language}: {sorted(phrases ^ set(upload))}")
-        validate_placeholders(upload, f"upload-{language}")
+        validate_messages(upload, f"upload-{language}")
         source = template
         for key, value in sorted(upload.items(), key=lambda item: len(item[0]), reverse=True):
             source = source.replace(key, value)

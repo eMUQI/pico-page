@@ -3440,6 +3440,50 @@ static void update_test(const fs::path& root) {
         assert(!app.update_busy() && app.view() == View::Update);
     };
     {
+        const auto card = root / "localized";
+        write(card / "PicoPage/network.toml", provision::network_toml({{{"home", "password123"}, 0}}));
+        write(card / "PicoPage/settings.toml", "schema_version=1\n[system]\nlanguage='vi'\n");
+        auto manifest = update_manifest("0.2.0-beta.2");
+        std::string vietnamese_notes = "## Ghi chú phát hành\\n";
+        for (int i = 0; i < 40; ++i) vietnamese_notes += "- Các thay đổi đã hoàn tất.\\n";
+        manifest.insert(manifest.size() - 1, ",\"notes_i18n\":{\"vi\":\"" + vietnamese_notes + "\"}");
+        const auto choose_language = [&](ReaderApp& app, Driver& driver, int y, i18n::Language language) {
+            step(app, driver, 30, 50);
+            step(app, driver, 30, 50);
+            assert(app.view() == View::Settings);
+            step(app, driver, 300, 370);
+            assert(app.view() == View::LanguageSettings);
+            step(app, driver, 300, y);
+            assert(app.language() == language);
+            step(app, driver, 30, 50);
+            step(app, driver, 300, 856);
+            assert(app.view() == View::Update && !app.take_update_request());
+        };
+        {
+            ReaderApp app(card.string()); Driver driver{app};
+            app.set_firmware_version("0.2.0-beta.1");
+            open_page(app, driver);
+            check(app, driver, 1130, manifest);
+            step(app, driver, 300, 760);
+            const auto first_page = app.canvas().pixels();
+            driver.key(Input::K3); driver.present();
+            assert(app.canvas().pixels() != first_page);
+            choose_language(app, driver, 480, i18n::Language::English);
+            step(app, driver, 300, 760);
+            driver.key(Input::K3);
+            assert(!app.pending_frame());
+            choose_language(app, driver, 625, i18n::Language::Vietnamese);
+        }
+        ReaderApp reboot(card.string()); Driver driver{reboot};
+        reboot.set_firmware_version("0.2.0-beta.1");
+        open_page(reboot, driver);
+        assert(reboot.language() == i18n::Language::Vietnamese && !reboot.take_update_request());
+        step(reboot, driver, 300, 760);
+        const auto cached_first_page = reboot.canvas().pixels();
+        driver.key(Input::K3); driver.present();
+        assert(reboot.canvas().pixels() != cached_first_page);
+    }
+    {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_layout_supported(false);
         open_page(app, driver);

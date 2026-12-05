@@ -184,13 +184,13 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input) {
     int hit_id = 0;
     if (input.touch)
         for (const auto& hit : hits) if (hit.contains(input.x, input.y)) { hit_id = hit.id; break; }
-    if (onboarding_step == OnboardingStep::Language && (hit_id == LanguageSimplified || hit_id == LanguageTraditional || hit_id == LanguageEnglish)) {
-        const auto language = hit_id == LanguageEnglish ? i18n::Language::English :
-            hit_id == LanguageTraditional ? i18n::Language::TraditionalChinese : i18n::Language::SimplifiedChinese;
-        const auto snapshot = store.settings_snapshot();
-        if (language == settings.language && language == snapshot.config.settings.language && message.empty()) return;
-        save_language(snapshot, language, !onboarding_from_help);
-        draw_onboarding(); overlay(); return;
+    if (onboarding_step == OnboardingStep::Language) {
+        if (const auto language = language_for_action(hit_id)) {
+            const auto snapshot = store.settings_snapshot();
+            if (*language == settings.language && *language == snapshot.config.settings.language && message.empty()) return;
+            save_language(snapshot, *language, !onboarding_from_help);
+            draw_onboarding(); overlay(); return;
+        }
     }
     if (hit_id == OnboardingFinish) { finish_onboarding(); return; }
     const auto action = input.touch ? Action::None : map_input(Context::Reading, input.event.input);

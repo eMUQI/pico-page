@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 
 using namespace pico_page;
@@ -19,6 +20,9 @@ constexpr Translation translations[] = {
 };
 constexpr Translation english_translations[] = {
 #include "../firmware/components/reader_core/translations_en.inc"
+};
+constexpr Translation vietnamese_translations[] = {
+#include "../firmware/components/reader_core/translations_vi.inc"
 };
 void put(const fs::path& path, const std::string& value) {
     fs::create_directories(path.parent_path()); std::ofstream(path) << value;
@@ -62,13 +66,18 @@ struct Driver {
 int main() {
     using i18n::Language;
     constexpr auto simplified = Language::SimplifiedChinese, traditional = Language::TraditionalChinese, english = Language::English;
+    constexpr auto vietnamese = Language::Vietnamese;
+    constexpr Language languages[] = {simplified, traditional, english, vietnamese};
     Language parsed = traditional;
     assert(i18n::parse_language("zh-Hans", parsed) && parsed == simplified);
     assert(i18n::parse_language("zh-Hant", parsed) && parsed == traditional);
     assert(i18n::parse_language("en", parsed) && parsed == english);
     assert(!i18n::parse_language("bogus", parsed) && parsed == english);
+    assert(i18n::parse_language("vi", parsed) && parsed == vietnamese);
     assert(std::strcmp(i18n::language_code(english), "en") == 0);
     assert(std::strcmp(i18n::language_name(english), "English") == 0);
+    assert(std::strcmp(i18n::language_code(vietnamese), "vi") == 0);
+    assert(std::strcmp(i18n::language_name(vietnamese), "Tiếng Việt") == 0);
     graphics::Font font; assert(font.open_fallback());
     for (std::size_t i = 0; i < std::size(translations); ++i) {
         const auto& item = translations[i];
@@ -78,14 +87,20 @@ int main() {
         for (const auto* value : {item.source, item.translated})
             for (const auto scalar : graphics::decode_utf8(value)) assert(!font.missing(scalar));
     }
-    for (std::size_t i = 0; i < std::size(english_translations); ++i) {
-        const auto& item = english_translations[i];
-        if (i) assert(std::strcmp(english_translations[i - 1].source, item.source) < 0);
-        assert(std::strcmp(i18n::text(english, item.source), item.translated) == 0);
-        for (const auto scalar : graphics::decode_utf8(item.translated)) assert(!font.missing(scalar));
-    }
-    for (auto language : {simplified, traditional, english})
+    const auto verify_catalog = [&](Language language, const auto& catalog) {
+        for (std::size_t i = 0; i < std::size(catalog); ++i) {
+            const auto& item = catalog[i];
+            if (i) assert(std::strcmp(catalog[i - 1].source, item.source) < 0);
+            assert(std::strcmp(i18n::text(language, item.source), item.translated) == 0);
+            for (const auto scalar : graphics::decode_utf8(item.translated)) assert(!font.missing(scalar));
+        }
+    };
+    verify_catalog(english, english_translations);
+    verify_catalog(vietnamese, vietnamese_translations);
+    for (auto language : languages) {
+        for (const auto scalar : graphics::decode_utf8(i18n::language_name(language))) assert(!font.missing(scalar));
         assert(std::strcmp(i18n::text(language, "not a message"), "not a message") == 0);
+    }
     assert(i18n::format(english, "{first}: {second}", {{"second", "{first}"}, {"first", "book"}}) == "book: {first}");
     assert(i18n::format(english, "{first}: {second}", {{"first", "book"}}) == "{first}: {second}");
     assert(i18n::format(english, "{first}", {{"first", "book"}, {"first", "other"}}) == "{first}");
@@ -115,7 +130,7 @@ int main() {
         {"utf16-surrogate", std::string("\xff\xfe\x00\xd8\x61\x00", 6), "TXT UTF-16 包含无效代理对或 NUL 字符",
          "TXT UTF-16 包含無效代理對或 NUL 字符"},
     };
-    for (auto language : {simplified, traditional, english}) for (bool async : {false, true}) {
+    for (auto language : languages) for (bool async : {false, true}) {
         const auto root = base / (std::string(i18n::language_code(language)) + (async ? "-async" : "-sync"));
         put(root / "PicoPage/settings.toml", std::string("schema_version=1\nonboarding.done=true\nsystem.language=\"") +
             i18n::language_code(language) + "\"\n");
@@ -126,8 +141,7 @@ int main() {
             assert(app.initialize()); driver.present();
             assert(app.open_book(relative) == async); driver.settle();
             assert(app.view() == View::Error && !app.saved_record());
-            const std::string expected = language == english ? i18n::text(english, failure.simplified) :
-                language == traditional ? failure.translated : failure.simplified;
+            const std::string expected = language == traditional ? failure.translated : i18n::text(language, failure.simplified);
             const std::string suffix = i18n::text(language, "。原书没有被修改。");
             if (app.status() != expected + suffix)
                 std::fprintf(stderr, "%s %s %s: %s\n", i18n::language_code(language), async ? "async" : "sync",
@@ -142,8 +156,8 @@ int main() {
     put(book, original);
     put(config, "schema_version=1\n# keep this comment\nonboarding.done=true\nreader.fullscreen_reading=false\n");
     FileStore store(base.string()); assert(store.load_settings().settings.language == simplified);
-    for (auto target : {traditional, english}) for (bool async : {false, true}) {
-        const int target_y = target == english ? 480 : 340;
+    const std::pair<Language, int> language_choices[] = {{traditional, 340}, {english, 480}, {vietnamese, 625}};
+    for (const auto& [target, target_y] : language_choices) for (bool async : {false, true}) {
         ReaderApp app(base.string(), "language-test", true, async); Driver driver{app};
         assert(app.initialize() && app.language() == simplified); driver.present();
         if (!async) {

@@ -7,6 +7,9 @@ const traditionalHtml=readFileSync(new URL('../firmware/components/platform_read
 const traditionalScript=traditionalHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
 const englishHtml=readFileSync(new URL('../firmware/components/platform_read_pico/upload_page_en.h',import.meta.url),'utf8');
 const englishScript=englishHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+const vietnameseHtml=readFileSync(new URL('../firmware/components/platform_read_pico/upload_page_vi.h',import.meta.url),'utf8');
+const vietnameseScript=vietnameseHtml.match(/<script>([\s\S]*?)<\/script>/)[1];
+const scripts={'zh-Hans':script,'zh-Hant':traditionalScript,en:englishScript,vi:vietnameseScript};
 const ids=['route','keep','drop-label','drop','files','list','stop','again','result','counts','count','tally','result-title'];
 let elements,context,handler=()=>200,requests=[];
 class Request {
@@ -27,7 +30,7 @@ const open=(language='zh-Hans')=>{
  elements=Object.fromEntries(ids.map(id=>[id,{hidden:false,textContent:'',innerHTML:''}]));
  context=vm.createContext({document:{getElementById:id=>elements[id]},XMLHttpRequest:Request,Uint8Array,
   token:'test',route:{hotspot:false,network:'home<"x">'}});
- vm.runInContext(language==='en'?englishScript:language==='zh-Hant'?traditionalScript:script,context);requests=[];handler=()=>200;
+ vm.runInContext(scripts[language],context);requests=[];handler=()=>200;
 };
 open();
 const book=(name,text='123456789')=>{const file=new Blob([text]);file.name=name;return file;};
@@ -156,3 +159,13 @@ await choose(book('原文{saved}.txt'));
 assert.ok(list().includes('The result is unconfirmed.')&&list().includes('data-retry="0"'));
 assert.equal(requests[0].headers['X-Pico-Name'],encodeURIComponent('原文{saved}.txt'));
 assert.equal(elements['result-title'].textContent,'Saved: 0. Not completed: 1.');
+
+open('vi');
+assert.match(vietnameseHtml, /lang="vi"/);
+assert.equal(elements.route.innerHTML,'Dùng Wi-Fi đã lưu «home&#60;&#34;x&#34;&#62;»');
+await choose(book('Tiếng Việt.epub'),book('Ảnh.pdf'),book('Trống.txt',''));
+assert.deepEqual(requests.map(r=>r.headers['X-Pico-Name']),['Tiếng Việt.epub','Tiếng Việt.epub'].map(encodeURIComponent));
+assert.ok(list().includes('Tiếng Việt.epub'));
+assert.ok(list().includes('Chỉ hỗ trợ tệp EPUB, TXT, TTF, OTF, PNG và JPEG.'));
+assert.ok(list().includes('Dung lượng cho Sách: từ 1 byte đến 64 MiB.'));
+assert.equal(elements['result-title'].textContent,'Đã lưu: 1. Chưa hoàn tất: 2.');
