@@ -69,7 +69,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 固件默认 → 全局 PicoPage/settings.toml → 本书 settings.toml → 本次面板尚未保存的预览
 ```
 
-最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。`library.*`、`network.wifi_enabled`、`power.*`、`system.language`（`zh-Hans`、`zh-Hant`、`en`）、`onboarding.*` 和 `dictionary.enabled` 只允许全局设置，单书文件中出现即视为无效。全局文件上限 32 KiB；`/Books` 表示卡根相对路径 `Books`。
+最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。`library.*`、`network.wifi_enabled`、`power.*`、`system.language`（`zh-Hans`、`zh-Hant`、`en`、`vi`）、`onboarding.*` 和 `dictionary.enabled` 只允许全局设置，单书文件中出现即视为无效。全局文件上限 32 KiB；`/Books` 表示卡根相对路径 `Books`。
 
 读取：缺失文件采用上层值；语法、UTF-8、类型、范围、未知字段或新 schema 错误时整层回退，报告路径、字段或行号，保留原文件，不触发恢复出厂。配置在启动、开书和对应设置页打开时读取，不监视文件变化。
 

@@ -65,11 +65,11 @@ UI 强调使用 FreeType `FT_GlyphSlot_Embolden`。
 
 `fonts/PicoPageFallback.otf` 由上述 Noto Sans SC 裁剪生成，编译进固件只读数据段并经 Flash 映射读取，用于界面文字；没有可用正文字体时正文也回退到它。字符清单在 `fonts/fallback_characters.txt`，由三部分组成：
 
-- ASCII、界面文案与三语语言表的全部字符，以及 `--strings` 指定源文件中的字符；源字体缺少任何一个时生成失败。
+- ASCII、各语言的界面文案、越南语预组合字母，以及 `--strings` 指定源文件中的字符；源字体缺少任何一个时生成失败。
 - 《通用规范汉字表》一级字 3,500 个（`fonts/common_characters.txt`，取自 Unicode 17.0.0 Unihan 的 `kTGH` 字段 `2013:1`–`2013:3500`，Unicode License v3，仓库只含字符清单）；缺少时生成失败。
 - 正文常见符号区段（U+00A0–017F、U+01CD–01DC、U+2000–206F、U+2460–2473、U+3000–303F、U+FF00–FFEF），源字体没有的码位跳过。
 
-内置字体不保证一级字以外的简体、繁体和生僻字，繁体正文建议使用完整字体。首次引导的欢迎副标题使用 `fonts/PicoPageWelcome.ttf`，是只含该句简繁字形的文楷子集，只在绘制欢迎页时临时打开。新增界面文案后运行：
+内置字体不保证一级字以外的简体、繁体和生僻字，繁体正文建议使用完整字体。首次引导的欢迎副标题使用 `fonts/PicoPageWelcome.ttf`，文楷子集仅收录各语言副标题的字形，并在绘制欢迎页时打开。新增界面文案后运行以下命令。
 
 ```sh
 python3 -m venv .local/font-tools

@@ -47,7 +47,7 @@ int ReaderApp::Impl::title_lines(graphics::Font& font, const std::string &value,
     const int line_height = &font == &ui ? size + 8 : std::max(size + 8, metrics.ascender + metrics.descender);
     const auto scalars = decode_utf8(value);
     const auto closing = [](char32_t c) {
-        return std::u32string_view(U"，。！？、：；）】》」』〉’”﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞｡､｣,.!?;:)]}").find(c) != std::u32string_view::npos;
+        return std::u32string_view(U"，。！？、：；）】》」』〉’”﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞｡､｣,.!?;:)]}»").find(c) != std::u32string_view::npos;
     };
     std::size_t begin = 0;
     int rows = 0;

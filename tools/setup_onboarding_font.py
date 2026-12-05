@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import json
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from generate_translations import LOCALES, read_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 font = TTFont(ROOT / '.local/card/Fonts/LXGWWenKai-Regular.ttf', recalcTimestamp=False)
@@ -15,8 +15,8 @@ options.name_languages = ["*"]
 sub = subset.Subsetter(options=options)
 subtitle = "花一分钟，学会翻页和打开工具。"
 text = subtitle
-for language in ("zh-Hant", "en"):
-    catalog = json.loads((ROOT / f"firmware/components/reader_core/locales/{language}.json").read_text(encoding="utf-8"))
+for language, _, _ in LOCALES:
+    catalog = read_catalog(ROOT / f"firmware/components/reader_core/locales/{language}.json")
     text += catalog[subtitle]
 missing = set(map(ord, text)) - set(font.getBestCmap())
 if missing:

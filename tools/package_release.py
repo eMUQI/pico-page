@@ -238,7 +238,7 @@ def write_materials(destination, build, metadata, sdk, submodules, provenance, r
 
 def package(args):
     version = project_version(require_release=True)
-    notes = read_release_notes(version)
+    notes = read_release_notes(version, require_vietnamese=True)
     if datetime.date.fromisoformat(args.published).isoformat() != args.published:
         raise ValueError('Use YYYY-MM-DD for --published')
     out = (args.out or ROOT / 'build/release' / version).resolve()

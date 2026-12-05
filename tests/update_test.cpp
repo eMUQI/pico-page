@@ -34,7 +34,7 @@ int main() {
     assert(update::parse_manifest(manifest_json("0.2.0-beta.2"), manifest, error) && error.empty());
     assert(manifest.version == "0.2.0-beta.2" && manifest.size == 2936012 && manifest.sha256 == std::string(64, 'a') &&
            manifest.published_at == "2026-10-18" && manifest.progress_schema == update::progress_schema &&
-           manifest.config_schema == update::config_schema && !manifest.notes_truncated);
+           manifest.config_schema == update::config_schema && !manifest.notes.truncated);
     for (const auto& bad : {std::string("[]"), std::string("{\"manifest\":2}"),
              std::string("{\"manifest\":2,\"board\":\"other\"}"), manifest_json("0.2.0-beta.2+g1234567"), manifest_json("0.2")})
         assert(!update::parse_manifest(bad, manifest, error) && !error.empty() && manifest.version.empty());
@@ -54,7 +54,39 @@ int main() {
     altered.replace(altered.find(std::string(64, 'A')), 64, std::string(63, 'a') + "g");
     assert(!update::parse_manifest(altered, manifest, error));
     assert(update::parse_manifest(manifest_json("0.2.0", "", std::string(update::notes_limit - 1, 'a') + "书签"), manifest, error));
-    assert(manifest.notes_truncated && manifest.notes.size() == update::notes_limit - 1);
+    assert(manifest.notes.truncated && manifest.notes.markdown.size() == update::notes_limit - 1);
+
+    using i18n::Language;
+    const std::string localized = ",\"notes_i18n\":{\"zh-Hant\":\"更新說明\",\"en\":\"Release notes\",\"vi\":\"Ghi chú phát hành\"}";
+    assert(update::parse_manifest(manifest_json("0.2.0", localized), manifest, error));
+    assert(update::select_release_notes(manifest, Language::SimplifiedChinese).markdown == manifest.notes.markdown);
+    assert(update::select_release_notes(manifest, Language::TraditionalChinese).markdown == "更新說明");
+    assert(update::select_release_notes(manifest, Language::English).markdown == "Release notes");
+    assert(update::select_release_notes(manifest, Language::Vietnamese).markdown == "Ghi chú phát hành");
+    assert(update::parse_manifest(manifest_json("0.2.0", ",\"notes_i18n\":{\"zh-Hant\":\"更新說明\",\"en\":\"Release notes\"}"), manifest, error));
+    assert(update::select_release_notes(manifest, Language::Vietnamese).markdown == manifest.notes.markdown);
+    assert(update::parse_manifest(manifest_json("0.2.0", ",\"notes_i18n\":{\"en\":12,\"vi\":\" \\n\",\"vi-VN\":\"Ignored\"}"), manifest, error));
+    assert(update::select_release_notes(manifest, Language::English).markdown == manifest.notes.markdown);
+    assert(update::select_release_notes(manifest, Language::Vietnamese).markdown == manifest.notes.markdown);
+    const std::string long_note(update::notes_limit - 1, 'a');
+    assert(update::parse_manifest(manifest_json("0.2.0", ",\"notes_i18n\":{\"vi\":\"" + long_note + "ế\"}"), manifest, error));
+    const auto& truncated_vi = update::select_release_notes(manifest, Language::Vietnamese);
+    assert(truncated_vi.markdown == long_note && truncated_vi.truncated);
+    update::State localized_state, round_trip;
+    localized_state.manifest = manifest;
+    assert(update::decode_state(update::encode_state(localized_state), round_trip));
+    assert(update::select_release_notes(*round_trip.manifest, Language::Vietnamese).truncated);
+
+    const std::string oversized_cache_note(update::notes_limit, 'x');
+    assert(update::parse_manifest(manifest_json("0.2.0", ",\"notes_i18n\":{\"zh-Hant\":\"" + oversized_cache_note +
+            "\",\"en\":\"" + oversized_cache_note + "\",\"vi\":\"" + oversized_cache_note + "\"}"), manifest, error));
+    localized_state.manifest = manifest;
+    assert(update::select_release_notes(manifest, Language::Vietnamese).markdown == oversized_cache_note);
+    const auto bounded = update::encode_state(localized_state);
+    assert(!bounded.empty() && bounded.size() <= update::state_limit && update::decode_state(bounded, round_trip));
+    assert(update::select_release_notes(*round_trip.manifest, Language::Vietnamese).markdown == manifest.notes.markdown);
+    assert(!update::parse_manifest(manifest_json("0.2.0", "", std::string(32 * 1024, 'x')), manifest, error));
+    assert(!update::decode_state(bounded + std::string(update::state_limit, ' '), round_trip));
 
     assert(update::parse_manifest(manifest_json("0.2.0-beta.2"), manifest, error));
     assert(update::evaluate(manifest, "0.2.0-beta.1", "") == Offer::Newer);
@@ -103,15 +135,17 @@ int main() {
     assert(blocks[6].spans[0].text == "| 表 | 格 |");
     assert(update::parse_notes("").empty() && update::parse_notes(" \n\n").empty());
 
+    assert(update::parse_manifest(manifest_json("0.2.0-beta.2", localized), manifest, error));
     update::State state, loaded;
     state.manifest = manifest; state.checked_at = 1790000000; state.pending_from = "0.2.0-beta.1";
     state.pending_to = "0.2.0-beta.2"; state.skipped = "0.1.9";
     const auto encoded = update::encode_state(state);
     assert(!encoded.empty() && encoded.size() < update::state_limit && update::decode_state(encoded, loaded));
-    assert(loaded.manifest && loaded.manifest->version == manifest.version && loaded.manifest->notes == manifest.notes &&
+    assert(loaded.manifest && loaded.manifest->version == manifest.version && loaded.manifest->notes.markdown == manifest.notes.markdown &&
            loaded.manifest->sha256 == manifest.sha256 && loaded.manifest->size == manifest.size &&
            loaded.checked_at == state.checked_at && loaded.pending_from == state.pending_from &&
            loaded.pending_to == state.pending_to && loaded.skipped == state.skipped);
+    assert(update::select_release_notes(*loaded.manifest, Language::Vietnamese).markdown == "Ghi chú phát hành");
     assert(update::decode_state(update::encode_state({}), loaded) && !loaded.manifest && loaded.pending_to.empty());
     assert(!update::decode_state("{", loaded) && !update::decode_state("{\"checked_at\":1}", loaded));
     auto broken = encoded;

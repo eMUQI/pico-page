@@ -186,6 +186,17 @@ int main() {
         "这个页面已失效，请按设备屏幕上的提示重新打开传书页。"));
     assert(rejected.response.find("失效") == std::string::npos);
     stop_portal_server();
+    std::ofstream(directory / "PicoPage/settings.toml") << "schema_version=1\nsystem.language=\"vi\"\n";
+    assert(start_upload_server(next, error));
+    page.response.clear();
+    assert(active->handlers.at("/two")(&page) == ESP_OK);
+    assert(page.response.find("lang=\"vi\"") != std::string::npos);
+    assert(page.response.find("Chọn sách, phông chữ hoặc ảnh màn hình ngủ") != std::string::npos);
+    assert(active->handlers.at("/upload")(&rejected) == ESP_FAIL);
+    assert(rejected.response == pico_page::i18n::text(pico_page::i18n::Language::Vietnamese,
+        "这个页面已失效，请按设备屏幕上的提示重新打开传书页。"));
+    assert(rejected.response.find("失效") == std::string::npos);
+    stop_portal_server();
     std::filesystem::remove_all(directory);
 
 }

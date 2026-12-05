@@ -136,7 +136,7 @@ enum Control {
     PowerSettings,
     StorageSettings,
     InputSettings,
-    LanguageSettings, LanguageSimplified, LanguageTraditional, LanguageEnglish,
+    LanguageSettings, LanguageSimplified, LanguageTraditional, LanguageEnglish, LanguageVietnamese,
     SleepCover,
     SleepReading,
     SleepSimple,
@@ -1241,8 +1241,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     void text(graphics::Font& font, const std::string& value, int x, int top, int size = 28,
               int max_width = 612, std::uint8_t gray = 1, bool bold = false);
     static bool word_scalar(char32_t c) {
-        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-               c == '.' || c == '_' || c == '-' || c == '/' || c == '%';
+        return (c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z') ||
+               (c >= 0x00c0 && c <= 0x024f && c != U'×' && c != U'÷') || (c >= 0x1e00 && c <= 0x1eff) ||
+               std::u32string_view(U"._-/%',!?;:«»").find(c) != std::u32string_view::npos;
     }
     static int run_width(graphics::Font& font, const std::u32string &scalars, std::size_t index) {
         if (!word_scalar(scalars[index]) || (index && word_scalar(scalars[index - 1]))) return 0;
@@ -2383,12 +2384,25 @@ struct ReaderApp::Impl final : DisplayBackend {
         return pages == 0 ? tr("不自动全刷") : trf("每 {count} 页", {{"count", std::to_string(pages)}});
     }
 
+    inline static constexpr std::pair<int, i18n::Language> language_choices[] = {
+        {LanguageSimplified, i18n::Language::SimplifiedChinese},
+        {LanguageTraditional, i18n::Language::TraditionalChinese},
+        {LanguageEnglish, i18n::Language::English},
+        {LanguageVietnamese, i18n::Language::Vietnamese},
+    };
+    static std::optional<i18n::Language> language_for_action(int id) {
+        for (const auto& [action, language] : language_choices)
+            if (id == action) return language;
+        return std::nullopt;
+    }
     int draw_language_choices() {
-        const i18n::Language languages[] = {i18n::Language::SimplifiedChinese, i18n::Language::TraditionalChinese, i18n::Language::English};
-        const int actions[] = {LanguageSimplified, LanguageTraditional, LanguageEnglish};
-        for (int index = 0; index < 3; ++index)
-            choice(actions[index], i18n::language_name(languages[index]), "", 160 + index * 136, settings.language == languages[index]);
-        return 576 + wrapped(tr("只更改界面语言，书籍正文、书名和文件名保持原文。"), 36, 576, 612, 24);
+        int y = 160;
+        for (const auto& [action, language] : language_choices) {
+            choice(action, i18n::language_name(language), "", y, settings.language == language);
+            y += 136;
+        }
+        const int description_top = y + 8;
+        return description_top + wrapped(tr("只更改界面语言，书籍正文、书名和文件名保持原文。"), 36, description_top, 612, 24);
     }
     void choice_mark(int cx, int cy, bool selected, std::uint8_t gray = 1) {
         for (int row = -18; row <= 18; ++row)
@@ -2556,6 +2570,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return cfg.diagnostics.empty() && cfg.settings.wifi_enabled;
     }
     std::string quoted_name(const std::string& name) const {
+        if (settings.language == i18n::Language::Vietnamese) return "«" + name + "»";
         return settings.language == i18n::Language::English ? "\"" + name + "\"" : "「" + name + "」";
     }
     bool wifi_online() const {
@@ -2760,6 +2775,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::vector<NoteLine> note_lines;
     std::vector<std::size_t> note_starts;
     std::size_t note_page = 0;
+    i18n::Language note_layout_language = i18n::Language::SimplifiedChinese;
+    int note_layout_first_top = 0;
     static constexpr int notes_top = 132, notes_first_top = 184, notes_bottom = 984;
     void load_update_state() {
         std::string cached;
@@ -2792,7 +2809,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return {};
     }
     static int note_line_height(int size) { return size * 31 / 20; }
-    void layout_notes(const std::string& markdown, bool truncated, int first_top);
+    void layout_notes(const update::Manifest* manifest, int first_top);
     void draw_note_lines(std::size_t screen, int top, int bottom = 0) {
         const auto begin = note_starts[screen];
         const auto end = screen + 1 < note_starts.size() ? note_starts[screen + 1] : note_lines.size();

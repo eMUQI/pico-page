@@ -11,6 +11,11 @@
 namespace pico_page::update {
 namespace {
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
+constexpr std::size_t manifest_limit = 32 * 1024;
+constexpr std::array localized_note_languages{
+    i18n::Language::TraditionalChinese, i18n::Language::English, i18n::Language::Vietnamese,
+};
+static_assert(localized_note_languages.size() == std::tuple_size_v<decltype(Manifest::localized_notes)>);
 
 bool parse_version_number(std::string_view& text, std::uint32_t& value) {
     std::size_t length = 0;
@@ -61,10 +66,17 @@ bool plain_url(const std::string& url) {
                return c <= 32 || c >= 127 || c == '@' || c == '#' || c == '\\';
            });
 }
-bool truncate_utf8(std::string& text, std::size_t limit) {
-    if (text.size() <= limit) return false;
-    while (limit && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80) --limit;
-    text.resize(limit);
+bool read_notes(const cJSON* object, const char* key, bool truncated, ReleaseNotes& notes) {
+    const auto* field = cJSON_GetObjectItemCaseSensitive(object, key);
+    if (!cJSON_IsString(field) || !field->valuestring) return false;
+    const std::string_view text(field->valuestring);
+    auto length = std::min(text.size(), notes_limit);
+    if (length < text.size()) {
+        while (length && (static_cast<unsigned char>(text[length]) & 0xC0) == 0x80) --length;
+        truncated = true;
+    }
+    notes.markdown = text.substr(0, length);
+    notes.truncated = truncated;
     return true;
 }
 std::vector<NoteSpan> parse_note_spans(std::string_view line) {
@@ -99,11 +111,24 @@ cJSON* manifest_object(const Manifest& manifest) {
         !cJSON_AddStringToObject(object.get(), "published_at", manifest.published_at.c_str()) ||
         !cJSON_AddStringToObject(object.get(), "url", manifest.url.c_str()) ||
         !cJSON_AddStringToObject(object.get(), "sha256", manifest.sha256.c_str()) ||
-        !cJSON_AddStringToObject(object.get(), "notes", manifest.notes.c_str()) ||
+        !cJSON_AddStringToObject(object.get(), "notes", manifest.notes.markdown.c_str()) ||
         !cJSON_AddNumberToObject(object.get(), "size", manifest.size) ||
-        !cJSON_AddBoolToObject(object.get(), "notes_truncated", manifest.notes_truncated) ||
+        !cJSON_AddBoolToObject(object.get(), "notes_truncated", manifest.notes.truncated) ||
         !cJSON_AddNumberToObject(schema, "progress", manifest.progress_schema) ||
         !cJSON_AddNumberToObject(schema, "config", manifest.config_schema)) return nullptr;
+    if (std::any_of(manifest.localized_notes.begin(), manifest.localized_notes.end(),
+                    [](const ReleaseNotes& notes) { return !notes.markdown.empty(); })) {
+        auto* localized = cJSON_AddObjectToObject(object.get(), "notes_i18n");
+        auto* truncated = cJSON_AddObjectToObject(object.get(), "notes_i18n_truncated");
+        if (!localized || !truncated) return nullptr;
+        for (std::size_t i = 0; i < localized_note_languages.size(); ++i) {
+            const auto& notes = manifest.localized_notes[i];
+            if (notes.markdown.empty()) continue;
+            const auto* code = i18n::language_code(localized_note_languages[i]);
+            if (!cJSON_AddStringToObject(localized, code, notes.markdown.c_str()) ||
+                (notes.truncated && !cJSON_AddTrueToObject(truncated, code))) return nullptr;
+        }
+    }
     return object.release();
 }
 bool read_manifest(const cJSON* object, Manifest& manifest, std::string& error) {
@@ -121,15 +146,24 @@ bool read_manifest(const cJSON* object, Manifest& manifest, std::string& error) 
     else if (!cJSON_IsObject(schema) || !integer_field(schema, "progress", 1, 1000, progress) ||
              !integer_field(schema, "config", 1, 1000, config)) error = "Manifest data_schema is invalid";
     else if (!text_field(object, "published_at", 32, manifest.published_at)) error = "Manifest published_at is invalid";
-    else if (!text_field(object, "notes", 32 * 1024, manifest.notes)) error = "Manifest notes are invalid";
+    else if (!read_notes(object, "notes", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(object, "notes_truncated")),
+                         manifest.notes)) error = "Manifest notes are invalid";
     else {
         std::transform(manifest.sha256.begin(), manifest.sha256.end(), manifest.sha256.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         manifest.size = static_cast<std::uint32_t>(size);
         manifest.progress_schema = static_cast<int>(progress);
         manifest.config_schema = static_cast<int>(config);
-        const auto* truncated = cJSON_GetObjectItemCaseSensitive(object, "notes_truncated");
-        manifest.notes_truncated = truncate_utf8(manifest.notes, notes_limit) || cJSON_IsTrue(truncated);
+        const auto* translations = cJSON_GetObjectItemCaseSensitive(object, "notes_i18n");
+        const auto* truncated = cJSON_GetObjectItemCaseSensitive(object, "notes_i18n_truncated");
+        if (cJSON_IsObject(translations)) {
+            for (std::size_t i = 0; i < localized_note_languages.size(); ++i) {
+                const auto* code = i18n::language_code(localized_note_languages[i]);
+                auto& notes = manifest.localized_notes[i];
+                if (read_notes(translations, code, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(truncated, code)), notes) &&
+                    notes.markdown.find_first_not_of(" \r\t\n") == std::string::npos) notes = {};
+            }
+        }
         error.clear();
         return true;
     }
@@ -150,6 +184,10 @@ std::string release_version(std::string_view version) { return std::string(versi
 
 bool parse_manifest(const std::string& json, Manifest& manifest, std::string& error) {
     manifest = {};
+    if (json.size() > manifest_limit) {
+        error = "Manifest exceeds the response limit";
+        return false;
+    }
     const Json object(cJSON_ParseWithLength(json.data(), json.size()), cJSON_Delete);
     double format = 0;
     std::string target, layout;
@@ -160,6 +198,14 @@ bool parse_manifest(const std::string& json, Manifest& manifest, std::string& er
         error = "Manifest is for another partition layout";
     else return read_manifest(object.get(), manifest, error);
     return false;
+}
+
+const ReleaseNotes& select_release_notes(const Manifest& manifest, i18n::Language language) {
+    for (std::size_t i = 0; i < localized_note_languages.size(); ++i) {
+        const auto& notes = manifest.localized_notes[i];
+        if (localized_note_languages[i] == language && !notes.markdown.empty()) return notes;
+    }
+    return manifest.notes;
 }
 
 bool requires_schema_confirmation(const Manifest& manifest) {
@@ -214,12 +260,32 @@ std::string encode_state(const State& state) {
         !cJSON_AddStringToObject(object.get(), "pending_from", state.pending_from.c_str()) ||
         !cJSON_AddStringToObject(object.get(), "pending_to", state.pending_to.c_str()) ||
         !cJSON_AddStringToObject(object.get(), "skipped", state.skipped.c_str())) return {};
-    const std::unique_ptr<char, decltype(&cJSON_free)> text(cJSON_PrintUnformatted(object.get()), cJSON_free);
-    return text ? std::string(text.get()) : std::string();
+    if (!cJSON_HasObjectItem(manifest, "notes_i18n")) {
+        const std::unique_ptr<char, decltype(&cJSON_free)> text(cJSON_PrintUnformatted(object.get()), cJSON_free);
+        if (!text) return {};
+        const auto size = std::strlen(text.get());
+        return size <= state_limit ? std::string(text.get(), size) : std::string();
+    }
+    // cJSON_PrintPreallocated requires five spare bytes beyond the JSON and its terminator.
+    std::string encoded(state_limit + 6, '\0');
+    const auto serialize = [&]() {
+        if (!cJSON_PrintPreallocated(object.get(), encoded.data(), static_cast<int>(encoded.size()), false)) return false;
+        const auto size = std::strlen(encoded.c_str());
+        if (size > state_limit) return false;
+        encoded.resize(size);
+        return true;
+    };
+    if (!serialize()) {
+        cJSON_DeleteItemFromObjectCaseSensitive(manifest, "notes_i18n");
+        cJSON_DeleteItemFromObjectCaseSensitive(manifest, "notes_i18n_truncated");
+        if (!serialize()) return {};
+    }
+    return encoded;
 }
 
 bool decode_state(const std::string& json, State& state) {
     state = {};
+    if (json.size() > state_limit) return false;
     const Json object(cJSON_ParseWithLength(json.data(), json.size()), cJSON_Delete);
     double checked = 0;
     std::string layout, error;

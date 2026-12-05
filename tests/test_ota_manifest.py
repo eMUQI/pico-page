@@ -5,12 +5,14 @@ import operator
 import struct
 import sys
 import tempfile
+import unicodedata
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 import ota_manifest
+import release_notes
 
 
 def image(version='0.2.0-beta.2', project='pico_page', chip=9, size=4096, flash=0x4F, tail=0):
@@ -117,33 +119,71 @@ class ManifestTest(unittest.TestCase):
             ota_manifest.build_manifest(image(), '', 'https://picopage.wulu.zone/firmware/', '18 Oct', (1, 1))
 
     def test_localized_ota7_manifest_survives_publication(self):
-        data = image('0.7.0', project='pico_page_ota7')
         source_url = 'https://picopage.wulu.zone/firmware/'
         origin = 'https://firmware.example.test/firmware/'
-        translations = {'zh-Hant': '## 新增\n- 書籤', 'en': '## Added\n- Bookmarks'}
-        name, manifest = ota_manifest.build_manifest(data, '## 新增\n- 书签', source_url, '2026-10-18', (2, 1),
-                                                     notes_i18n=translations)
+        historical = {'zh-Hant': '## 新增\n- 書籤', 'en': '## Added\n- Bookmarks'}
+        for version, translations in (('0.9.0', historical), ('0.9.1', {**historical, 'vi': '## Mới\n- Dấu trang'})):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                directory = Path(temporary)
+                app = directory / 'app.bin'
+                app.write_bytes(image(version, project='pico_page_ota7'))
+                chinese = directory / 'zh-Hans.md'
+                chinese.write_text('## 新增\n- 书签', encoding='utf-8')
+                out = directory / 'firmware'
+                command = ['ota_manifest.py', '--image', str(app), '--notes', str(chinese), '--out', str(out)]
+                for language, option in (('zh-Hant', '--notes-hant'), ('en', '--notes-en'), ('vi', '--notes-vi')):
+                    if language in translations:
+                        path = directory / f'{language}.md'
+                        path.write_text(translations[language], encoding='utf-8')
+                        command.extend((option, str(path)))
+                with patch.object(sys, 'argv', command):
+                    ota_manifest.main()
+                manifest = ota_manifest.checked_manifest(out, source_url, 'ota7', False)
+                self.assertEqual(manifest['notes_i18n'], translations)
+                name = manifest['url'].rsplit('/', 1)[-1]
+                command = ['ota_manifest.py', '--check', str(out), '--expect-layout', 'ota7',
+                           '--publish-base-url', origin]
+                with patch.object(sys, 'argv', command):
+                    ota_manifest.main()
+                published = ota_manifest.checked_manifest(out, origin, 'ota7', False)
+                self.assertEqual(published, {**manifest, 'url': origin + name})
+                (out / 'manifest.json').write_text(
+                    ota_manifest.serialize_manifest({**published, 'notes_i18n': {'vi': 'Partial'}}), encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    ota_manifest.checked_manifest(out, origin, 'ota7', False)
+
+    def test_vietnamese_release_notes_are_required_for_packaging_and_folded_when_available(self):
+        version = '0.9.1'
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            (directory / name).write_bytes(data)
-            path = directory / 'manifest.json'
-            path.write_text(ota_manifest.serialize_manifest(manifest), encoding='utf-8')
-            command = ['ota_manifest.py', '--check', str(directory), '--expect-layout', 'ota7',
-                       '--publish-base-url', origin]
-            with patch.object(sys, 'argv', command):
-                ota_manifest.main()
-            published = ota_manifest.checked_manifest(directory, origin, 'ota7', False)
-            self.assertEqual(published, {**manifest, 'url': origin + name})
-            path.write_text(ota_manifest.serialize_manifest({**published, 'notes_i18n': {'en': 'Partial'}}),
-                            encoding='utf-8')
-            with self.assertRaises(ValueError):
-                ota_manifest.checked_manifest(directory, origin, 'ota7', False)
+            for language, notes in (('zh-Hans', '新增书签'), ('zh-Hant', '新增書籤'), ('en', 'Added bookmarks')):
+                folder = directory if language == 'zh-Hans' else directory / language
+                folder.mkdir(exist_ok=True)
+                (folder / f'{version}.md').write_text(notes, encoding='utf-8')
+
+            historical = release_notes.read_release_notes(version, directory)
+            self.assertNotIn('<summary>Tiếng Việt</summary>', release_notes.github_release_body(historical))
+            with self.assertRaises(FileNotFoundError):
+                release_notes.read_release_notes(version, directory, require_vietnamese=True)
+
+            vietnamese = directory / 'vi' / f'{version}.md'
+            vietnamese.parent.mkdir()
+            body = 'Đã thêm dấu trang\n'
+            vietnamese.write_text(unicodedata.normalize('NFD', body), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'Unicode NFC'):
+                release_notes.read_release_notes(version, directory, require_vietnamese=True)
+
+            vietnamese.write_text(body, encoding='utf-8')
+            notes = release_notes.read_release_notes(version, directory, require_vietnamese=True)
+            self.assertEqual(notes['vi'], body)
+            self.assertIn('<summary>Tiếng Việt</summary>\n\nĐã thêm dấu trang\n\n</details>',
+                          release_notes.github_release_body(notes))
 
     def test_localized_notes_fit_the_serialized_budget(self):
         data = image('0.7.0', project='pico_page_ota7')
         with self.assertRaisesRegex(ValueError, '23 KiB'):
             ota_manifest.build_manifest(data, 'a' * 7500, 'https://picopage.wulu.zone/firmware/', '2026-10-18',
-                                        (2, 1), notes_i18n={'zh-Hant': 'b' * 7500, 'en': '"' * 5000})
+                                        (2, 1), notes_i18n={'zh-Hant': 'b' * 7500, 'en': 'b' * 5000, 'vi': '"' * 2500})
 
     def test_check_accepts_only_a_manifest_that_describes_its_image(self):
         with tempfile.TemporaryDirectory() as temporary:
