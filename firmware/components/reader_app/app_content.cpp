@@ -150,6 +150,13 @@ void ReaderApp::Impl::poll_covers(bool input_pending) {
                 covers.push_back({source.path, 0, 0, std::move(*item.cover)});
                 changed = true;
             }
+            if (job->result.deferred_library_covers) {
+                --cover_attempts;
+                draw_library(false, true);
+                if (pending_covers) pending_covers->return_cached_library_covers_first = false;
+                overlay();
+                return;
+            }
             cover_retry_after = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             if (changed || cover_attempts >= kCoverAttempts) {
                 if (retry && cover_attempts >= kCoverAttempts) {

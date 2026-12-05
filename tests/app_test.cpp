@@ -1985,12 +1985,26 @@ static void library_recent_ranking_test(const fs::path& card) {
 }
 
 static void library_navigation_cover_cache_test(const fs::path& root, const fs::path& fixtures) {
+    const std::string path = "Books/Child/book.epub";
     fs::create_directories(root / "Books/Child");
-    fs::copy_file(fixtures / "image-cover.epub", root / "Books/Child/book.epub");
+    fs::copy_file(fixtures / "image-cover.epub", root / path);
     write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='list'\n");
+    FileStore store(root.string());
+    const auto old_position = store.encode_cached_position(path, {}, "Chapter", "77%", i18n::Language::SimplifiedChinese);
+    assert(store.save_cache(FileStore::position_cache_name(path), old_position) == StoreStatus::Ok);
     ReaderApp app(root.string(), "library-navigation-cover-cache", true, true); Driver driver{app};
     assert(app.initialize()); driver.present();
     driver.tap(300, 250); driver.present();
+    const auto title_pixels = [&] {
+        std::vector<std::uint8_t> pixels;
+        for (int y = 220; y < 300; ++y)
+            for (int x = 112; x < 550; ++x) pixels.push_back(app.canvas().pixel(x, y));
+        return pixels;
+    };
+    assert(!app.cache_usage().cover_pixels);
+    const auto pending_cover_border = app.canvas().pixel(36, 216);
+    assert(app.canvas().pixel(56, 245) == 15);
+    const auto title_before_cover = title_pixels();
     const auto settle = [&] {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (app.background_due()) {
@@ -2003,7 +2017,11 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     settle();
     const auto cached_bytes = app.cache_usage().cover_pixels;
     const auto cover_border = app.canvas().pixel(36, 216);
-    assert(cached_bytes && cover_border == 1);
+    assert(cached_bytes && cover_border == 1 && pending_cover_border == cover_border);
+    assert(app.canvas().pixel(56, 245) != 15);
+    const auto title_after_cover = title_pixels();
+    assert(std::any_of(title_after_cover.begin(), title_after_cover.end(), [](auto pixel) { return pixel != 15; }));
+    assert(title_after_cover == title_before_cover);
     driver.tap(50, 50); driver.present();
     assert(app.cache_usage().cover_pixels == cached_bytes);
     driver.tap(300, 250); driver.present();
@@ -2027,6 +2045,30 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     assert(app.can_long_press_at(300, 250));
     settle();
     assert(app.cache_usage().cover_pixels == cached_bytes);
+
+    const auto progress_pixels = [&] {
+        std::vector<std::uint8_t> pixels;
+        for (int y = 230; y < 282; ++y)
+            for (int x = 580; x < 648; ++x) pixels.push_back(app.canvas().pixel(x, y));
+        return pixels;
+    };
+    const auto has_progress = [](const auto& pixels) {
+        return std::any_of(pixels.begin(), pixels.end(), [](auto pixel) { return pixel != 15; });
+    };
+    const auto old_progress = progress_pixels();
+    assert(has_progress(old_progress));
+    driver.tap(300, 250); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading);
+    driver.tap(342, 500); driver.present();
+    assert(app.view() == View::Tools);
+    driver.tap(50, 50);
+    assert(app.view() == View::Library && app.pending_frame());
+    assert(progress_pixels() == old_progress);
+    driver.frame_observer = [&](const Frame&) { assert(has_progress(progress_pixels())); };
+    driver.present();
+    settle();
+    driver.frame_observer = {};
+    assert(has_progress(progress_pixels()) && progress_pixels() != old_progress);
     assert(app.prepare_usb_transfer() && app.cache_usage().cover_pixels == 0);
 }
 
@@ -2114,15 +2156,27 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     ReaderApp app(root.string(), "library-resume-open", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
     driver.key(Input::K3); driver.present(); driver.key(Input::K3); driver.present();
-    const auto title_ink = [&] {
-        const int left = grid ? 54 : 36, right = grid ? 202 : 224;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (async && std::string_view(app.background_state()) == "covers") {
+        app.poll_background();
+        if (app.pending_frame()) driver.present();
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto footer_offset = 1120 * app.canvas().stride();
+    const auto& pixels = app.canvas().pixels();
+    const std::vector<std::uint8_t> page_footer(pixels.begin() + footer_offset, pixels.end());
+    const auto title_pixels = [&] {
+        const bool has_list_cover_slot = !grid && app.canvas().pixel(36, 466) == 1;
+        const int left = grid ? 54 : (has_list_cover_slot ? 118 : 36);
+        const int width = grid ? 148 : 188;
         const int top = grid ? 486 : 480, bottom = grid ? 568 : 542;
-        std::size_t ink = 0;
+        std::vector<std::uint8_t> title;
         for (int y = top; y < bottom; ++y)
-            for (int x = left; x < right; ++x) ink += app.canvas().pixel(x, y) < 15;
-        return ink;
+            for (int x = left; x < left + width; ++x) title.push_back(app.canvas().pixel(x, y));
+        return title;
     };
-    const auto expected_ink = title_ink();
+    const auto expected_title = title_pixels();
     driver.tap(300, 220); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Archive/resume.epub"));
     if (!async) return;
@@ -2132,7 +2186,9 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     driver.tap(50, 50);
     assert(app.view() == View::Library && app.pending_frame() &&
            app.pending_frame()->refresh == RefreshIntent::FullClean);
-    assert(expected_ink && title_ink() == expected_ink);
+    assert(std::any_of(expected_title.begin(), expected_title.end(), [](auto pixel) { return pixel != 15; }));
+    assert(title_pixels() == expected_title);
+    assert(std::equal(page_footer.begin(), page_footer.end(), pixels.begin() + footer_offset));
     assert(app.prepare_frame()); app.complete_frame(true);
     app.poll_background();
     const int first_row_y = grid ? 566 : 507;
@@ -5707,6 +5763,42 @@ int main(int argc, char** argv) {
                 assert(frames == 1 && app.view() == View::Library);
                 assert(app.canvas().pixel(60, 250) == 0 && app.canvas().pixel(270, 400) == 5);
             }
+        }
+    }
+    {
+        const auto root = card / "CoverWorkerBatch";
+        fs::create_directories(root / "Books");
+        write(root / "PicoPage/settings.toml",
+              "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='grid'\n");
+        for (const auto name : {"a.epub", "b.epub", "c.epub"}) fs::copy_file(fixtures / "image-cover.epub", root / "Books" / name);
+        FileStore store(root.string());
+        for (const auto& [relative, gray] : {std::pair{"Books/b.epub", '\x22'}, std::pair{"Books/c.epub", '\x77'}}) {
+            struct stat info{};
+            assert(stat((root / relative).c_str(), &info) == 0);
+            const auto entry = cover_entry(relative, info, kLibraryCoverWidth, kLibraryCoverHeight, true);
+            assert(store.save_cache(entry.name, entry.header, {}, std::string(entry.bytes, gray)) == StoreStatus::Ok);
+        }
+        for (const bool mixed : {true, false}) {
+            ReaderApp app(root.string(), "cover-worker-batch", true, true); Driver driver{app};
+            assert(app.initialize()); driver.present();
+            assert(app.canvas().pixel(56, 400) == 15 && app.canvas().pixel(270, 400) == 15 &&
+                   app.canvas().pixel(484, 400) == 15);
+            const auto decodes = graphics::image_decode_count();
+            std::vector<std::uint8_t> first_cover_pixels;
+            driver.frame_observer = [&](const Frame&) {
+                assert(app.canvas().pixel(270, 400) == 2 && app.canvas().pixel(484, 400) == 7);
+                first_cover_pixels.push_back(app.canvas().pixel(56, 400));
+            };
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (app.background_due()) {
+                app.poll_background();
+                if (app.pending_frame()) driver.present();
+                assert(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            const auto expected = mixed ? std::vector<std::uint8_t>{15, 5} : std::vector<std::uint8_t>{5};
+            assert(first_cover_pixels == expected);
+            assert(graphics::image_decode_count() == decodes + (mixed ? 1 : 0));
         }
     }
     {

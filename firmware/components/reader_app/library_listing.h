@@ -35,7 +35,7 @@ struct LibraryHistory {
 LibraryHistory load_library_history(const FileStore& store, const ReaderSettings& settings);
 void update_library_resume_omission(LibraryListing& listing, std::string_view resume, bool show_resume);
 void order_library_listing(LibraryListing& listing, const ReaderSettings& settings, const std::string& folder,
-    const std::string& resume, const LibraryHistory& history, const std::function<bool()>& cancelled = {});
+    const std::string& resume, const LibraryHistory& history, bool preserve_status, const std::function<bool()>& cancelled = {});
 
 LibraryListing scan_library_directory(const FileStore& store, const std::string& root,
     const ReaderSettings& settings, const std::string& folder, const std::string& resume,

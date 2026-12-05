@@ -956,7 +956,6 @@
     {"正在检查远端位置", "Checking server position"},
     {"正在清理缓存…", "Clearing caches…"},
     {"正在清除…", "Clearing…"},
-    {"正在生成封面…", "Generating cover…"},
     {"正在经「{network}」获取网络时间…", "Getting network time via {network}…"},
     {"正在结束…", "Ending…"},
     {"正在结束同步…", "Ending sync…"},

@@ -572,10 +572,12 @@ struct ReaderApp::Impl final : DisplayBackend {
     ContentJob::CoverSource& request_library_item(const std::string& path);
     void clear_library_labels() {
         library_resume_position.reset();
-        for (auto& entry : library_listing.entries) {
+        const auto clear_label = [](Entry& entry) {
             entry.described = false;
             entry.status.clear();
-        }
+        };
+        for (auto& entry : library_listing.entries) clear_label(entry);
+        if (library_listing.omitted_entry) clear_label(*library_listing.omitted_entry);
     }
     void invalidate_library_metadata() {
         cancel_covers();

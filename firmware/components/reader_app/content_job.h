@@ -150,6 +150,7 @@ public:
         graphics::LayoutSpec layout;
         graphics::Page page;
         std::vector<CoverSource> covers;
+        bool return_cached_library_covers_first = false;
         i18n::Language library_language = i18n::Language::SimplifiedChinese;
         std::string cache_header;
         std::optional<PageCache> page_cache;
@@ -225,6 +226,7 @@ public:
         std::vector<std::size_t> failed_images;
         PP_DIAGNOSTIC(std::uint32_t decoded_images = 0;)
         std::vector<LibraryItemDetails> covers;
+        bool deferred_library_covers = false;
         std::unique_ptr<EpubDocument> document;
         Chapter chapter;
         ContentCacheEntry content_cache;
