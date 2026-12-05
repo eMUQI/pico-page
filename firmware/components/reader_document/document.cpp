@@ -743,6 +743,8 @@ struct AuthorLayoutState {
         std::uint32_t work = 0;
         css::ComputedStyle computed;
     };
+    std::array<std::uint32_t, kAuthorSources> source_members{};
+    std::size_t source_count = 0;
     css::StyleSheet sheet;
     std::array<std::string, css::kEmbeddedFontCount> font_names;
     css::FontFamilies font_families{};
@@ -771,6 +773,18 @@ struct AuthorLayoutState {
 #endif
             return owner.stop && *owner.stop && (*owner.stop)();
         }, this} { context.defer_box_percentages = true; }
+
+    void begin_chapter(const std::function<bool()>& cancel) {
+        stop = &cancel;
+        context = {};
+        context.defer_box_percentages = true;
+        work = {};
+        sibling_style.parent = nullptr;
+        names_used = 0;
+#ifdef ESP_PLATFORM
+        yielded_at = xTaskGetTickCount();
+#endif
+    }
 
     bool start(std::size_t depth, std::string_view tag, const char** attrs, bool block, bool heading) {
         if (depth >= ancestors.size()) return false;
@@ -934,6 +948,7 @@ struct ChapterParser {
     std::size_t css_bytes = 0;
     std::vector<std::string> css_links;
     bool pending_space = false, seen_body = false;
+    bool check_empty_body_markup = false, unsupported_body_markup = false;
     bool keep_mapping = true, keep_anchors = true;
     std::string last_run_node;
     Anchor pending_anchor;
@@ -1013,7 +1028,11 @@ struct ChapterParser {
         } else {
             duplicate = std::any_of(fragments.begin(), fragments.end(), [&](const auto& fragment) { return fragment.id == id; });
         }
-        if (duplicate) { xml.stop("Duplicate XHTML fragment id"); return false; }
+        if (duplicate) {
+            if (!keep_mapping) return true;
+            xml.stop("Duplicate XHTML fragment id");
+            return false;
+        }
         retained_metadata_bytes += id.size();
         const auto fragment_count = fragments.size();
         if (fragment_count >= kFragmentLimit || retained_metadata_bytes > 512 * 1024) { xml.stop("Chapter fragment limit exceeded"); return false; }
@@ -1198,8 +1217,9 @@ struct ChapterParser {
             "meta", "nav", "ol", "p", "q", "s", "section", "small", "span", "strong",
             "style", "sub", "sup", "title", "u", "ul"
         };
-        if (chapter.plain_dom && (xml.foreign_namespace || !attr_view(attrs, "space").empty() ||
-            !std::binary_search(std::begin(plain_elements), std::end(plain_elements), std::string_view{name})))
+        const bool plain_element = (chapter.plain_dom || (check_empty_body_markup && !unsupported_body_markup)) &&
+            std::binary_search(std::begin(plain_elements), std::end(plain_elements), std::string_view{name});
+        if (chapter.plain_dom && (xml.foreign_namespace || !attr_view(attrs, "space").empty() || !plain_element))
             chapter.plain_dom = false;
         Frame frame; frame.name = name;
         {
@@ -1228,6 +1248,8 @@ struct ChapterParser {
             } else if (!direct || (name != "title" && name != "desc")) ancestor.simple_svg = false;
         }
         if (name == "body") { frame.body = true; seen_body = true; }
+        if (check_empty_body_markup && frame.body && (xml.foreign_namespace || !plain_element || name == "hr"))
+            unsupported_body_markup = true;
         if (name == "head" || name == "script" || name == "style") frame.hidden = true;
         const auto inline_css = attr_view(attrs, "style");
         if (author && inline_css.size() > 4096) { xml.stop(kAuthorUnavailable); return; }
@@ -1635,8 +1657,11 @@ struct EpubDocument::Impl {
         html_repair_offsets[index] = static_cast<std::uint32_t>(xml.completed_bytes);
         return true;
     }
-    std::unique_ptr<AuthorLayoutState> prepare_author_styles(std::size_t index, const std::function<bool()>& stop);
-    bool finish_author_part(Chapter& chapter, AuthorLayoutState* author, bool retain_author,
+    std::unique_ptr<AuthorLayoutState> cached_author_styles;
+    bool cache_pagination_author_styles = false;
+    std::unique_ptr<AuthorLayoutState> prepare_author_styles(std::size_t index, const std::function<bool()>& stop,
+                                                            bool allow_reuse = false);
+    bool finish_author_part(Chapter& chapter, const ChapterParser& parser, ChapterLoad detail, bool retain_author,
                             std::string& error, const std::function<bool()>& stop);
     bool read_chapter_stream(std::size_t index, Chapter& chapter, std::string& error, ChapterLoad detail,
                              const std::function<bool()>& stop, std::optional<std::uint32_t> wanted = {},
@@ -1767,6 +1792,11 @@ EpubDocument::EpubDocument(EpubDocument&&) noexcept = default;
 EpubDocument& EpubDocument::operator=(EpubDocument&&) noexcept = default;
 void EpubDocument::close() { impl_.reset(new Impl); }
 const DocumentMetadata& EpubDocument::metadata() const { return impl_->book().metadata; }
+std::shared_ptr<const DocumentMetadata> EpubDocument::metadata_snapshot() const {
+    const auto& index = impl_->index;
+    if (!index) return {};
+    return {index, &index->metadata};
+}
 const std::vector<SpineItem>& EpubDocument::spine() const { return impl_->book().spine; }
 const std::vector<TocEntry>& EpubDocument::toc() const { return impl_->book().toc; }
 bool EpubDocument::has_chapter_toc() const { return impl_->book().has_chapter_toc; }
@@ -2569,6 +2599,7 @@ std::unique_ptr<EpubDocument> EpubDocument::detach_reader() {
     return reader;
 }
 void EpubDocument::reset_chapter_stream() { impl_->chapter_stream.reset(); }
+void EpubDocument::enable_pagination_style_cache() { impl_->cache_pagination_author_styles = true; }
 bool EpubDocument::has_chapter_stream(std::size_t index, ChapterLoad detail, std::uint32_t next_part) const {
     const auto& stream = impl_->chapter_stream;
     return stream && stream->index == index && stream->detail == detail && stream->parser.part == next_part;
@@ -2585,7 +2616,8 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
     ChapterStreamTiming timing;
 #endif
     pico_page::release(chapter); error.clear();
-    const bool original = detail == ChapterLoad::Original;
+    cached_author_styles.reset();
+    const bool original = detail == ChapterLoad::Original || detail == ChapterLoad::OriginalLayout;
     const auto abort = [&](const std::string& message) {
         const bool retry = !original && chapter_stream && enable_html_repair(index, chapter_stream->parser.xml);
         const auto failed_part = chapter_stream ? chapter_stream->parser.part : 0;
@@ -2619,6 +2651,7 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
         auto stream = std::make_unique<ChapterStream>(index, resource, detail);
         stream->author = std::move(author);
         stream->parser.author = stream->author.get();
+        stream->parser.check_empty_body_markup = original;
         if (index < html_repair_offsets.size() && html_repair_offsets[index] != kNoHtmlRepair) {
             stream->parser.xml.html_fallback = true;
             stream->parser.xml.html_prefix_bytes = html_repair_offsets[index];
@@ -2675,7 +2708,8 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
         if (stream.input_finished) {
             parser.finish_block();
             if (!parser.xml.error.empty()) return abort(parser.xml.error);
-            if (!parser.seen_body || (parser.part == 0 && parser.chapter.text.empty()))
+            const bool empty_body = parser.part == 0 && parser.chapter.text.empty();
+            if (!parser.seen_body || (empty_body && (detail != ChapterLoad::OriginalLayout || parser.unsupported_body_markup)))
                 return abort("Chapter contains no supported body content");
             if (!parser.selected()) return abort(kPartUnavailable + parser.chapter.resource);
             parser.capture(true);
@@ -2715,7 +2749,7 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
     }
     if (stop && stop()) return abort(kChapterCancelled);
     chapter = std::move(stream.ready);
-    if (original && !finish_author_part(chapter, stream.author.get(), !chapter.last_part, error, stop))
+    if (original && !finish_author_part(chapter, parser, detail, !chapter.last_part, error, stop))
         return abort(error);
     if (chapter.text.capacity() - chapter.text.size() > 4096 && memory_room(chapter.text.size() * sizeof(char32_t))) {
         std::u32string exact(chapter.text.begin(), chapter.text.end()); chapter.text.swap(exact);
@@ -2726,7 +2760,8 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
 
 bool EpubDocument::load_chapter(std::size_t index, Chapter& chapter, std::string& error, ChapterLoad detail, std::uint32_t part,
                                 const std::function<bool()>& stop, const std::function<void(const Chapter&)>& visit, bool sequential) {
-    if (sequential && detail == ChapterLoad::Original && part != kLastChapterPart && !impl_->txt) {
+    if (sequential && (detail == ChapterLoad::Original || detail == ChapterLoad::OriginalLayout) &&
+        part != kLastChapterPart && !impl_->txt) {
         if (impl_->read_chapter_stream(index, chapter, error, detail, stop, part)) return true;
         if (error == kChapterCancelled || error.rfind(kPartUnavailable, 0) == 0) return false;
     }
@@ -2783,14 +2818,21 @@ bool EpubDocument::find_chapter_part(std::size_t index, Chapter& chapter, std::s
     return impl_->load(index, chapter, error, detail, 0, &match, stop, visit);
 }
 std::unique_ptr<AuthorLayoutState> EpubDocument::Impl::prepare_author_styles(
-        std::size_t index, const std::function<bool()>& stop) {
+        std::size_t index, const std::function<bool()>& stop, bool allow_reuse) {
     const StageTimer timer{"author_styles_prepare", 0};
-    struct Source { std::string path; std::size_t begin = 0, size = 0; };
+    auto previous = std::move(cached_author_styles);
+    if (previous && (!allow_reuse || !memory_room(kAuthorSourceBytes))) previous.reset();
+    struct Source {
+        std::string path;
+        std::size_t begin = 0, size = 0;
+        const ZipEntry* member = nullptr;
+    };
     std::vector<Source> sources;
     sources.reserve(kAuthorSources);
     std::unique_ptr<char, decltype(&std::free)> raw(nullptr, &std::free);
     std::size_t bytes = 0;
     bool inline_source = false;
+    bool has_inline_source = false;
     const auto& resource = book().spine[index].resource;
     const auto accepts_media = [](std::string_view media) { return media.empty() || media == "all" || media == "screen"; };
     Xml head;
@@ -2799,6 +2841,8 @@ std::unique_ptr<AuthorLayoutState> EpubDocument::Impl::prepare_author_styles(
         if (name == "body") { head.stop(kPartComplete); return; }
         if (!accepts_media(attr_view(attrs, "media"))) return;
         if (name == "style") {
+            has_inline_source = true;
+            previous.reset();
             if (sources.size() == kAuthorSources) { head.stop(kAuthorUnavailable); return; }
             sources.push_back({{}, bytes, 0});
             inline_source = true;
@@ -2825,12 +2869,24 @@ std::unique_ptr<AuthorLayoutState> EpubDocument::Impl::prepare_author_styles(
     std::string error;
     if (!parse(resource, head, error, kMaxXmlBytes, stop) && head.error != kPartComplete) return {};
 
+    std::array<std::uint32_t, kAuthorSources> source_members{};
+    std::size_t source_count = 0;
     for (auto& source : sources) {
         if (source.path.empty()) continue;
         if (stop && stop()) return {};
-        const auto* member = find_member(source.path);
-        if (!member || member->bytes > kAuthorSourceBytes - bytes) return {};
-        if (!member->bytes) continue;
+        source.member = find_member(source.path);
+        if (allow_reuse && !has_inline_source && source.member && source.member->bytes)
+            source_members[source_count++] = source.member->member;
+    }
+    if (previous && source_count == previous->source_count && source_members == previous->source_members)
+        return previous;
+    previous.reset();
+
+    for (auto& source : sources) {
+        const auto* member = source.member;
+        if (!member || !member->bytes) continue;
+        if (stop && stop()) return {};
+        if (member->bytes > kAuthorSourceBytes - bytes) return {};
         if (!raw) raw.reset(css_source_buffer());
         if (!raw) return {};
         struct Read {
@@ -2892,6 +2948,8 @@ std::unique_ptr<AuthorLayoutState> EpubDocument::Impl::prepare_author_styles(
                                                 &author->font_families) != css::Result::Complete)
             return {};
     }
+    author->source_members = source_members;
+    author->source_count = source_count;
 #if defined(ESP_PLATFORM) && defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
     const auto report = author->sheet.report();
     ESP_LOGI("author_css", "sources=%u source_bytes=%u rules=%u pool_bytes=%u workspace_bytes=%u psram_free=%u psram_largest=%u stack_free=%u",
@@ -2904,13 +2962,17 @@ std::unique_ptr<AuthorLayoutState> EpubDocument::Impl::prepare_author_styles(
     return author;
 }
 
-bool EpubDocument::Impl::finish_author_part(Chapter& chapter, AuthorLayoutState* author, bool retain_author,
+bool EpubDocument::Impl::finish_author_part(Chapter& chapter, const ChapterParser& parser, ChapterLoad detail, bool retain_author,
                                              std::string& error, const std::function<bool()>& stop) {
+    auto* author = parser.author;
     chapter.author_style_fallback = !author;
     if (author && std::none_of(chapter.runs.begin(), chapter.runs.end(), [&](const TextRun& run) {
             const auto& style = chapter.style(run.style);
             return !style.hidden && style.display != css::Display::None;
         })) {
+        const bool verified_body = chapter.part == 0 && chapter.last_part && !parser.unsupported_body_markup;
+        chapter.author_body_hidden = verified_body && !chapter.runs.empty();
+        if (verified_body && detail == ChapterLoad::OriginalLayout) return true;
         std::vector<css::ComputedStyle>().swap(chapter.author_styles);
         chapter.author_style_fallback = true;
     }
@@ -2940,15 +3002,23 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
                               const std::function<void(const Chapter&)>& visit, ChapterByteTarget* byte_target) {
     const StageTimer timer{"chapter_parse", 0};
     pico_page::release(chapter); error.clear();
-    if (stop && stop()) return fail(error, kChapterCancelled);
+    const bool allow_style_reuse = cache_pagination_author_styles && detail == ChapterLoad::OriginalLayout;
+    if (!allow_style_reuse) cached_author_styles.reset();
+    if (stop && stop()) { cached_author_styles.reset(); return fail(error, kChapterCancelled); }
     const auto& spine = book().spine;
-    if (!file || index >= spine.size()) return fail(error, "Invalid chapter index");
+    if (!file || index >= spine.size()) {
+        cached_author_styles.reset();
+        return fail(error, "Invalid chapter index");
+    }
     if (txt) return load_txt(chapter, error, detail, wanted, match, stop, visit, byte_target);
-    auto author = detail == ChapterLoad::Original ? prepare_author_styles(index, stop) : nullptr;
+    const bool original = detail == ChapterLoad::Original || detail == ChapterLoad::OriginalLayout;
+    auto author = original ? prepare_author_styles(index, stop, allow_style_reuse) : nullptr;
     if (stop && stop()) return fail(error, kChapterCancelled);
     for (;;) {
         ChapterParser parser(chapter, spine[index].resource);
+        if (author) author->begin_chapter(stop);
         parser.author = author.get();
+        parser.check_empty_body_markup = original || detail == ChapterLoad::Layout;
         if (index < html_repair_offsets.size() && html_repair_offsets[index] != kNoHtmlRepair) {
             parser.xml.html_fallback = true;
             parser.xml.html_prefix_bytes = html_repair_offsets[index];
@@ -2987,7 +3057,13 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
                 pico_page::release(chapter);
                 continue;
             }
-            if (!parser.seen_body || (parser.part == 0 && !parser.captured && parser.chapter.text.empty())) {
+            if (!parser.xml.error.empty()) {
+                pico_page::release(chapter);
+                return fail(error, parser.xml.error);
+            }
+            const bool empty_body = parser.part == 0 && !parser.captured && parser.chapter.text.empty();
+            const bool pagination = detail == ChapterLoad::Layout || detail == ChapterLoad::OriginalLayout;
+            if (!parser.seen_body || (empty_body && (!pagination || parser.unsupported_body_markup))) {
                 pico_page::release(chapter);
                 return fail(error, "Chapter contains no supported body content");
             }
@@ -3014,7 +3090,7 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
             chapter.plain_dom = parser.chapter.plain_dom;
             chapter.long_source_node = parser.chapter.long_source_node;
         }
-        if (detail == ChapterLoad::Original && !finish_author_part(chapter, author.get(), false, error, stop)) {
+        if (original && !finish_author_part(chapter, parser, detail, false, error, stop)) {
             pico_page::release(chapter);
             return false;
         }
@@ -3022,6 +3098,12 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
             memory_room(chapter.text.size() * sizeof(char32_t))) {
             std::u32string exact(chapter.text.begin(), chapter.text.end());
             chapter.text.swap(exact);
+        }
+        if (author && author->source_count && !chapter.author_style_fallback && memory_room(kAuthorSourceBytes)) {
+            if (stop && stop()) { pico_page::release(chapter); return fail(error, kChapterCancelled); }
+            if (!chapter.author_fonts.empty()) author->fonts = chapter.author_fonts;
+            author->stop = nullptr;
+            cached_author_styles = std::move(author);
         }
         return true;
     }

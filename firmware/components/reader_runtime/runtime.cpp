@@ -537,6 +537,8 @@ Presentation present(pico_page::ReaderApp &app) {
         const auto selected = pico_page::platform::page_effect_waveform();
         const bool use_effect = app.pending_frame()->purpose == pico_page::FramePurpose::Body &&
                                 selected != PageWaveform::Gray16;
+        const bool preserves_input_targets = app.pending_frame()->preserves_input_targets &&
+                                             app.pending_frame()->changed_pixels_only;
         pico_page::platform::set_page_waveform(use_effect ? selected :
             app.fast_page_updates() ? PageWaveform::Gray8 : PageWaveform::Gray16,
             app.pending_frame()->reverse_page_effect, app.pending_frame()->page_turn_origin);
@@ -590,7 +592,7 @@ Presentation present(pico_page::ReaderApp &app) {
             settled_us = esp_timer_get_time();
             return Presentation::Failed;
         }
-        settled_us = esp_timer_get_time();
+        if (!preserves_input_targets) settled_us = esp_timer_get_time();
     }
     return Presentation::Presented;
 }

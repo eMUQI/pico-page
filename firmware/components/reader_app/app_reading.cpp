@@ -116,9 +116,8 @@ void ReaderApp::Impl::footer() {
         if (!status.empty()) text(status, 36, top_for_middle(ui, 18, 1204), 18, 612, 3);
         return;
     }
-    canvas.fill_rect(0, footer_top, 684, 88, 15);
-    text(notice().empty() && footer_position == reading_footer::Position::ChapterName ? body : ui,
-         notice().empty() ? footer_position_text() : message, 36, 1156, 24, 476, 3);
+    draw_footer_position();
+    canvas.fill_rect(reading_footer::device_left, footer_top, 684 - reading_footer::device_left, 1216 - footer_top, 15);
     footer_charging = battery_charging;
     if (footer_device == reading_footer::Device::Clock) {
         center(reading_footer::clock(std::time(nullptr), 8 * 60), reading_footer::device_left, 1156,
@@ -126,6 +125,30 @@ void ReaderApp::Impl::footer() {
     } else if (footer_device == reading_footer::Device::Battery) {
         draw_battery_icon(623, 1175);
     }
+}
+
+void ReaderApp::Impl::draw_footer_position() {
+    canvas.fill_rect(0, footer_top, reading_footer::device_left, 1216 - footer_top, 15);
+    const auto& status = notice();
+    text(status.empty() && footer_position == reading_footer::Position::ChapterName ? body : ui,
+         status.empty() ? footer_position_text() : status, 36, 1156, 24, 476, 3);
+    footer_pages_complete = status.empty() && pages_complete;
+    footer_pages_failed = status.empty() && pages_failed;
+}
+
+void ReaderApp::Impl::refresh_pagination_footer() {
+    const bool show_completion = pages_complete && !footer_pages_complete &&
+        (footer_position == reading_footer::Position::Pages || footer_position == reading_footer::Position::Percent);
+    const bool show_failure = pages_failed && !footer_pages_failed && footer_position == reading_footer::Position::Pages;
+    if (!(show_completion || show_failure) || settings.fullscreen_reading || !display.baseline_valid() ||
+        !background_content_ready() || content_loading || counting_job ||
+        sleep_destination_captured || sleep_wait_restore_pending ||
+        !current_notice().empty()) return;
+    draw_footer_position();
+    Frame frame{{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay, RefreshIntent::Content,
+        RefreshRegion{0, footer_top, reading_footer::device_left, 1216 - footer_top}};
+    frame.preserves_input_targets = true;
+    display.present(std::move(frame));
 }
 
 void ReaderApp::Impl::draw_battery_icon(int center_x, int center_y) {
@@ -161,15 +184,38 @@ void ReaderApp::Impl::reclaim_caches() {
     }
     if (view != View::Reading || display.busy() || content_loading ||
         (counting_job && (counting_job->request.kind == ContentJob::Kind::SleepCover || counting_job->request.kind == ContentJob::Kind::LockScreen))) return;
-    auto page_bytes = page_index_bytes();
+    std::optional<std::size_t> page_bytes;
+    const auto over_cache_budget = [&] {
+        const auto retained = cache_usage(0).retained;
+        if (retained > cache_target) return true;
+        const auto remaining = cache_target - retained;
+#ifdef ESP_PLATFORM
+        if (remaining >= max_pages_bytes) return false;
+#endif
+        if (!page_bytes) page_bytes = page_index_bytes();
+        return *page_bytes > remaining;
+    };
+#ifdef ESP_PLATFORM
+    bool initial_check = true;
+#endif
     const auto pressure = [&] {
-        if (cache_usage(page_bytes).retained > cache_target) return true;
+        const bool over_budget = over_cache_budget();
         PP_HOST_WORK(if (host_work::memory_pressure) return true;)
 #ifdef ESP_PLATFORM
-        return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < minimum_free_psram_bytes ||
-               heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 512U * 1024;
+        const bool low_free_memory = heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < minimum_free_psram_bytes;
+        const auto now = std::chrono::steady_clock::now();
+        if (over_budget || low_free_memory) {
+            initial_check = false;
+            next_fragmentation_check = now;
+            return true;
+        }
+        if (initial_check && now < next_fragmentation_check) return false;
+        initial_check = false;
+        const bool fragmented = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 512U * 1024;
+        next_fragmentation_check = fragmented ? now : now + std::chrono::milliseconds(50);
+        return fragmented;
 #else
-        return false;
+        return over_budget;
 #endif
     };
     if (!pressure()) return;
@@ -199,7 +245,17 @@ void ReaderApp::Impl::reclaim_caches() {
         chapter_cache.reset(); chapter_cache_write_needed = false; ++cache_evictions;
         if (!pressure()) return;
     }
-    if (yield_counting_session()) { defer_counting(); return; }
+    if (next_bitmap && counting_session && counting_job && counting_job->request.kind == ContentJob::Kind::Pagination &&
+        counting_job->request.session == counting_session && counting_job->request.generation == counting_generation &&
+        !counting_job->done() && !counting_job->cancellation_requested()) {
+        if (!pressure()) return;
+        next_bitmap.reset();
+        ++cache_evictions;
+        if (!pressure()) return;
+    }
+    if (reclaim_counting_session()) { defer_counting(); return; }
+    if (counting_job && counting_job->request.session && counting_job->request.generation == counting_generation &&
+        counting_blocked == chapter_index) return;
     const StageTimer timer{"cache_reclaim"};
     if (!covers.empty()) { covers.clear(); ++cache_evictions; }
     bool dropped = false;
@@ -215,14 +271,15 @@ void ReaderApp::Impl::reclaim_caches() {
         }
         const auto bytes = chapter_page_bytes(chapter_pages[i]);
         reclaimed_since_check += bytes;
-        page_bytes -= bytes;
+        if (page_bytes) *page_bytes -= bytes;
         decltype(chapter_pages)::value_type().swap(chapter_pages[i]);
         counted[i] = !document.spine()[i].linear; counted_live[i] = false;
         dropped = true; ++cache_evictions;
     }
     if (dropped) {
         invalidate_counting(); release_counting(); counting_index = not_counting;
-        defer_counting(); pages_cache_pending = pages_dirty = false;
+        defer_counting(); pages_cache_pending = false;
+        counted_chapters_since_cache_write = 0;
         pages_complete = std::find(counted.begin(), counted.end(), false) == counted.end();
     }
     if (pressure() && (next_page || next_bitmap)) {
@@ -243,26 +300,32 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
     const StageTimer timer{"count_slice"};
     if (stop && stop()) return;
     const auto &spine = document.spine();
+    const bool retrying_background_work = counting_blocked == chapter_index;
     counting_blocked = not_counting;
-    if (async_content && font_identity.empty() && !pages_cache_disabled && (font_scan_turn || pages_complete)) {
+    if (async_content && font_identity.empty() && !pages_cache_disabled &&
+        (completed_font_scan_slices < font_scan_slice_limit.value_or(1U) || pages_complete || retrying_background_work)) {
         if (!counting_job) {
             if (!font_scan) font_scan = std::make_shared<FileDigest>(body_font_path());
             ContentJob::Request request;
             request.font = body_font_path(); request.kind = ContentJob::Kind::FontIdentity;
             request.font_scan = font_scan;
+            if (!font_scan_slice_limit) {
+                request.root = root;
+                request.cache_name = page_index_cache_name();
+            }
             request.generation = counting_generation;
             counting_job = std::make_unique<ContentJob>(std::move(request));
             if (!counting_job->start()) { counting_job.reset(); defer_counting(); }
-            else font_scan_turn = false;
         }
         return;
     }
-    if (async_content && !font_identity.empty() && !pages_cache_disabled && (pages_cache_pending || pages_dirty)) {
+    if (async_content && page_cache_io_due()) {
         if (counting_job) return;
 #ifdef ESP_PLATFORM
         if (!pages_cache_pending && !chapter_memory_available(2 * page_index_bytes() + 64U * 1024)) {
-            if (yield_counting_session()) return;
-            pages_cache_disabled = true; pages_cache_pending = pages_dirty = false;
+            if (reclaim_counting_session()) return;
+            pages_cache_disabled = true; pages_cache_pending = false;
+            counted_chapters_since_cache_write = 0;
             return;
         }
 #endif
@@ -274,7 +337,8 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
         else request.page_cache = PageCache{chapter_pages, counted};
         counting_job = std::make_unique<ContentJob>(std::move(request));
         if (!counting_job->start()) {
-            counting_job.reset(); pages_cache_disabled = true; pages_cache_pending = pages_dirty = false;
+            counting_job.reset(); pages_cache_disabled = true; pages_cache_pending = false;
+            counted_chapters_since_cache_write = 0;
         }
         return;
     }
@@ -291,28 +355,35 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
     }
     if (async_content) {
         if (counting_job) return;
-        font_scan_turn = true;
         const bool part_loaded = counting_session && counting_session->loaded &&
             counting_session->chapter_index == counting_index && counting_session->part == counting_part;
         if (!part_loaded) {
             release_counting();
-            if (!counting_memory(spine[counting_index].bytes)) { counting_session.reset(); defer_counting(); return; }
+            const auto bytes = spine[counting_index].bytes;
+            if (!counting_memory(bytes) && (!reclaim_counting_session() || !counting_memory(bytes))) {
+                defer_counting();
+                return;
+            }
         }
         ContentJob::Request request;
         request.root = root; request.path = root + "/" + book_path;
         request.font = body_font_path();
-        request.identity = document.metadata(); request.layout = reading_layout(settings);
+        request.pagination_identity = document.metadata_snapshot();
+        request.layout = reading_layout(settings);
         request.book_index = verified_reader_index();
         request.generation = counting_generation; request.chapter = counting_index;
         request.part = counting_part; request.offset = counting_offset;
-        if (!counting_session) counting_session = std::make_shared<PaginationSession>();
+        if (!counting_session) {
+            counting_session = std::make_shared<PaginationSession>();
+            counting_session->allow_metric_cache = allow_pagination_metric_cache;
+        }
         request.session = counting_session;
         counting_job = std::make_unique<ContentJob>(std::move(request));
         if (!counting_job->start()) { counting_job.reset(); defer_counting(); }
         return;
     }
     const bool in_place = counting_index == chapter_index && counting_part == chapter.part &&
-                          chapter.resource == spine[counting_index].resource;
+                          chapter.resource == spine[counting_index].resource && !chapter.author_body_hidden;
     if (in_place) release_counting();
     else if (!counting_loaded || counting_chapter.part != counting_part ||
              counting_chapter.resource != spine[counting_index].resource) {
@@ -323,7 +394,8 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
         }
         std::string detail;
         const StageTimer load_timer{"chapter_counting"};
-        if (load_content(store, document, counting_index, counting_chapter, detail, reading_detail() == ChapterLoad::Original ? ChapterLoad::Original : ChapterLoad::Layout, counting_part, stop)) {
+        const auto load_detail = reading_detail() == ChapterLoad::Original ? ChapterLoad::OriginalLayout : ChapterLoad::Layout;
+        if (load_content(store, document, counting_index, counting_chapter, detail, load_detail, counting_part, stop)) {
             bool stable;
             counting_fonts = prepare_embedded_fonts(store, document, counting_chapter, stable, stop);
             if (stop && stop()) return;
@@ -333,10 +405,7 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
             return;
         else if (memory_error(detail))
             defer_counting();
-        else if (detail.find("limit") != std::string::npos) {
-            chapter_pages[counting_index].assign(1, {});
-            finish_counting();
-        } else
+        else
             pages_failed = true;
         return;
     }
@@ -540,7 +609,7 @@ bool ReaderApp::Impl::show_page(std::size_t start, bool reverse_page_effect, Pag
             clear_page_history();
         }
         if (chapter.author_style_fallback) {
-            if (!pages_failed) { reset_pages(); pages_failed = true; }
+            if (!chapter.author_body_hidden && !pages_failed) { reset_pages(); pages_failed = true; }
             message = tr("原书样式不可用，本段使用基本排版");
         }
         start = restore_readable_offset(chapter, start);

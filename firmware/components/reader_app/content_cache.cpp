@@ -361,7 +361,7 @@ bool load_content(const FileStore& store, EpubDocument& doc, std::size_t index, 
     if (deferred) *deferred = {};
     release(chapter); error.clear();
     if (stop && stop()) { error = kChapterCancelled; return false; }
-    const bool original = detail == ChapterLoad::Original;
+    const bool original = detail == ChapterLoad::Original || detail == ChapterLoad::OriginalLayout;
     if (!cache_checked && detail != ChapterLoad::Mapping && load(store, doc, index, part, chapter, stop, deferred, original)) {
         if (stop && stop()) { release(chapter); if (deferred) *deferred = {}; error = kChapterCancelled; return false; }
         if (detail == ChapterLoad::Layout) for (auto& run : chapter.runs) { run.source.resource.clear(); run.source.node.clear(); }
@@ -369,7 +369,7 @@ bool load_content(const FileStore& store, EpubDocument& doc, std::size_t index, 
     }
     if (original) {
         const auto loaded = doc.load_chapter(index, chapter, error, detail, part, stop, {}, sequential);
-        if (loaded && deferred) *deferred = prepare(doc, index, chapter, stop, true);
+        if (loaded && deferred && detail == ChapterLoad::Original) *deferred = prepare(doc, index, chapter, stop, true);
         return loaded;
     }
     const bool loaded = doc.load_chapter(index, chapter, error, detail, part, stop, [&](const Chapter& completed) {

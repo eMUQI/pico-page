@@ -63,6 +63,7 @@ struct Frame {
     bool changed_pixels_only = false;
     bool reverse_page_effect = false;
     PageTurnOrigin page_turn_origin = PageTurnOrigin::Middle;
+    bool preserves_input_targets = false;
 };
 struct FrameResult {
     Frame frame;

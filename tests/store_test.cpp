@@ -651,6 +651,41 @@ int main() {
         reader.reset();
         assert(store.save_cache("lockscreens/current", cache_payload, "PPLOCK4\nA", "digest") == StoreStatus::Ok);
     }
+    {
+        constexpr auto block_bytes = CacheReader::BlockChecksums::block_bytes;
+        constexpr std::string_view tail = "end of cache";
+        constexpr std::uint32_t expected = 0xb5912f95U;
+        const std::string cache_name = "epub-fonts-v1/verified-blocks";
+        std::string payload(block_bytes, 'a');
+        payload.append(tail);
+        assert(store.save_cache(cache_name, payload) == StoreStatus::Ok);
+        std::unique_ptr<CacheReader> reader;
+        assert(store.open_cache(cache_name, payload.size(), reader) == StoreStatus::Ok);
+        CacheReader::BlockChecksums proof;
+        std::string block(block_bytes, '\0');
+        assert(!reader->read_verified_block(0, block.data(), proof));
+        assert(reader->matches_crc32(expected, {}, &proof) && proof.valid());
+        assert(!reader->matches_crc32(expected ^ 1U, {}, &proof) && !proof.valid());
+        assert(reader->matches_crc32(expected, {}, &proof) && proof.valid());
+        unsigned stop_checks = 0;
+        assert(!reader->matches_crc32(expected, [&] { return ++stop_checks == 2; }, &proof) && !proof.valid());
+        assert(reader->matches_crc32(expected, {}, &proof) && proof.valid());
+        assert(reader->read_verified_block(0, block.data(), proof) && block == payload.substr(0, block_bytes));
+        assert(reader->read_verified_block(1, block.data(), proof) && std::string_view(block).substr(0, tail.size()) == tail);
+        assert(!reader->read_verified_block(2, block.data(), proof));
+
+        payload[block_bytes] ^= 1;
+        assert(store.save_cache(cache_name, payload) == StoreStatus::Ok);
+        assert(reader->read_verified_block(1, block.data(), proof) && std::string_view(block).substr(0, tail.size()) == tail);
+        assert(store.open_cache(cache_name, payload.size(), reader) == StoreStatus::Ok);
+        assert(reader->read_verified_block(0, block.data(), proof));
+        assert(!reader->read_verified_block(1, block.data(), proof));
+
+        payload.pop_back();
+        assert(store.save_cache(cache_name, payload) == StoreStatus::Ok);
+        assert(store.open_cache(cache_name, payload.size(), reader) == StoreStatus::Ok);
+        assert(!reader->read_verified_block(0, block.data(), proof));
+    }
     fs::create_directory(lock_cache.string() + ".tmp");
     assert(store.save_cache("lockscreens/current", "replacement", "prefix", "suffix") == StoreStatus::IoError);
     assert(get(lock_cache) == cache_contents);

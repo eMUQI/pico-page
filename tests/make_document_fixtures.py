@@ -59,6 +59,43 @@ def generate(directory: Path) -> None:
             (directory / (encoding + "-" + name + ".txt")).write_bytes(data)
     (directory / "gb18030.txt").write_bytes(("甲" * 24575 + "😀\ue587" + "乙" * 500 + "\r\n末尾").encode("gb18030"))
     write_fixture(directory / "valid.epub")
+    pagination = fixture_entries()
+    pagination_items = {
+        "blank": "<html><body>\n<div><p> \t</p></div>\n</body></html>",
+        "hidden": ('<html><head><style>nav { display: none; }</style></head>'
+                   '<body><nav><ol><li><a href="chapter1.xhtml">导航</a></li></ol></nav></body></html>'),
+        "unsupported": '<html><body><iframe src="chapter1.xhtml"/></body></html>',
+        "invalid": "<html><body><div></body></html>",
+        "unavailable": "<html><head>" + "<style>p {display:none}</style>" * 49 +
+                       "</head><body><p>内容仍在</p></body></html>",
+        "missing-style": ('<html><head><link rel="stylesheet" href="missing.css"/>'
+                          '<link rel="stylesheet" href="pagination-other.css"/>'
+                          '<link rel="stylesheet" href="pagination-present.css"/></head>'
+                          '<body><p id="target">甲</p><p id="target">乙</p></body></html>'),
+        "reverse-style": ('<html><head><link rel="stylesheet" href="pagination-present.css"/>'
+                          '<link rel="stylesheet" href="pagination-other.css"/></head>'
+                          '<body><p id="target">反向</p></body></html>'),
+        "inline-style": ('<html><head><link rel="stylesheet" href="pagination-present.css"/>'
+                         '<link rel="stylesheet" href="pagination-other.css"/>'
+                         '<style>#target {font-size: 41px;}</style></head>'
+                         '<body><p id="target">内联</p></body></html>'),
+        "image": '<html><body><img src="missing.png" alt="插图"/></body></html>',
+    }
+    pagination["EPUB/package.opf"] = pagination["EPUB/package.opf"].replace(
+        "</manifest>", "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
+                             for name in pagination_items) +
+        '<item id="pagination-css" href="pagination-present.css" media-type="text/css"/>'
+        '<item id="pagination-other-css" href="pagination-other.css" media-type="text/css"/>'
+        '<item id="pagination-font" href="pagination.ttf" media-type="font/ttf"/></manifest>').replace(
+        "</spine>", "".join(f'<itemref idref="{name}"/>' for name in pagination_items) + "</spine>")
+    for name, content in pagination_items.items():
+        pagination[f"EPUB/{name}.xhtml"] = content
+    pagination["EPUB/pagination-present.css"] = ("#target {font-size: 29px; font-family: Pagination;}"
+                                                 "@font-face {font-family: Pagination; src: url(pagination.ttf);}")
+    pagination["EPUB/pagination-other.css"] = "#target {font-size: 25px;}"
+    pagination["EPUB/pagination.ttf"] = (Path(__file__).resolve().parents[1] /
+        "firmware/components/reader_graphics/fonts/PicoPageWelcome.ttf").read_bytes()
+    write_fixture(directory / "pagination-empty-body.epub", pagination)
     without_navigation = fixture_entries()
     del without_navigation["EPUB/nav.xhtml"]
     without_navigation["EPUB/package.opf"] = without_navigation["EPUB/package.opf"].replace(
@@ -342,6 +379,9 @@ def generate(directory: Path) -> None:
         "</manifest>", '<item id="embedded-font" href="Fonts/welcome.ttf" media-type="font/ttf"/>'
         '<item id="other-font" href="Fonts/other.otf" media-type="font/otf"/></manifest>')
     write_fixture(directory / "font-layout.epub", font_layout)
+    font_reuse = dict(font_layout)
+    font_reuse["EPUB/chapter2.xhtml"] = font_layout["EPUB/chapter1.xhtml"]
+    write_fixture(directory / "font-reuse.epub", font_reuse)
     sibling_styles = dict(entries)
     sibling_styles["EPUB/chapter1.xhtml"] = '''<html xmlns="http://www.w3.org/1999/xhtml">
 <head><link rel="stylesheet" href="book.css"/></head><body>

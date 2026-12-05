@@ -159,6 +159,8 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
                     [](const TextRun& item, std::size_t offset) { return item.end <= offset; });
             };
             auto run = run_at(cursor);
+            const css::ComputedStyle* cached_style = nullptr;
+            graphics::GlyphStyle cached_glyph_style{};
             const bool english_prose = block->kind == BlockKind::Paragraph &&
                 (style.language == css::TextLanguage::EnglishUS || style.language == css::TextLanguage::EnglishGB);
             const auto alignment = english_prose && !style.align_declared ?
@@ -168,15 +170,18 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
                 alignment, [&](std::size_t i) {
                     if (run == source.runs.end() || i >= run->end || i < run->begin) run = run_at(i);
                     const auto& selected = run != source.runs.end() && run->begin <= i ? source.style(run->style) : style;
+                    if (cached_style == &selected) return cached_glyph_style;
                     const auto english = selected.language == css::TextLanguage::EnglishGB ? graphics::EnglishHyphenation::Gb :
                         selected.language == css::TextLanguage::EnglishUS ? graphics::EnglishHyphenation::Us : graphics::EnglishHyphenation::None;
                     const auto hyphens = selected.hyphens == css::Hyphens::Auto ? graphics::Hyphenation::Auto :
                         selected.hyphens == css::Hyphens::None ? graphics::Hyphenation::None : graphics::Hyphenation::Manual;
-                    return graphics::GlyphStyle{
+                    cached_glyph_style = {
                         css_pixels(selected.font_px, scale, 8, maximum_font),
                         css_pixels(selected.line_height_px, scale, 1, 320),
                         selected.bold, selected.italic, selected.underline,
                         selected.hidden, selected.display == css::Display::None, selected.font_families, hyphens, english};
+                    cached_style = &selected;
+                    return cached_glyph_style;
                 }};
             auto section = graphics::layout_page(font, std::u32string_view(source.text).substr(0, block->end),
                                                  cursor, part, collect, stop, &format, fonts);
@@ -321,8 +326,9 @@ graphics::Page plan_content(graphics::Font& font, const Chapter& source, std::si
         spread_bottom_slack(page, spec);
     return page;
 }
-graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocument& document, const Chapter& chapter,
-    bool& stable, const std::function<bool()>& stop) {
+namespace {
+graphics::AuthorFonts prepare_embedded_fonts_with_cache(const FileStore& store, EpubDocument& document, const Chapter& chapter,
+    bool& stable, const std::function<bool()>& stop, PaginationFontCache* pagination_cache) {
     stable = true;
     if (chapter.author_fonts.empty()) return {};
     const StageTimer timer{"epub_font_prepare", 0};
@@ -334,13 +340,53 @@ graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocumen
     }
     if (!used) return {};
     if (!chapter_memory_available(128U * 1024)) { stable = false; return {}; }
+    using BlockChecksums = CacheReader::BlockChecksums;
     struct Input {
+        using Window = std::array<char, BlockChecksums::block_bytes>;
+        explicit Input(const FileStore& file_store, bool verify_blocks)
+            : store(file_store), window(verify_blocks ? new (std::nothrow) Window : nullptr) {}
+
+        bool read(const std::string& name, std::size_t size, std::size_t face_slot, const BlockChecksums* checksums,
+                  std::size_t offset, char* bytes, std::size_t count) {
+            if (slot != face_slot) {
+                slot = face_slot;
+                reader.reset();
+                window_block.reset();
+            }
+            const auto open = [&] {
+                if (reader) return true;
+                if (store.open_cache(name, size, reader) == StoreStatus::Ok && reader->size() == size) return true;
+                reader.reset();
+                return false;
+            };
+            if (!checksums) return open() && reader->read_at(offset, bytes, count);
+            if (offset > size || count > size - offset) return false;
+            while (count) {
+                const auto index = offset / BlockChecksums::block_bytes;
+                const auto within = offset % BlockChecksums::block_bytes;
+                if (window_block != index) {
+                    window_block.reset();
+                    if (!open() || !reader->read_verified_block(index, window->data(), *checksums)) return false;
+                    window_block = index;
+                }
+                const auto length = std::min(count, BlockChecksums::block_bytes - within);
+                std::memcpy(bytes, window->data() + within, length);
+                offset += length;
+                bytes += length;
+                count -= length;
+            }
+            return true;
+        }
+
         FileStore store;
         std::unique_ptr<CacheReader> reader;
+        std::unique_ptr<Window> window;
+        std::optional<std::size_t> window_block;
         std::size_t slot = 0;
         bool failed = false;
     };
-    auto source = std::make_shared<Input>(Input{store, {}});
+    auto source = std::make_shared<Input>(store, pagination_cache != nullptr);
+    const bool use_block_checksums = pagination_cache && source->window;
     graphics::AuthorFonts fonts;
     fonts.faces.resize(chapter.author_fonts.size());
     fonts.close_input = [source] { source->reader.reset(); };
@@ -352,8 +398,19 @@ graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocumen
         const auto name = "epub-fonts-v1/" + document.metadata().book_id + "-" + md5_hex(font.resource);
         auto& reader = source->reader;
         reader.reset();
+        BlockChecksums verified_blocks;
+        std::shared_ptr<const BlockChecksums> checksums;
+        if (use_block_checksums) {
+            const auto& entries = pagination_cache->entries;
+            const auto found = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
+                return entry.checksums && entry.font.bytes == font.bytes && entry.font.crc32 == font.crc32 &&
+                    entry.font.resource == font.resource;
+            });
+            if (found != entries.end()) checksums = found->checksums;
+        }
         if (store.open_cache(name, font.bytes, reader) == StoreStatus::Ok &&
-            reader->size() == font.bytes && reader->matches_crc32(font.crc32, stop)) {
+            reader->size() == font.bytes && (checksums || reader->matches_crc32(font.crc32, stop,
+                use_block_checksums ? &verified_blocks : nullptr))) {
             ++hits;
         } else {
             reader.reset();
@@ -366,23 +423,31 @@ graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocumen
                 stable = false;
                 continue;
             }
+            if (use_block_checksums && !checksums && !reader->matches_crc32(font.crc32, stop, &verified_blocks)) {
+                stable = false;
+                continue;
+            }
+        }
+        if (verified_blocks.valid()) {
+            checksums = std::make_shared<const BlockChecksums>(std::move(verified_blocks));
+            auto& entries = pagination_cache->entries;
+            for (std::size_t n = 0; n < entries.size(); ++n) {
+                const auto index = (pagination_cache->next_entry + n) % entries.size();
+                if (entries[index].checksums.use_count() > 1) continue;
+                entries[index] = {font, checksums};
+                pagination_cache->next_entry = (index + 1) % entries.size();
+                break;
+            }
         }
         auto face = std::unique_ptr<graphics::Font>(new (std::nothrow) graphics::Font(64U * 1024, 512));
         source->slot = i;
+        source->window_block.reset();
         source->failed = false;
-        if (!face || !face->open_stream(font.bytes, [source, i, name, size = font.bytes](std::size_t offset, char* data, std::size_t count) {
-                auto& stream = source->reader;
-                if (!stream || source->slot != i) {
-                    stream.reset();
-                    if (source->store.open_cache(name, size, stream) != StoreStatus::Ok || stream->size() != size) {
-                        stream.reset();
-                        source->failed = true;
-                        return false;
-                    }
-                    source->slot = i;
-                }
-                const auto read = stream->read_at(offset, data, count);
+        if (!face || !face->open_stream(font.bytes, [source, i, name, size = font.bytes, checksums, pagination_cache]
+            (std::size_t offset, char* data, std::size_t count) {
+                const auto read = source->read(name, size, i, checksums.get(), offset, data, count);
                 source->failed |= !read;
+                if (!read && pagination_cache) pagination_cache->read_failed = true;
                 return read;
             })) {
             stable &= face && !source->failed && face->error().find("memory") == std::string::npos &&
@@ -405,6 +470,12 @@ graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocumen
 #endif
     fonts.release_io();
     return fonts;
+}
+}
+
+graphics::AuthorFonts prepare_embedded_fonts(const FileStore& store, EpubDocument& document, const Chapter& chapter,
+    bool& stable, const std::function<bool()>& stop) {
+    return prepare_embedded_fonts_with_cache(store, document, chapter, stable, stop, nullptr);
 }
 
 ContentJob::ContentJob(Request value) : request(std::move(value)) {}
@@ -608,23 +679,38 @@ void ContentJob::run() {
     }
     if (request.kind == Kind::PageCacheRead || request.kind == Kind::PageCacheWrite) {
         FileStore store(request.root);
-        if (request.kind == Kind::PageCacheRead) {
+        const bool reading = request.kind == Kind::PageCacheRead;
+        if (reading) {
             result.page_cache = read_page_cache(store, request.cache_name, request.cache_header, request.page_linear, stop);
-        } else if (request.page_cache) {
-            result.cache_finished = write_page_cache(store, request.cache_name, request.cache_header,
-                                                     request.page_cache->pages, request.page_cache->counted, stop);
+            result.cache_finished = !stop();
+        } else {
+            result.cache_finished = request.page_cache && write_page_cache(store, request.cache_name, request.cache_header,
+                request.page_cache->pages, request.page_cache->counted, stop);
+            if (!result.cache_finished) {
+                if (stop()) result.failure_kind = ContentFailureKind::Cancelled;
+                else result.error = "Page index cache write failed";
+            }
         }
 #if defined(ESP_PLATFORM) && defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
-        ESP_LOGI("page_index_cache", "read=%d hit=%d write=%d original=%d", request.kind == Kind::PageCacheRead,
-            result.page_cache.has_value(), result.cache_finished, request.cache_name.rfind("pages-original/", 0) == 0);
+        ESP_LOGI("page_index_cache", "read=%d hit=%d write=%d original=%d", reading,
+            result.page_cache.has_value(), !reading && result.cache_finished, request.cache_name.rfind("pages-original/", 0) == 0);
 #endif
-        result.cache_finished = !stop();
         return;
     }
     if (request.kind == ContentJob::Kind::FontIdentity) {
+        if (!request.cache_name.empty()) {
+            std::unique_ptr<CacheReader> reader;
+            std::array<char, sizeof(kPageIndexSignature) - 1> signature;
+            result.page_index_candidate =
+                FileStore(request.root).open_cache(request.cache_name, 2 * kPageIndexBytes, reader) == StoreStatus::Ok &&
+                reader->read(signature.data(), signature.size()) &&
+                std::memcmp(signature.data(), kPageIndexSignature, signature.size()) == 0;
+        }
         if (request.font_scan && request.font_scan->step(64U * 1024, stop)) {
             result.font_identity = request.font_scan->digest();
             if (result.font_identity.empty()) result.error = "Font identity read failed";
+        } else if (stop()) {
+            result.failure_kind = ContentFailureKind::Cancelled;
         }
         return;
     }
@@ -639,37 +725,61 @@ void ContentJob::run() {
     if (request.kind == Kind::Open || request.kind == Kind::Inspect) { open_book(); return; }
     if (request.kind == Kind::Image || request.kind == Kind::ImageViewer) { render_image(); return; }
     const auto session = request.session ? request.session : std::make_shared<PaginationSession>();
+    const auto& identity = request.pagination_identity ? *request.pagination_identity : request.identity;
     auto& document = session->document;
     auto& font = session->font;
     auto& source = session->chapter;
-    if (session->path != request.path) {
+    if (session->path != request.path || (session->opened && document.metadata().book_id != identity.book_id)) {
         release(source);
+        session->author_fonts.clear();
+        session->font_cache = {};
         session->opened = session->loaded = false; session->path = request.path;
     }
     if (session->font_path != request.font) { session->font_opened = false; session->font_path = request.font; }
     if (!session->opened) {
-        session->opened = document.open_verified(request.path, request.identity, result.error, stop, request.book_index);
+        session->opened = document.open_verified(request.path, identity, result.error, stop, request.book_index);
         if (!session->opened) {
             if (stop()) result.error.clear();
             return;
         }
+        if (request.layout.original_epub) document.enable_pagination_style_cache();
     }
     if (stop()) return;
     if (!session->font_opened) {
         session->font_opened = request.font.empty() ? font.open_fallback() : font.open(request.font);
         if (!session->font_opened) { result.error = font.error(); return; }
+        session->metrics_cached = session->allow_metric_cache && font.cache_horizontal_metrics(chapter_memory_available, stop);
     }
     if (stop()) return;
+    const auto retry_font_read = [&] {
+        const auto part = std::make_pair(request.chapter, request.part);
+        const bool retried = session->font_cache.retried_part == part;
+        const bool cancelled = stop();
+        session->author_fonts.clear();
+        session->font_cache = {};
+        if (retried || !cancelled) session->font_cache.retried_part = part;
+        session->loaded = false;
+        result.starts.clear();
+        result.offset = request.offset;
+        if (retried && !cancelled) result.error = "Embedded fonts temporarily unavailable for page counting";
+    };
     if (!session->loaded || session->chapter_index != request.chapter || session->part != request.part) {
         release(source);
         session->author_fonts.clear();
         session->loaded = false;
-        if (!load_content(FileStore(request.root), document, request.chapter, source, result.error, request.layout.original_epub ? ChapterLoad::Original : ChapterLoad::Layout, request.part, stop)) {
+        if (!load_content(FileStore(request.root), document, request.chapter, source, result.error,
+                          request.layout.original_epub ? ChapterLoad::OriginalLayout : ChapterLoad::Layout, request.part, stop)) {
             if (result.error == kChapterCancelled) result.error.clear();
             return;
         }
-        if (source.author_style_fallback) { result.error = "Original layout unavailable for page counting"; return; }
-        session->author_fonts = prepare_embedded_fonts(FileStore(request.root), document, source, result.author_fonts_stable, stop);
+        if (source.author_style_fallback) {
+            result.pagination_style_unavailable = true;
+            result.error = "Original layout unavailable for page counting";
+            return;
+        }
+        session->author_fonts = prepare_embedded_fonts_with_cache(FileStore(request.root), document, source,
+            result.author_fonts_stable, stop, &session->font_cache);
+        if (session->font_cache.read_failed) { retry_font_read(); return; }
         if (stop()) return;
         if (!result.author_fonts_stable) { result.error = "Embedded fonts temporarily unavailable for page counting"; return; }
         session->loaded = true; session->chapter_index = request.chapter; session->part = request.part;
@@ -677,9 +787,11 @@ void ContentJob::run() {
     while (!stop()) {
         const auto start = readable_offset(source, result.offset, request.layout.original_epub);
         if (start >= source.text.size()) {
+            session->font_cache.retried_part.reset();
             result.part_done = true; result.last_part = source.last_part; return;
         }
         const auto page = plan_content(font, source, start, request.layout, false, stop, &session->author_fonts);
+        if (session->font_cache.read_failed) { retry_font_read(); return; }
         if (page.error == "Layout cancelled") return;
         if (!page.error.empty() || page.end <= page.start) {
             result.error = page.error.empty() ? "Pagination made no progress" : page.error; return;

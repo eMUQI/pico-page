@@ -26,6 +26,7 @@ static void same_reading_part(const Chapter& a, const Chapter& b) {
     assert(a.split_node == b.split_node && a.plain_dom == b.plain_dom && a.long_source_node == b.long_source_node);
     assert(a.text == b.text && a.css_sources == b.css_sources && a.warnings == b.warnings);
     assert(a.author_style_fallback == b.author_style_fallback && a.author_styles == b.author_styles);
+    assert(a.author_body_hidden == b.author_body_hidden);
     assert(a.author_fonts.size() == b.author_fonts.size());
     for (std::size_t i = 0; i < a.author_fonts.size(); ++i) {
         const auto& x = a.author_fonts[i]; const auto& y = b.author_fonts[i];
@@ -164,11 +165,18 @@ int main(int argc, char** argv) {
             assert(fragment_book.load_chapter(0, second_part, error, ChapterLoad::Reading, 1, {}, {}, true));
             assert(second_part.last_part && second_part.fragments.size() == 1 && second_part.fragments[0].id == "z");
             assert(second_part.text[second_part.fragments[0].offset] == U'丙');
+            Chapter duplicate;
+            std::uint32_t offset = 0;
+            assert(fragment_book.find_chapter_part(0, duplicate, error, ChapterLoad::Reading,
+                [&](const Chapter& part) { return part.fragment_offset("z", offset); }));
+            assert(duplicate.part == 0 && duplicate.text[offset] == U'甲');
             for (const bool sequential : {false, true}) {
-                Chapter duplicate;
-                assert(!fragment_book.load_chapter(1, duplicate, error, ChapterLoad::Reading, 0, {}, {}, sequential));
-                assert(error.rfind("Duplicate XHTML fragment id", 0) == 0 && duplicate.fragments.empty());
+                assert(fragment_book.load_chapter(1, duplicate, error, ChapterLoad::Reading, 0, {}, {}, sequential));
+                assert(duplicate.fragments.size() == 2048 && duplicate.text.find(U"重复") != std::u32string::npos);
+                assert(duplicate.fragment_offset("target1024", offset) && duplicate.text[offset] == U'甲');
             }
+            assert(!fragment_book.load_chapter(1, duplicate, error, ChapterLoad::Mapping));
+            assert(error.rfind("Duplicate XHTML fragment id", 0) == 0 && duplicate.fragments.empty());
             assert(fragment_index_available == (fragment_index_denials == 0));
             set_chapter_memory_probe(nullptr);
         }
@@ -644,6 +652,83 @@ int main(int argc, char** argv) {
         assert(unresolved.open(entity_path, error));
         assert(!unresolved.load_chapter(0, first, error) && first.text.empty());
         const auto fixture_dir = styled_path.substr(0, styled_path.find_last_of('/') + 1);
+        EpubDocument pagination;
+        assert(pagination.open(fixture_dir + "pagination-empty-body.epub", error));
+        const auto spine_for = [&](const char* resource) {
+            std::size_t index = 0;
+            assert(pagination.chapter_index_for(resource, index));
+            return index;
+        };
+        const auto empty = spine_for("EPUB/blank.xhtml");
+        const auto hidden = spine_for("EPUB/hidden.xhtml");
+        Chapter counted;
+        assert(!pagination.load_chapter(empty, counted, error, ChapterLoad::Reading));
+        assert(!pagination.load_chapter(empty, counted, error, ChapterLoad::Original));
+        assert(pagination.load_chapter(empty, counted, error, ChapterLoad::Layout));
+        assert(counted.text.empty() && counted.runs.empty() && counted.last_part);
+        assert(pagination.load_chapter(hidden, counted, error, ChapterLoad::Layout) && !counted.runs.empty());
+        for (const bool sequential : {false, true}) {
+            assert(pagination.load_chapter(empty, counted, error, ChapterLoad::OriginalLayout, 0, {}, {}, sequential));
+            assert(counted.text.empty() && counted.runs.empty() && counted.last_part && !counted.author_style_fallback);
+            assert(pagination.load_chapter(hidden, counted, error, ChapterLoad::Original, 0, {}, {}, sequential));
+            assert(counted.author_style_fallback && counted.author_body_hidden);
+            assert(pagination.load_chapter(hidden, counted, error, ChapterLoad::OriginalLayout, 0, {}, {}, sequential));
+            assert(counted.author_body_hidden && !counted.author_style_fallback && !counted.runs.empty());
+            assert(std::all_of(counted.runs.begin(), counted.runs.end(), [&](const auto& run) {
+                return counted.style(run.style).display == document::css::Display::None;
+            }));
+        }
+        for (const auto detail : {ChapterLoad::Layout, ChapterLoad::OriginalLayout}) {
+            assert(!pagination.load_chapter(spine_for("EPUB/unsupported.xhtml"), counted, error, detail));
+            assert(!pagination.load_chapter(spine_for("EPUB/invalid.xhtml"), counted, error, detail));
+            unsigned checks = 0;
+            assert(!pagination.load_chapter(empty, counted, error, detail, 0, [&] { return ++checks >= 3; }));
+            assert(error == kChapterCancelled && counted.text.empty());
+        }
+        assert(pagination.load_chapter(spine_for("EPUB/unavailable.xhtml"), counted, error, ChapterLoad::OriginalLayout));
+        assert(counted.author_style_fallback && !counted.author_body_hidden && !counted.text.empty());
+        const auto missing_style = spine_for("EPUB/missing-style.xhtml");
+        for (const auto detail : {ChapterLoad::Original, ChapterLoad::OriginalLayout}) {
+            for (const bool sequential : {false, true}) {
+                assert(pagination.load_chapter(missing_style, counted, error, detail, 0, {}, {}, sequential));
+                assert(!counted.author_style_fallback && counted.text == U"甲\n乙");
+                assert(counted.fragments.size() == 1 && counted.fragments[0].id == "target" && counted.fragments[0].offset == 0);
+                assert(!counted.runs.empty() && std::all_of(counted.runs.begin(), counted.runs.end(), [&](const auto& run) {
+                    return counted.style(run.style).font_px == 29;
+                }));
+                if (detail == ChapterLoad::Original) {
+                    Anchor source;
+                    assert(counted.anchor_at(2, source) && source.node == "/html[1]/body[1]/p[2]/text()[1]" && source.offset == 0);
+                }
+            }
+        }
+        pagination.enable_pagination_style_cache();
+        const auto before_styles = pagination.read_stats().source_read_bytes;
+        Chapter uncached;
+        assert(pagination.load_chapter(missing_style, uncached, error, ChapterLoad::OriginalLayout));
+        const auto cached_at = pagination.read_stats().source_read_bytes;
+        assert(!uncached.author_style_fallback && uncached.author_fonts.size() == 1);
+        assert(pagination.load_chapter(missing_style, counted, error, ChapterLoad::OriginalLayout));
+        same_reading_part(uncached, counted);
+        assert(pagination.read_stats().source_read_bytes - cached_at < cached_at - before_styles);
+        assert(!pagination.load_chapter(missing_style, counted, error, ChapterLoad::OriginalLayout, 0, [] { return true; }));
+        assert(error == kChapterCancelled && counted.text.empty());
+        const auto after_cancel = pagination.read_stats().source_read_bytes;
+        assert(pagination.load_chapter(missing_style, counted, error, ChapterLoad::OriginalLayout));
+        same_reading_part(uncached, counted);
+        assert(pagination.read_stats().source_read_bytes - after_cancel == cached_at - before_styles);
+        for (const auto& [resource, font_px] : {std::pair{"EPUB/reverse-style.xhtml", 25},
+                std::pair{"EPUB/inline-style.xhtml", 41}, std::pair{"EPUB/reverse-style.xhtml", 25}}) {
+            assert(pagination.load_chapter(spine_for(resource), counted, error, ChapterLoad::OriginalLayout));
+            assert(!counted.author_style_fallback && !counted.runs.empty() &&
+                   counted.style(counted.runs.front().style).font_px == font_px);
+        }
+        set_chapter_memory_probe([](std::size_t bytes) { return bytes <= 160 * 1024; });
+        assert(pagination.load_chapter(spine_for("EPUB/reverse-style.xhtml"), counted, error, ChapterLoad::OriginalLayout));
+        assert(counted.author_style_fallback && !counted.text.empty());
+        set_chapter_memory_probe(nullptr);
+        assert(pagination.load_chapter(spine_for("EPUB/image.xhtml"), counted, error, ChapterLoad::OriginalLayout));
+        assert(!counted.author_style_fallback && !counted.author_body_hidden && counted.images.size() == 1);
         EpubDocument font_layout;
         assert(font_layout.open(fixture_dir + "font-layout.epub", error));
         assert(font_layout.load_chapter(0, original, error, ChapterLoad::Original));

@@ -1017,8 +1017,7 @@ const char *ReaderApp::background_state() const {
     if ((!impl_->pages_cache_disabled && impl_->pages_complete && impl_->font_identity.empty()) ||
         (impl_->counting_job && impl_->counting_job->request.kind == ContentJob::Kind::FontIdentity))
         return "font-identity";
-    if (!impl_->pages_cache_disabled && !impl_->font_identity.empty() &&
-        (impl_->pages_cache_pending || impl_->pages_dirty)) return "page-cache";
+    if (impl_->page_cache_io_due()) return "page-cache";
     if (!impl_->has_book() || impl_->pages_complete) return "idle";
     if (impl_->pages_failed) return "failed";
     return "counting";
@@ -1092,6 +1091,7 @@ void ReaderApp::poll_background(bool cancel) {
         impl_->view == View::Reading && !impl_->image_viewing && !impl_->display.busy() &&
         impl_->has_book() && impl_->card_available && !impl_->usb_prepared && !impl_->page.images.empty())
         impl_->begin_image(impl_->page.start, impl_->page, false, true);
+    if (!cancel) impl_->refresh_pagination_footer();
 }
 void ReaderApp::background_step(const std::function<bool()>& stop) {
     if (impl_->view == View::PowerOff) return;

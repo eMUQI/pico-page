@@ -78,6 +78,8 @@ struct Font::FileStream {
     FT_StreamRec record{};
     int fd = -1;
     off_t file_offset = 0;
+    std::unique_ptr<unsigned char, decltype(&std::free)> horizontal_metrics{nullptr, &std::free};
+    unsigned long metrics_offset = 0, metrics_length = 0;
     std::array<Window, 4> windows;
     std::size_t next_window = 0;
 
@@ -119,6 +121,11 @@ struct Font::FileStream {
     unsigned long read(unsigned long offset, unsigned char* buffer, unsigned long count) {
         if (offset >= record.size) return 0;
         count = std::min(count, record.size - offset);
+        if (horizontal_metrics && offset >= metrics_offset && offset - metrics_offset < metrics_length &&
+            count <= metrics_length - (offset - metrics_offset)) {
+            std::memcpy(buffer, horizontal_metrics.get() + (offset - metrics_offset), count);
+            return count;
+        }
         if (count > window_bytes) return read_file(offset, buffer, count);
 
         unsigned long filled = 0;
@@ -396,9 +403,69 @@ const char* Font::fallback_identity() { return kFallbackIdentity; }
 
 bool Font::open_fallback() { return open_memory(kFallbackFont, kFallbackFontSize); }
 
+bool Font::cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop) {
+    auto face = static_cast<FT_Face>(face_);
+    if (!memory_available || !file_stream_ || !face || face->stream != &file_stream_->record) return false;
+    auto& stream = *file_stream_;
+    if (stream.horizontal_metrics) return true;
+    std::array<unsigned char, 12> header;
+    if ((stop && stop()) || face->num_faces != 1 || FT_HAS_MULTIPLE_MASTERS(face) ||
+        stream.read(0, header.data(), header.size()) != header.size()) return false;
+    const auto read_be32 = [](const unsigned char* bytes) -> std::uint32_t {
+        return (std::uint32_t{bytes[0]} << 24) | (std::uint32_t{bytes[1]} << 16) |
+               (std::uint32_t{bytes[2]} << 8) | bytes[3];
+    };
+    const auto signature = read_be32(header.data());
+    if (signature != 0x00010000U && signature != FT_MAKE_TAG('O', 'T', 'T', 'O')) return false;
+    const unsigned table_count = (unsigned{header[4]} << 8) | header[5];
+    const auto directory_end = header.size() + table_count * 16U;
+    if (!table_count || table_count > 128 || directory_end > stream.record.size) return false;
+    unsigned long offset = 0, length = 0;
+    std::uint32_t expected_checksum = 0;
+    for (unsigned i = 0; i < table_count; ++i) {
+        std::array<unsigned char, 16> entry;
+        if ((stop && stop()) || stream.read(header.size() + i * 16U, entry.data(), entry.size()) != entry.size()) return false;
+        if (read_be32(entry.data()) != FT_MAKE_TAG('h', 'm', 't', 'x')) continue;
+        if (length) return false;
+        offset = read_be32(entry.data() + 8);
+        length = read_be32(entry.data() + 12);
+        expected_checksum = read_be32(entry.data() + 4);
+        if (!length || length > 192U * 1024 || offset % 4 || offset < directory_end ||
+            offset > stream.record.size || length > stream.record.size - offset) return false;
+    }
+    if (!length || !memory_available(length)) return false;
+#ifdef ESP_PLATFORM
+    auto* data = static_cast<unsigned char*>(heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+    auto* data = static_cast<unsigned char*>(std::malloc(length));
+#endif
+    decltype(stream.horizontal_metrics) snapshot(data, &std::free);
+    if (!snapshot) return false;
+    std::uint32_t checksum = 0;
+    for (unsigned long pos = 0; pos < length;) {
+        if (stop && stop()) return false;
+        const auto count = std::min(8192UL, length - pos);
+        if (stream.read_file(offset + pos, data + pos, count) != count) return false;
+        const auto block_end = pos + count;
+        while (block_end - pos >= 4) { checksum += read_be32(data + pos); pos += 4; }
+        if (pos < block_end) {
+            std::array<unsigned char, 4> tail{};
+            std::memcpy(tail.data(), data + pos, block_end - pos);
+            checksum += read_be32(tail.data());
+            pos = block_end;
+        }
+    }
+    if (checksum != expected_checksum || (stop && stop())) return false;
+    stream.metrics_offset = offset;
+    stream.metrics_length = length;
+    stream.horizontal_metrics = std::move(snapshot);
+    return true;
+}
+
 bool Font::set_pixel_size(int pixels) {
     if (!face_) return fail("Font face unavailable");
     if (pixels < 8 || pixels > 256) return fail("Invalid font size");
+    if (pixels == pixel_size_ && error_.empty()) return true;
     const auto sized = FT_Set_Pixel_Sizes(static_cast<FT_Face>(face_), 0, pixels);
     if (sized) return fail("Invalid font size", sized);
     pixel_size_ = pixels;
@@ -444,16 +511,17 @@ int Font::advance(char32_t scalar) {
     if (!face) { fail("Font face unavailable", 0, scalar); return -1; }
     int width;
     FT_Fixed design = 0;
-    if (!FT_Get_Char_Index(face, scalar)) {
+    const auto glyph_index = FT_Get_Char_Index(face, scalar);
+    if (!glyph_index) {
         width = invisible_without_glyph(scalar) ? 0 : cjk(scalar) ? pixel_size_ : (pixel_size_ + 1) / 2;
     } else {
         // For static SFNT faces the hinted loader yields the scaled design advance rounded to a whole
         // pixel. Reading that advance alone avoids fetching and scaling the outline from storage.
         if (FT_IS_SFNT(face) && !FT_HAS_MULTIPLE_MASTERS(face) &&
-            !FT_Get_Advance(face, FT_Get_Char_Index(face, scalar), FT_LOAD_NO_SCALE, &design)) {
+            !FT_Get_Advance(face, glyph_index, FT_LOAD_NO_SCALE, &design)) {
             width = static_cast<int>((FT_MulFix(design, face->size->metrics.x_scale) + 32) >> 6);
         } else {
-            const auto loaded = FT_Load_Char(face, scalar, FT_LOAD_DEFAULT);
+            const auto loaded = FT_Load_Glyph(face, glyph_index, FT_LOAD_DEFAULT);
             if (loaded) { fail("Font glyph metrics failed", loaded, scalar); return -1; }
             width = static_cast<int>((face->glyph->advance.x + 32) >> 6);
         }
