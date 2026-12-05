@@ -1565,11 +1565,22 @@ void ContentJob::library_covers() {
             result.failure_kind = failure;
         }
     };
+    struct UnresolvedCover {
+        std::size_t index;
+        off_t source_size;
+        time_t source_modified;
+        CoverEntry cache;
+        std::string negative_payload;
+    };
     FileStore store(request.root);
-    for (const auto& source : request.covers) {
+    bool allow_deferred_covers = request.return_cached_library_covers_first;
+    bool has_cached_pixels = false;
+    std::vector<UnresolvedCover> unresolved;
+    result.covers.reserve(request.covers.size());
+    for (std::size_t index = 0; index < request.covers.size(); ++index) {
         if (stop()) return;
+        const auto& source = request.covers[index];
         auto& details = result.covers.emplace_back();
-        const auto path = request.root + "/" + source.path;
         struct stat before{};
         if (!safe_existing(request.root, source.path, &before) || !S_ISREG(before.st_mode)) {
             if (source.status) details.status = i18n::text(request.library_language, "位置未知");
@@ -1581,13 +1592,17 @@ void ContentJob::library_covers() {
                                 source.status, source.position, source.recently_opened, details);
         }
         if (!source.cover || stop()) continue;
-        const auto cached = cover_entry(source.path, before, kLibraryCoverWidth, kLibraryCoverHeight, true);
+        auto cached = cover_entry(source.path, before, kLibraryCoverWidth, kLibraryCoverHeight, true);
         std::string negative_payload;
         {
             std::unique_ptr<CacheReader> reader;
             std::string header(cached.header.size(), '\0');
-            if (store.open_cache(cached.name, header.size() + cached.bytes, reader) == StoreStatus::Ok &&
-                reader->read(header.data(), header.size()) && header == cached.header) {
+            const auto cache_status = store.open_cache(cached.name, header.size() + cached.bytes, reader);
+            const bool has_header = cache_status == StoreStatus::Ok && reader->size() >= header.size();
+            const bool read_header = has_header && reader->read(header.data(), header.size());
+            if ((has_header && !read_header) || cache_status == StoreStatus::IoError ||
+                cache_status == StoreStatus::UnsafePath) allow_deferred_covers = false;
+            if (read_header && header == cached.header) {
                 if (reader->size() == header.size() + cached.bytes) {
 #ifdef ESP_PLATFORM
                     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < cached.bytes + 256U * 1024 ||
@@ -1599,7 +1614,10 @@ void ContentJob::library_covers() {
                     if (reader->read(reinterpret_cast<char*>(pixels.data()), pixels.size())) {
                         if (std::all_of(pixels.begin(), pixels.end(), [](auto byte) { return byte == 0xff; }))
                             details.cover.emplace();
-                        else details.cover = std::move(pixels);
+                        else {
+                            details.cover = std::move(pixels);
+                            has_cached_pixels = true;
+                        }
                         continue;
                     }
                     record_failure(ContentFailureKind::IoError, "Cannot read cached thumbnail"); continue;
@@ -1612,13 +1630,25 @@ void ContentJob::library_covers() {
                 }
             }
         }
+        unresolved.push_back({index, before.st_size, before.st_mtime, std::move(cached), std::move(negative_payload)});
+    }
+    if (stop()) return;
+    if (allow_deferred_covers && has_cached_pixels && !unresolved.empty() &&
+        result.failure_kind == ContentFailureKind::None) {
+        result.deferred_library_covers = true;
+        return;
+    }
+    for (const auto& pending : unresolved) {
         if (stop()) return;
+        auto& details = result.covers[pending.index];
+        const auto& cached = pending.cache;
+        const auto path = request.root + "/" + request.covers[pending.index].path;
         std::string identity;
-        if (!negative_payload.empty()) {
+        if (!pending.negative_payload.empty()) {
             identity = sha256_file(path, stop);
             if (stop()) return;
             if (identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot verify cached cover"); continue; }
-            const auto failure = cached_cover_failure(negative_payload, identity);
+            const auto failure = cached_cover_failure(pending.negative_payload, identity);
             if (content_failure_is_permanent(failure)) {
                 record_failure(failure, failure == ContentFailureKind::NoCover ? "" : "Cached cover read failure");
                 details.cover.emplace(); continue;
@@ -1646,7 +1676,7 @@ void ContentJob::library_covers() {
         if (stat(path.c_str(), &info) != 0) {
             record_failure(ContentFailureKind::IoError, "Cannot stat book for cover"); continue;
         }
-        if (info.st_size != before.st_size || info.st_mtime != before.st_mtime) {
+        if (info.st_size != pending.source_size || info.st_mtime != pending.source_modified) {
             record_failure(ContentFailureKind::SourceChanged); continue;
         }
         if (!loaded && !content_failure_is_permanent(failure_kind)) continue;

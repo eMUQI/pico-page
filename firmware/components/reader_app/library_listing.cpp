@@ -206,13 +206,13 @@ void update_library_resume_omission(LibraryListing& listing, std::string_view re
 }
 
 void order_library_listing(LibraryListing& listing, const ReaderSettings& settings, const std::string& folder,
-    const std::string& resume, const LibraryHistory& history, const std::function<bool()>& cancelled) {
+    const std::string& resume, const LibraryHistory& history, bool preserve_status, const std::function<bool()>& cancelled) {
     if (!can_order(listing) || (cancelled && cancelled())) return;
     restore_omitted_entry(listing);
     for (auto& entry : listing.entries) {
         if (cancelled && cancelled()) return;
         entry.described = false;
-        entry.status.clear();
+        if (!preserve_status) entry.status.clear();
         entry.recent_rank = RecentBook::limit;
         entry.opened_at = 0;
     }
@@ -271,7 +271,7 @@ LibraryListing scan_library_directory(const FileStore& store, const std::string&
     if (cancelled && cancelled()) return {};
     if (!can_order(result)) return result;
     const auto history = load_library_history(store, settings);
-    order_library_listing(result, settings, folder, resume, history, cancelled);
+    order_library_listing(result, settings, folder, resume, history, false, cancelled);
     if (cancelled && cancelled()) return {};
     return result;
 }

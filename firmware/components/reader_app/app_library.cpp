@@ -112,9 +112,11 @@ void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
             const auto current = std::find_if(library_listing.entries.begin(), library_listing.entries.end(),
                                               [&](const auto& entry) { return entry.path == resume; });
             if (current != library_listing.entries.end()) {
-                current->status.clear();
                 current->described = false;
-                current->opened_at = 0;
+                if (library_grid) {
+                    current->status.clear();
+                    current->opened_at = 0;
+                }
             }
             library_page = std::min(library_page, library_pages() - 1);
         }
@@ -136,7 +138,8 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
         if (current) {
             auto& work = *job->request.library_scan;
             if (work.reuse_listing) {
-                app_detail::order_library_listing(library_listing, work.settings, folder, work.resume, work.history);
+                const bool preserve_status = library_listing_refresh == LibraryListingRefresh::ReorderVisible && !library_grid;
+                app_detail::order_library_listing(library_listing, work.settings, folder, work.resume, work.history, preserve_status);
                 work.listing = std::move(library_listing);
             }
             if (work.listing.status == LibraryScan::NoMemory && !covers.empty()) {
@@ -416,8 +419,9 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
             const auto cover = entry.directory ? Cover::None : draw_cover(entry, 37, cover_top, decode,
                                                                             kRowCoverWidth, kRowCoverHeight);
             undecoded = undecoded || cover == Cover::Undecoded;
-            if (cover == Cover::Drawn) outline(36, cover_top - 1, kRowCoverWidth + 2, kRowCoverHeight + 2);
-            const int left = cover == Cover::Drawn ? 118 : 36;
+            const bool has_cover_slot = cover != Cover::None;
+            if (has_cover_slot) outline(36, cover_top - 1, kRowCoverWidth + 2, kRowCoverHeight + 2);
+            const int left = has_cover_slot ? 118 : 36;
             const auto date = library_listing.recent ? recent_date(entry.opened_at) : "";
             const auto status = entry.directory ? entry.status + " ›" : entry.status;
             const int status_size = date.empty() ? 22 : 20;
@@ -436,7 +440,8 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
             hits.push_back({24, y, 636, row_height, EntryBase + static_cast<int>(i)});
         }
     }
-    footer_bar(library_listing.status != LibraryScan::Complete ? library_scan_notice() : undecoded ? tr("正在生成封面…") : notice(), library_page, library_pages());
+    footer_bar(library_listing.status != LibraryScan::Complete ? library_scan_notice() : notice(),
+               library_page, library_pages());
     if (async_content) schedule_library_details();
     else if (undecoded)
         deferred = [this] {
@@ -454,6 +459,7 @@ void ReaderApp::Impl::schedule_library_details() {
     request.generation = cover_generation;
     request.covers = std::move(visible_requests);
     request.library_language = settings.language;
+    request.return_cached_library_covers_first = cover_attempts == 0;
 }
 
 void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
