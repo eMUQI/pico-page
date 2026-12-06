@@ -165,6 +165,10 @@ find_package(CURL REQUIRED)
 add_executable(pico_page tools/host/main.cpp)
 target_link_libraries(pico_page PRIVATE reader_app PkgConfig::SDL2 CURL::libcurl)
 target_compile_options(pico_page PRIVATE -Wall -Wextra -Werror)
+add_dependencies(pico_page document_fixtures_target)
+add_test(NAME host_reading COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/host_reading_check.py
+    $<TARGET_FILE:pico_page> ${document_fixtures}/valid.epub
+    ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf ${CMAKE_CURRENT_BINARY_DIR}/host-reading)
 
 add_executable(image_cache_bench EXCLUDE_FROM_ALL tools/image_cache_bench.cpp)
 add_dependencies(image_cache_bench document_fixtures_target)
