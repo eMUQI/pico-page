@@ -67,6 +67,7 @@ void global_settings() {
     const std::string updated{std::istreambuf_iterator<char>(input), {}};
     auto expected = original;
     expected.replace(expected.find("enabled = true"), 14, "enabled = false");
+    expected += "[system]\ntimezone = \"UTC+8\"\n";
     assert(updated == expected);
     FileStore reopened(card.root.string());
     assert(reopened.load_statistics_options(loaded) == ok && !loaded.enabled);

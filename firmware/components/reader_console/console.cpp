@@ -153,6 +153,8 @@ const char *view_name(View view) {
     case View::PowerOff: return "power_off";
     case View::StorageSettings: return "storage_settings";
     case View::LanguageSettings: return "language_settings";
+    case View::LanguageTimezoneSettings: return "language_timezone_settings";
+    case View::TimezoneSettings: return "timezone_settings";
     case View::InputSettings: return "input_settings";
     case View::BookManagement: return "book_management";
     case View::SyncSettings: return "sync_settings";

@@ -50,23 +50,25 @@ void ReaderApp::Impl::draw_wifi() {
         const bool calibrating = clock_running();
         const auto now = std::time(nullptr);
         const bool clock_valid = clock_time::valid(now);
-        auto clock_value = clock_valid ? reading_footer::clock(now, clock_time::utc8_offset_seconds / 60) : tr("尚未校准");
+        const auto offset_minutes = settings.timezone_offset_minutes;
+        const auto tz = clock_time::timezone(offset_minutes)->label;
+        auto clock_value = clock_valid ? reading_footer::clock(now, offset_minutes) : tr("尚未校准");
         const bool can_calibrate = enabled && !wifi_saved.empty() && !wifi_worker && !active_network;
         const int clock_action = calibrating && network::live(wifi_hold) ? WifiClockCancel
                                : can_calibrate ? WifiClock : 0;
         if (calibrating) clock_value += network::live(wifi_hold) ? tr(" · 取消") : tr(" · 结束中");
         else if (can_calibrate) clock_value += tr(" · 校准");
-        std::string clock_detail = calibrating ? tr("UTC+8 · 正在获取网络时间")
-            : !enabled ? tr("UTC+8 · 打开 Wi-Fi 后可校准")
-            : wifi_saved.empty() ? tr("UTC+8 · 添加 Wi-Fi 后可校准")
-            : tr("UTC+8 · 联网时自动校准");
+        std::string clock_detail = calibrating ? trf("{tz} · 正在获取网络时间", {{"tz", tz}})
+            : !enabled ? trf("{tz} · 打开 Wi-Fi 后可校准", {{"tz", tz}})
+            : wifi_saved.empty() ? trf("{tz} · 添加 Wi-Fi 后可校准", {{"tz", tz}})
+            : trf("{tz} · 联网时自动校准", {{"tz", tz}});
         if (!calibrating && enabled && !wifi_saved.empty() && clock_valid && clock_time::valid(last_clock_sync_at)) {
-            const auto last = static_cast<std::time_t>(last_clock_sync_at);
-            const auto last_time = clock_panel::local_date(last) + " " + reading_footer::clock(last, clock_time::utc8_offset_seconds / 60);
-            clock_detail = trf("UTC+8 · 上次 {time}", {{"time", last_time}});
+            const auto last = last_clock_sync_at;
+            const auto last_time = clock_panel::local_date(last, offset_minutes) + " " + reading_footer::clock(last, offset_minutes);
+            clock_detail = trf("{tz} · 上次 {time}", {{"tz", tz}, {"time", last_time}});
         }
         canvas.line(36, 916, 647, 916, 12, 2);
-        value_row(clock_action, tr("时间"), clock_detail, clock_value, 916, 104, false, false);
+        value_row(clock_action, tr("时间"), clock_detail, clock_value, 916, 104, false, false, false, true, 1, true);
         wrapped(notice_text, 36, 1060, 612, 24);
         break;
     }

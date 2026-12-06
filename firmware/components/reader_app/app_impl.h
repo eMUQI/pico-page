@@ -5,9 +5,11 @@
 #include "content_job.h"
 #include "library_listing.h"
 #include "chapter_jump.h"
+#include "clock_panel.h"
 #include "help_content.h"
 #include "font_error_message.h"
 #include "reading_footer.h"
+#include "pico_page/clock_time.h"
 #include "pico_page/stage_timer.h"
 #include "pico_page/host_work_probe.h"
 #include "pico_page/app.h"
@@ -136,7 +138,8 @@ enum Control {
     PowerSettings,
     StorageSettings,
     InputSettings,
-    LanguageSettings, LanguageSimplified, LanguageTraditional, LanguageEnglish, LanguageVietnamese,
+    LanguageTimezoneSettings, LanguageSettings, TimezoneSettings,
+    LanguageSimplified, LanguageTraditional, LanguageEnglish, LanguageVietnamese,
     SleepCover,
     SleepReading,
     SleepSimple,
@@ -198,7 +201,8 @@ enum Control {
     ContentsJumpOpen = 58000, ContentsJumpBack, ContentsJumpChapter, ContentsJumpPercent,
     ContentsJumpMinus, ContentsJumpPlus, ContentsJumpLocate, ContentsJumpGo, ContentsJumpClear, ContentsJumpBackspace,
     ContentsJumpDigit0, ContentsJumpDigit1, ContentsJumpDigit2, ContentsJumpDigit3, ContentsJumpDigit4,
-    ContentsJumpDigit5, ContentsJumpDigit6, ContentsJumpDigit7, ContentsJumpDigit8, ContentsJumpDigit9
+    ContentsJumpDigit5, ContentsJumpDigit6, ContentsJumpDigit7, ContentsJumpDigit8, ContentsJumpDigit9,
+    TimezoneChoiceBase = 58100
 };
 static_assert(ContentsBookmarks < EntryBase);
 struct PageEffectChoice {
@@ -307,6 +311,7 @@ struct ReaderApp::Impl final : DisplayBackend {
 #endif
     std::uint64_t statistics_milliseconds() const;
     StatisticsClock statistics_now() const;
+    void adopt_timezone_offset(int offset_minutes);
     void adopt_statistics_options(StatisticsOptions options);
     void open_statistics_book();
     bool statistics_body_visible() const;
@@ -1299,7 +1304,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void value_row(int id, const std::string &title, const std::string &description,
                    const std::string &value, int y, int height = 104, bool bold_value = false, bool opens = true,
-                   bool disabled = false, bool bottom_rule = true, std::uint8_t value_gray = 1) {
+                   bool disabled = false, bool bottom_rule = true, std::uint8_t value_gray = 1,
+                   bool wrap_description = false) {
         const auto shown = !id || !opens || disabled ? value : value.empty() ? "›" : value + " ›";
         const int value_width = std::min(text_width(shown, 24), 400);
         const int title_width = 612 - value_width - 16;
@@ -1309,6 +1315,9 @@ struct ReaderApp::Impl final : DisplayBackend {
                 const int text_height = title_lines(title, 36, y, title_width, 28, false, 2, gray, false);
                 title_lines(title, 36, y + (height - text_height) / 2, title_width, 28, false, 2, gray);
             } else text(title, 36, top_for_middle(ui, 28, y + height / 2), 28, title_width, gray);
+        } else if (wrap_description && text_width(description, 24) > title_width) {
+            text(title, 36, y + 1, 28, title_width, gray);
+            title_lines(description, 36, top_for_middle(ui, 24, y + 53), title_width, 24, false, 2, disabled ? 5 : 3);
         } else {
             text(title, 36, y + height / 2 - 42, 28, title_width, gray);
             text(description, 36, y + height / 2 + 4, 24, title_width, disabled ? 5 : 3);
@@ -1352,14 +1361,21 @@ struct ReaderApp::Impl final : DisplayBackend {
         hits.push_back({x, y, w, h, id});
     }
     void header(const std::string &title, int back = Back, const std::string &parent = {}, int right_edge = 660,
-                graphics::Font* title_font = nullptr, graphics::Font* parent_font = nullptr) {
+                graphics::Font* title_font = nullptr, graphics::Font* parent_font = nullptr, bool wrap_parent = false) {
         canvas.fill_rect(0, 0, 684, 104, 15);
         int left = 28;
         if (back) {
             const auto label = "‹ " + (parent.empty() ? std::string(tr("书库")) : parent);
             auto& font = parent_font ? *parent_font : ui;
-            const int width = std::min(text_width(font, label, 28), 240);
-            text(font, label, 28, 32, 28, width);
+            const int label_width = text_width(font, label, 28);
+            const int parent_budget = wrap_parent
+                ? std::clamp(right_edge - 60 - text_width(title_font ? *title_font : ui, title, 32), 0, 360)
+                : 240;
+            const int width = std::min(label_width, parent_budget);
+            if (wrap_parent && label_width > width) {
+                const int height = title_lines(font, label, 28, 0, width, 28, false, 2, 1, false);
+                title_lines(font, label, 28, (104 - height) / 2, width, 28);
+            } else text(font, label, 28, 32, 28, width);
             left = 28 + width + 28;
             hits.push_back({0, 0, left, 104, back});
         }
@@ -1417,7 +1433,12 @@ struct ReaderApp::Impl final : DisplayBackend {
             else text(next, 648 - std::min(text_width(next, size), 160), text_top, size, 160);
             hits.push_back({next_left, footer_zone, side_width, height, Next});
         }
-        if (center_hint) center(middle, side_width + 8, text_top, next_left - side_width - 16, size);
+        if (center_hint && view == View::TimezoneSettings) {
+            constexpr int middle_width = next_left - side_width - 16;
+            const int text_height = title_lines(middle, side_width + 8, 0, middle_width, size, false, 3, 1, false);
+            title_lines(middle, side_width + 8, footer_zone + (height - text_height) / 2, middle_width, size,
+                        false, 3, 1, true, true);
+        } else if (center_hint) center(middle, side_width + 8, text_top, next_left - side_width - 16, size);
         else center(middle, side_width, text_top, next_left - side_width, size, 3);
     }
     int title_lines(const std::string &value, int x, int y, int width, int size, bool bold = false, int max_rows = 2,
@@ -1584,6 +1605,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         text(value, 36, y, 24, 612, 3);
     }
     void force_refresh() {
+        if (view == View::TimezoneSettings) draw_timezone_settings();
+        else if (view == View::LanguageTimezoneSettings) draw_language_timezone_settings();
         const auto &visible = session.visible_record();
         display.present({{"ui", 0, 0, ++ui_sequence}, visible ? visible->anchor : Anchor{},
                          FramePurpose::ManualRefresh, RefreshIntent::FullClean});
@@ -1707,14 +1730,14 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::string recent_date(std::int64_t utc) const {
         const auto now = static_cast<std::int64_t>(std::time(nullptr));
         if (now < provision::clock_floor || utc < provision::clock_floor || utc > now) return "";
-        const auto days = (now + 8 * 3600) / 86400 - (utc + 8 * 3600) / 86400;
+        const auto today = clock_time::local_day(now, settings.timezone_offset_minutes);
+        const auto date = clock_time::local_day(utc, settings.timezone_offset_minutes);
+        if (!today || !date) return "";
+        const auto days = *today - *date;
         if (days == 0) return tr("今天");
         if (days == 1) return tr("昨天");
         if (days < 30) return trf("{count} 天前", {{"count", std::to_string(days)}});
-        const auto shifted = static_cast<std::time_t>(utc + 8 * 3600);
-        std::tm date{};
-        if (!gmtime_r(&shifted, &date)) return "";
-        char value[12]; std::strftime(value, sizeof(value), "%m-%d", &date); return value;
+        return clock_panel::local_date(utc, settings.timezone_offset_minutes);
     }
     static std::string entry_title(const Entry &entry) {
         return entry.directory ? entry.name : entry.name.substr(0, entry.name.size() - (txt_name(entry.name) ? 4 : 5));
@@ -2835,12 +2858,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     std::string update_checked() const {
         const auto day = recent_date(update_state.checked_at);
-        const auto shifted = static_cast<std::time_t>(update_state.checked_at + 8 * 3600);
-        std::tm time{};
-        if (day.empty() || !gmtime_r(&shifted, &time)) return tr("上次检查时间未知");
-        char value[8];
-        std::strftime(value, sizeof(value), "%H:%M", &time);
-        return tr("上次检查 ") + day + " " + value;
+        if (day.empty()) return tr("上次检查时间未知");
+        return tr("上次检查 ") + day + " " + reading_footer::clock(update_state.checked_at, settings.timezone_offset_minutes);
     }
     void update_head(const std::string& label, const std::string& version, const std::string& detail = "") {
         text(label, 36, 136, 24, 612, 3);
@@ -2962,8 +2981,15 @@ struct ReaderApp::Impl final : DisplayBackend {
         wrapped(tr("屏幕会停在这一页，直到新固件画出首屏。如果安装没有完成，设备会自动回到原来的版本。"), 72, 664, 540, 26);
     }
     void draw_settings();
+    void draw_language_timezone_settings();
     void draw_language_settings();
     bool save_language(const SettingsSnapshot& snapshot, i18n::Language language, bool onboarding_pending = false);
+    void open_timezone_settings();
+    void draw_timezone_settings();
+    void save_timezone(int offset_minutes);
+    static constexpr std::size_t timezones_per_screen = 6;
+    static constexpr std::size_t timezone_screens = (clock_time::timezones.size() + timezones_per_screen - 1) / timezones_per_screen;
+    std::size_t timezone_screen = 0;
     void draw_about() {
         view = View::About;
         hits.clear(); canvas.clear(); header(tr("关于"), Back, tr("设置"));
@@ -3433,7 +3459,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     struct SyncAction { int id; const char* label; bool primary = false; };
     void sync_actions(SyncAction left, SyncAction right);
     void sync_information_card(const std::string& label, const std::string& value, const std::string& detail,
-                               int x, int width, graphics::Font& value_font, int value_size = 28);
+                               int x, int width, graphics::Font& value_font, int value_size = 28, bool wrap_detail = false);
     void sync_hint(const std::string& hint, std::uint8_t gray = 3);
     void draw_sync_progress(bool enabled, bool saved_network, const std::string& network_problem);
     void draw_sync_clock(std::time_t now, bool enabled, bool saved_network, const std::string& network_problem,
@@ -3591,6 +3617,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             return Context::Tools;
         case View::Contents:
         case View::Help:
+        case View::TimezoneSettings:
         case View::Update:
         case View::DictionarySettings:
             return Context::Contents;

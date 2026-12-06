@@ -97,13 +97,19 @@ void ReaderApp::Impl::draw_sync_comparison() {
 
 void ReaderApp::Impl::sync_information_card(const std::string& label, const std::string& value,
                                             const std::string& detail, int x, int width,
-                                            graphics::Font& value_font, int value_size) {
+                                            graphics::Font& value_font, int value_size, bool wrap_detail) {
     constexpr int top = 816, height = 136, padding = 20;
+    constexpr int detail_size = 22;
+    const int inner_width = width - 2 * padding;
+    const bool multiline = wrap_detail && text_width(detail, detail_size) > inner_width;
     outline(x, top, width, height);
-    text(label, x + padding, top_for_middle(ui, 24, top + 26), 24, width - 2 * padding, 3);
-    text(value_font, value, x + padding, top_for_middle(value_font, value_size, top + 68, true),
-         value_size, width - 2 * padding, 1, true);
-    text(detail, x + padding, top_for_middle(ui, 22, top + 111), 22, width - 2 * padding, 3);
+    text(label, x + padding, top_for_middle(ui, 24, top + 26), 24, inner_width, 3);
+    const int value_middle = top + (multiline ? 61 : 68);
+    text(value_font, value, x + padding, top_for_middle(value_font, value_size, value_middle, true),
+         value_size, inner_width, 1, true);
+    if (multiline)
+        title_lines(detail, x + padding, top_for_middle(ui, detail_size, top + 91), inner_width, detail_size, false, 2, 3);
+    else text(detail, x + padding, top_for_middle(ui, detail_size, top + 111), detail_size, inner_width, 3);
 }
 
 void ReaderApp::Impl::sync_hint(const std::string& hint, std::uint8_t gray) {
@@ -146,9 +152,10 @@ void ReaderApp::Impl::draw_sync() {
     tabs(tabs_top, Sync);
 
     const auto now = std::time(nullptr);
+    const auto tz = clock_time::timezone(settings.timezone_offset_minutes)->label;
     const auto summary = !progress
         ? clock_running() ? network::live(wifi_hold) ? tr("设备时钟 · 正在校准") : tr("设备时钟 · 结束中")
-            : clock_time::valid(now) ? tr("设备时钟 · UTC+8") : tr("设备时钟 · 尚未校准")
+            : clock_time::valid(now) ? trf("设备时钟 · {tz}", {{"tz", tz}}) : tr("设备时钟")
         : txt_name(book_path) ? tr("TXT · 仅本机保存")
         : !badge_configured ? tr("阅读进度 · 未设置账户")
         : uploading ? tr("阅读进度 · 正在上传")
@@ -181,11 +188,13 @@ void ReaderApp::Impl::draw_sync() {
 void ReaderApp::Impl::draw_sync_clock(std::time_t now, bool enabled, bool saved_network, const std::string& network_problem,
                                       const std::string& network_name) {
     const bool clock_valid = clock_time::valid(now);
-    const auto current = clock_valid ? reading_footer::clock(now, clock_time::utc8_offset_seconds / 60) : tr("尚未校准");
-    const auto detail = clock_valid ? "UTC+8 · " + clock_panel::local_date(now) : tr("UTC+8 · 时钟未就绪");
-    const auto last = clock_panel::last_calibration(now, last_clock_sync_at, saved_network, settings.language);
-    sync_information_card(tr("当前时间"), current, detail, panel_card_left, panel_card_width, ui, clock_valid ? 34 : 28);
-    sync_information_card(tr("上次校准"), last.value, last.detail, panel_card_right, panel_card_width, ui);
+    const auto& timezone = *clock_time::timezone(settings.timezone_offset_minutes);
+    const auto current = clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准");
+    auto detail = std::string(timezone.label);
+    if (clock_valid) detail += " · " + clock_panel::local_date(now, timezone.offset_minutes);
+    const auto last = clock_panel::last_calibration(now, last_clock_sync_at, saved_network, settings.language, timezone);
+    sync_information_card(tr("当前时间"), current, detail, panel_card_left, panel_card_width, ui, clock_valid ? 34 : 28, true);
+    sync_information_card(tr("上次校准"), last.value, last.detail, panel_card_right, panel_card_width, ui, 28, true);
 
     const SyncAction settings_action{WifiSettings, tr("Wi-Fi 设置")};
     const SyncAction settings_disabled{0, settings_action.label};

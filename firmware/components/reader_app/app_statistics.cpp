@@ -167,10 +167,11 @@ const StatisticsBook* ReaderApp::Impl::statistics_list_row(unsigned index) const
 }
 
 void ReaderApp::Impl::load_statistics_page() {
-    const auto utc = statistics_now().unix_seconds;
-    constexpr auto calendar_end_utc = static_cast<std::int64_t>(statistics_day_limit) * 86400 - 8 * 3600;
-    const int today = utc && *utc >= 0 && *utc < calendar_end_utc
-        ? static_cast<int>((*utc + 8 * 3600) / 86400) : -1;
+    const auto now = statistics_now();
+    const auto local_day = now.unix_seconds && *now.unix_seconds >= 0
+        ? clock_time::local_day(*now.unix_seconds, now.utc_offset_minutes) : std::nullopt;
+    const int today = local_day && *local_day >= 0 && *local_day < statistics_day_limit
+        ? static_cast<int>(*local_day) : -1;
     if (today != statistics_today) statistics_browse = {};
     statistics_today = today;
     StatisticsQuery query;

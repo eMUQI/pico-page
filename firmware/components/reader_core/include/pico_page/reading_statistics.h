@@ -1,5 +1,7 @@
 #pragma once
 
+#include "pico_page/clock_time.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +12,7 @@ namespace pico_page {
 struct StatisticsClock {
     std::uint64_t monotonic_ms = 0;
     std::optional<std::int64_t> unix_seconds;
+    int utc_offset_minutes = clock_time::default_offset_minutes;
 };
 
 struct StatisticsThresholds {
@@ -20,7 +23,7 @@ struct StatisticsThresholds {
 constexpr std::int32_t statistics_unknown_day = -1;
 constexpr std::int32_t statistics_day_limit = 65536;
 
-/** Dates are integral UTC+8 days since 1970-01-01. IDs are scoped to this collector's lifetime. */
+/** Dates are local day numbers since 1970-01-01. IDs are scoped to this collector's lifetime. */
 struct StatisticsDelta {
     std::uint64_t id = 0;
     std::uint64_t book_token = 0;
@@ -53,7 +56,8 @@ public:
 private:
     struct Interval {
         std::uint64_t monotonic_ms;
-        std::optional<std::uint64_t> local_ms;
+        std::optional<std::int64_t> local_ms;
+        int utc_offset_minutes;
     };
     struct DayDuration {
         std::int32_t day = statistics_unknown_day;

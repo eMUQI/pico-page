@@ -187,7 +187,7 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input) {
     if (onboarding_step == OnboardingStep::Language) {
         if (const auto language = language_for_action(hit_id)) {
             const auto snapshot = store.settings_snapshot();
-            if (*language == settings.language && *language == snapshot.config.settings.language && message.empty()) return;
+            if (*language == settings.language && *language == snapshot.config.settings.language) return;
             save_language(snapshot, *language, !onboarding_from_help);
             draw_onboarding(); overlay(); return;
         }

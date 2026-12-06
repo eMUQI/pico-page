@@ -5,15 +5,15 @@
 namespace pico_page {
 namespace {
 
-constexpr std::uint64_t day_ms = 86400000;
-constexpr std::uint64_t utc_offset_seconds = 8 * 3600;
-constexpr std::uint64_t max_local_ms = statistics_day_limit * day_ms - 1;
+constexpr std::int64_t milliseconds_per_second = 1000;
+constexpr std::int64_t day_ms = clock_time::unix_seconds_per_day * milliseconds_per_second;
+constexpr std::int64_t max_local_ms = statistics_day_limit * day_ms - 1;
 
-std::optional<std::uint64_t> local_milliseconds(StatisticsClock clock) {
-    if (!clock.unix_seconds || *clock.unix_seconds < 0) return {};
-    const auto utc = static_cast<std::uint64_t>(*clock.unix_seconds);
-    if (utc > max_local_ms / 1000 - utc_offset_seconds) return {};
-    return (utc + utc_offset_seconds) * 1000;
+std::optional<std::int64_t> local_milliseconds(std::optional<std::int64_t> utc_seconds, int utc_offset_minutes) {
+    if (!utc_seconds || *utc_seconds < 0) return {};
+    const auto seconds = clock_time::local_seconds(*utc_seconds, utc_offset_minutes);
+    if (!seconds || *seconds < 0 || *seconds > max_local_ms / milliseconds_per_second) return {};
+    return *seconds * milliseconds_per_second;
 }
 
 }
@@ -31,7 +31,8 @@ void ReadingStatistics::present(std::uint64_t book_token, bool new_visit, Statis
         visit_thresholds_ = thresholds_;
     }
     if (interval_) sample(now);
-    else if (book_token) interval_ = Interval{now.monotonic_ms, local_milliseconds(now)};
+    else if (book_token)
+        interval_ = Interval{now.monotonic_ms, local_milliseconds(now.unix_seconds, now.utc_offset_minutes), now.utc_offset_minutes};
 }
 
 void ReadingStatistics::sample(StatisticsClock now) {
@@ -43,22 +44,24 @@ void ReadingStatistics::sample(StatisticsClock now) {
     if (duration_ms) {
         elapsed_ms_ += duration_ms;
         if (start) {
-            const auto first_ms = std::min<std::uint64_t>(duration_ms, day_ms - *start % day_ms);
+            const auto first_ms = std::min(duration_ms, static_cast<std::uint32_t>(day_ms - *start % day_ms));
             const auto day = static_cast<std::int32_t>(*start / day_ms);
-            credit(day, static_cast<std::uint32_t>(first_ms));
+            credit(day, first_ms);
             if (duration_ms > first_ms)
                 credit(day + 1 == statistics_day_limit ? statistics_unknown_day : day + 1, duration_ms - first_ms);
         } else {
             credit(statistics_unknown_day, duration_ms);
         }
     }
-    auto next_local_ms = local_milliseconds(now);
-    if (start && next_local_ms && elapsed <= max_local_ms - *start) {
-        const auto projected = *start + elapsed;
-        const auto wall_ms = *next_local_ms;
-        if (projected >= wall_ms && projected - wall_ms < 1000) next_local_ms = projected;
+    auto next_local_ms = local_milliseconds(now.unix_seconds, now.utc_offset_minutes);
+    if (start && next_local_ms && elapsed <= static_cast<std::uint64_t>(max_local_ms - *start)) {
+        const auto projected_ms = *start + static_cast<std::int64_t>(elapsed);
+        const auto wall_ms = now.utc_offset_minutes == interval_->utc_offset_minutes ? next_local_ms
+            : local_milliseconds(now.unix_seconds, interval_->utc_offset_minutes);
+        if (wall_ms && projected_ms >= *wall_ms && projected_ms - *wall_ms < milliseconds_per_second)
+            *next_local_ms += projected_ms - *wall_ms;
     }
-    interval_ = Interval{now.monotonic_ms, next_local_ms};
+    interval_ = Interval{now.monotonic_ms, next_local_ms, now.utc_offset_minutes};
 }
 
 void ReadingStatistics::credit(std::int32_t day, std::uint32_t duration_ms) {

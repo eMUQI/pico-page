@@ -120,7 +120,8 @@ void ReaderApp::Impl::footer() {
     canvas.fill_rect(reading_footer::device_left, footer_top, 684 - reading_footer::device_left, 1216 - footer_top, 15);
     footer_charging = battery_charging;
     if (footer_device == reading_footer::Device::Clock) {
-        center(reading_footer::clock(std::time(nullptr), 8 * 60), reading_footer::device_left, 1156,
+        center(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes),
+               reading_footer::device_left, 1156,
                684 - reading_footer::device_left, 24, 3);
     } else if (footer_device == reading_footer::Device::Battery) {
         draw_battery_icon(623, 1175);

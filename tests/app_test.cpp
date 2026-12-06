@@ -1751,12 +1751,28 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
     fs::create_directories(root / "Books");
     fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
     write(root / "PicoPage/sync.toml", sync_config);
-    write(root / "PicoPage/network.toml", "schema_version=2\nselected_ssid='Long network name for the reader'\n"
-          "[[wifi]]\nssid='Long network name for the reader'\npassword='password'\n");
     const auto history = root / "PicoPage/data/last-clock-sync.txt";
-    write(history, std::to_string(std::time(nullptr) - 2 * 86400) + "\n");
-    for (const std::string language : {"zh-Hans", "zh-Hant", "en"}) {
-        write(root / "PicoPage/settings.toml", "schema_version=1\n[system]\nlanguage='" + language + "'\n");
+    const auto recent = std::time(nullptr);
+    graphics::Font font;
+    assert(font.open_fallback() && font.set_pixel_size(24));
+    const auto expect_clock_text = [&](const ReaderApp& app, const std::string& value, int baseline, int left = 36) {
+        graphics::Canvas expected(684, 1216);
+        int right = left;
+        for (const auto scalar : graphics::decode_utf8(value)) {
+            assert(font.draw(expected, scalar, right, baseline, 3));
+            right += font.advance(scalar);
+        }
+        for (int y = baseline - 24; y < baseline + 7; ++y)
+            for (int x = left; x < right; ++x)
+                if (expected.pixel(x, y) != 15) assert(app.canvas().pixel(x, y) == expected.pixel(x, y));
+    };
+    int above_baseline = 0, glyph_rows = 0;
+    assert(font.ink_rows(U'中', above_baseline, glyph_rows));
+    for (const std::string language : {"zh-Hans", "zh-Hant", "en", "vi"}) {
+        write(root / "PicoPage/network.toml", "schema_version=2\nselected_ssid='Long network name for the reader'\n"
+              "[[wifi]]\nssid='Long network name for the reader'\npassword='password'\n");
+        write(history, std::to_string(recent + (language == "en" ? 2 : -2) * 86400) + "\n");
+        write(root / "PicoPage/settings.toml", "schema_version=1\n[system]\nlanguage='" + language + "'\ntimezone='UTC+12:45'\n");
         use_unified_footer_layout(root);
         ReaderApp app(root.string()); Driver driver{app};
         assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
@@ -1776,7 +1792,23 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
         assert(clock.pixel(24, 1128) == 1 && clock.pixel(348, 1199) == 1);
         assert(std::equal(progress.begin() + 964 * clock.stride(), progress.begin() + 1052 * clock.stride(),
                           clock.pixels().begin() + 964 * clock.stride()));
+        const auto timezone = "UTC+12:45";
+        expect_clock_text(app, i18n::format(app.language(), "设备时钟 · {tz}", {{"tz", timezone}}),
+                          584 + above_baseline - glyph_rows / 2);
+        if (language == "en") {
+            int detail_above_baseline = 0, detail_glyph_rows = 0;
+            assert(font.set_pixel_size(22) && font.ink_rows(U'中', detail_above_baseline, detail_glyph_rows));
+            expect_clock_text(app, "mismatch", 937 + detail_above_baseline - detail_glyph_rows / 2, 368);
+            assert(font.set_pixel_size(24));
+        }
         shot(("sync-clock-" + language).c_str(), app);
+        driver.tap(180, 1164); driver.present(); assert(app.view() == View::WifiSettings);
+        const auto last = FileStore(root.string()).last_clock_sync();
+        const auto local_record = clock_panel::local_date(last, 765) + " " + reading_footer::clock(last, 765);
+        expect_clock_text(app, i18n::format(app.language(), "{tz} · 上次 {time}", {{"tz", timezone}, {"time", local_record}}),
+                          972 + font.metrics().ascender);
+        shot(("wifi-timezone-" + language).c_str(), app);
+        driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
         if (language == "en") {
             const auto config = root / "PicoPage/settings.toml";
             write(config, read(config) + "\n[network]\nwifi_enabled=false\n");
@@ -1796,12 +1828,13 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
 
 static void sync_clock_format_test() {
     constexpr std::int64_t last = 1704074400;
-    const auto summary = [](std::int64_t now, std::int64_t recorded) {
-        return clock_panel::last_calibration(now, recorded, true, i18n::Language::SimplifiedChinese);
+    const auto summary = [](std::int64_t now, std::int64_t recorded, int offset_minutes = clock_time::default_offset_minutes) {
+        return clock_panel::last_calibration(now, recorded, true, i18n::Language::SimplifiedChinese,
+                                             *clock_time::timezone(offset_minutes));
     };
     assert(summary(last, 0).value == "无记录");
     assert(summary(0, last).value == "01-01 10:00" && summary(0, last).detail == "断电后需重新校准");
-    assert(summary(last - 1, last).value == "01-01 10:00" && summary(last - 1, last).detail == "UTC+8 · 时间异常");
+    assert(summary(last - 1, last, -570).value == "12-31 16:30" && summary(last - 1, last, -570).detail == "UTC-9:30 · 时间异常");
     assert(summary(last + 119, last).value == "刚刚" && summary(last + 119, last).detail == "今天 10:00");
     assert(summary(last + 120, last).value == "今天 10:00" && summary(last + 120, last).detail == "约 2 分钟前");
     assert(summary(last + 3600, last).detail == "约 1 小时前");
@@ -1810,6 +1843,8 @@ static void sync_clock_format_test() {
     assert(summary(midnight, midnight - 60).value == "刚刚" &&
            summary(midnight, midnight - 60).detail == "昨天 23:59");
     assert(summary(last + 38 * 3600, last).value == "2 天前");
+    const auto negative_midnight = last + 7 * 3600 + 30 * 60;
+    assert(summary(negative_midnight, negative_midnight - 60, -570).detail == "昨天 23:59");
 }
 
 static void library_root_state_test(const fs::path& base, bool async) {
@@ -3452,9 +3487,12 @@ static void update_test(const fs::path& root) {
             step(app, driver, 30, 50);
             assert(app.view() == View::Settings);
             step(app, driver, 300, 370);
+            assert(app.view() == View::LanguageTimezoneSettings);
+            step(app, driver, 300, 155);
             assert(app.view() == View::LanguageSettings);
             step(app, driver, 300, y);
             assert(app.language() == language);
+            step(app, driver, 30, 50);
             step(app, driver, 30, 50);
             step(app, driver, 300, 856);
             assert(app.view() == View::Update && !app.take_update_request());

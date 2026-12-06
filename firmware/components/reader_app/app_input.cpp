@@ -145,8 +145,11 @@ void ReaderApp::Impl::back() {
     if (view == View::RefreshConfirm || view == View::RefreshInterval || view == View::PageEffects) {
         draw_refresh(); overlay(); return;
     }
+    if (view == View::LanguageSettings || view == View::TimezoneSettings) {
+        draw_language_timezone_settings(); overlay(); return;
+    }
     if (view == View::Help && !help_from_settings) { draw_library(); overlay(); return; }
-    if (view == View::Help || view == View::About || view == View::WifiSettings || view == View::PowerSettings || view == View::StorageSettings || view == View::InputSettings || view == View::LanguageSettings ||
+    if (view == View::Help || view == View::About || view == View::WifiSettings || view == View::PowerSettings || view == View::StorageSettings || view == View::InputSettings || view == View::LanguageTimezoneSettings ||
         view == View::SyncSettings || (view == View::Import && import_from_settings) ||
         (view == View::Refresh && refresh_from_settings)) {
         draw_settings(); overlay(); return;
@@ -649,6 +652,12 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         usb_action = UsbTransferAction::Exit;
         return;
     }
+    if (id >= TimezoneChoiceBase &&
+        id < TimezoneChoiceBase + static_cast<int>(clock_time::timezones.size())) {
+        if (view == View::TimezoneSettings)
+            save_timezone(clock_time::timezones[static_cast<std::size_t>(id - TimezoneChoiceBase)].offset_minutes);
+        return;
+    }
     if (id >= WifiConnect) { wifi_control(id); return; }
     if (id >= BookmarkBase) {
         const auto index = static_cast<std::size_t>(id - BookmarkBase);
@@ -998,10 +1007,16 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         draw_settings();
         break;
     }
+    case LanguageTimezoneSettings:
+        draw_language_timezone_settings();
+        break;
     case LanguageSettings:
         if (!begin_settings_edit(true)) return;
         draw_language_settings();
         break;
+    case TimezoneSettings:
+        open_timezone_settings();
+        return;
     case StorageSettings:
         begin_storage();
         return;
@@ -1132,6 +1147,11 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             if (id == Prev && lock_screen_page) --lock_screen_page;
             else if (id == Next) ++lock_screen_page;
             draw_lock_screens();
+        } else if (view == View::TimezoneSettings) {
+            if (id == Prev && timezone_screen) --timezone_screen;
+            else if (id == Next && timezone_screen + 1 < timezone_screens) ++timezone_screen;
+            else return;
+            draw_timezone_settings();
         } else if (view == View::Help) {
             if (id == Prev && help_page) --help_page;
             else if (id == Next && help_page + 1 < kHelpPages.size()) ++help_page;
