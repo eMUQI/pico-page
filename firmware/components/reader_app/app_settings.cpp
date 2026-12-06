@@ -385,8 +385,8 @@ void ReaderApp::Impl::draw_settings() {
         y += settings_pitch;
     };
     const auto wifi = wifi_summary();
-    row(Import, tr("网络与传输"), (wifi.rfind("Wi-Fi", 0) == 0 || wifi.rfind(tr("设备热点"), 0) == 0 ? wifi : "Wi-Fi " + wifi) + " · " +
-        (std::time(nullptr) >= provision::clock_floor ? tr("时间已校准") : tr("时间未校准")));
+    row(Import, tr("网络与传输"),
+        wifi.rfind("Wi-Fi", 0) == 0 || wifi.rfind(tr("设备热点"), 0) == 0 ? wifi : "Wi-Fi " + wifi);
     row(SyncSettings, tr("KOReader 同步"), configured ? server_name(account) + " · " + account.username : tr("未配置"));
     const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
     row(LanguageTimezoneSettings, tr("语言与时区"), std::string(i18n::language_name(settings.language)) + " · " +
