@@ -24,6 +24,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -p test_ci_changes.py -v
       - run: python3 -m unittest discover -s tests -p test_cos_guard.py -v
       - run: python3 -m unittest discover -s tests -p test_publish_cos.py -v
+      - run: python3 -m unittest discover -s tests -p test_publish_dot.py -v
       - name: Select checks
         id: changes
         shell: bash
