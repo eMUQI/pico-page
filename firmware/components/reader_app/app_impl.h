@@ -476,6 +476,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
     bool sleep_destination_captured = false;
+    bool sleep_waiting_for_dictionary = false;
     bool usb_prepared = false, usb_active = false, usb_confirm = false;
     UsbTransferAction usb_action = UsbTransferAction::None;
     std::optional<View> usb_request_view;
