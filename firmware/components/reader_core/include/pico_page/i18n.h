@@ -5,7 +5,7 @@
 #include <string_view>
 
 namespace pico_page::i18n {
-enum class Language { SimplifiedChinese, TraditionalChinese, English };
+enum class Language { SimplifiedChinese, TraditionalChinese, English, Vietnamese };
 
 const char* language_code(Language language);
 bool parse_language(std::string_view code, Language& language);

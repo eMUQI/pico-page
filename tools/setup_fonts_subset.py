@@ -2,9 +2,9 @@
 """Regenerate the embedded OFL subset with fonttools 4.60.1 in a local virtual environment."""
 from pathlib import Path
 import argparse
-import json
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from generate_translations import LOCALES, read_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEXT = (
@@ -25,6 +25,7 @@ SYMBOL_RANGES = (
     (0x3000, 0x303F),
     (0xFF00, 0xFFEF),
 )
+VIETNAMESE_LETTERS = "ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝàáâãèéêìíòóôõùúýĂăĐđĨĩŨũƠơƯư" + "".join(chr(c) for c in range(0x1EA0, 0x1EFA))
 
 
 def main():
@@ -37,9 +38,9 @@ def main():
     common = "".join((FONTS / "common_characters.txt").read_text(encoding="utf-8").split())
     if len(set(common)) != 3500:
         raise ValueError("common_characters.txt must hold exactly 3,500 distinct characters")
-    text += common
-    for language in ("zh-Hant", "en"):
-        catalog = json.loads((ROOT / f"firmware/components/reader_core/locales/{language}.json").read_text(encoding="utf-8"))
+    text += common + VIETNAMESE_LETTERS
+    for language, _, _ in LOCALES:
+        catalog = read_catalog(ROOT / f"firmware/components/reader_core/locales/{language}.json")
         text += "".join(catalog) + "".join(catalog.values())
     for path in args.strings:
         text += path.read_text(encoding="utf-8")

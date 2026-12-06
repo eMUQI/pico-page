@@ -4,6 +4,7 @@
 #include "upload_page.h"
 #include "upload_page_hant.h"
 #include "upload_page_en.h"
+#include "upload_page_vi.h"
 #include "esp_random.h"
 #include <algorithm>
 #include <charconv>
@@ -218,6 +219,7 @@ esp_err_t transfer_page(httpd_req_t* request) {
     switch (upload_language) {
     case i18n::Language::TraditionalChinese: source = upload_page_hant; break;
     case i18n::Language::English: source = upload_page_en; break;
+    case i18n::Language::Vietnamese: source = upload_page_vi; break;
     default: break;
     }
     auto page = std::string(source);

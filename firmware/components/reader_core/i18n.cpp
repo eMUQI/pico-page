@@ -14,11 +14,15 @@ constexpr Translation traditional[] = {
 constexpr Translation english[] = {
 #include "translations_en.inc"
 };
+constexpr Translation vietnamese[] = {
+#include "translations_vi.inc"
+};
 struct LanguageInfo { Language language; const char* code; const char* name; };
 constexpr LanguageInfo languages[] = {
     {Language::SimplifiedChinese, "zh-Hans", "简体中文"},
     {Language::TraditionalChinese, "zh-Hant", "繁體中文"},
     {Language::English, "en", "English"},
+    {Language::Vietnamese, "vi", "Tiếng Việt"},
 };
 }
 
@@ -48,6 +52,7 @@ const char* text(Language language, const char* source) {
     switch (language) {
     case Language::TraditionalChinese: begin = std::begin(traditional); end = std::end(traditional); break;
     case Language::English: begin = std::begin(english); end = std::end(english); break;
+    case Language::Vietnamese: begin = std::begin(vietnamese); end = std::end(vietnamese); break;
     default: return source;
     }
     const auto found = std::lower_bound(begin, end, source,

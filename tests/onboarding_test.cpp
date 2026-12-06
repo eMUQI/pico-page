@@ -110,9 +110,17 @@ int main(int argc, char** argv) {
         d.tap(practice ? 600 : 300, practice ? 50 : 1120); d.present();
         assert(app.view() == View::Library && FileStore(root.string()).load_settings().settings.onboarding_done);
     }
-    for (auto language : {i18n::Language::TraditionalChinese, i18n::Language::English}) for (bool async : {false, true}) {
-        const std::string tag = language == i18n::Language::English ? "english" : "traditional";
-        const int language_y = language == i18n::Language::English ? 480 : 340;
+    struct LanguageChoice {
+        i18n::Language language;
+        std::string tag;
+        int y;
+    };
+    const LanguageChoice language_choices[] = {
+        {i18n::Language::TraditionalChinese, "traditional", 340},
+        {i18n::Language::English, "english", 480},
+        {i18n::Language::Vietnamese, "vietnamese", 625},
+    };
+    for (const auto& [language, tag, language_y] : language_choices) for (bool async : {false, true}) {
         const auto root = base / (tag + (async ? "-async" : "-sync")); fs::create_directories(root);
         FileStore store(root.string());
         {
@@ -128,7 +136,8 @@ int main(int argc, char** argv) {
             d.tap(300, language_y); d.present();
             assert(app.language() == language);
             const auto saved = store.load_settings();
-            assert(saved.diagnostics.empty() && saved.settings.onboarding_in_progress && !saved.settings.onboarding_done);
+            assert(saved.diagnostics.empty() && saved.settings.language == language &&
+                   saved.settings.onboarding_in_progress && !saved.settings.onboarding_done);
             assert(store.needs_onboarding());
             d.capture((shots / ("language-" + tag + ".pgm")).string()); d.refresh(); d.sleep();
             d.input(Input::TouchCenter, true, 300, 200, true); assert(!app.pending_frame());
@@ -153,6 +162,7 @@ int main(int argc, char** argv) {
             assert(reboot.language() == language); d.present();
             d.input(Input::K3); d.present(); d.sleep();
             d.input(Input::K3); d.present(); d.sleep();
+            if (language == i18n::Language::Vietnamese) d.capture((shots / "practice-vietnamese.pgm").string());
             d.tap(600, 50); d.present(); assert(reboot.view() == View::Library);
             assert(store.load_settings().settings.onboarding_done && !store.load_settings().settings.onboarding_in_progress);
             assert(!store.needs_onboarding());

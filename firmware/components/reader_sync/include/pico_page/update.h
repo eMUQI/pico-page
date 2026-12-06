@@ -1,7 +1,9 @@
 #pragma once
 
 #include "pico_page/build_profile.h"
+#include "pico_page/i18n.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -36,22 +38,30 @@ bool development_build(std::string_view version);
 
 std::string release_version(std::string_view version);
 
+struct ReleaseNotes {
+    std::string markdown;
+    bool truncated = false;
+};
+
 struct Manifest {
-    std::string version, published_at, url, sha256, notes;
+    std::string version, published_at, url, sha256;
+    ReleaseNotes notes;
+    std::array<ReleaseNotes, 3> localized_notes;
     std::uint32_t size = 0;
     /** Schema versions the firmware writes; see progress_schema and config_schema. */
     int progress_schema = update::progress_schema, config_schema = update::config_schema;
-    /** True if the manifest reports truncation or the local reader applies notes_limit. */
-    bool notes_truncated = false;
 };
 
 /**
  * Reads a manifest of format 2 for this board and its partition layout. url must be an https address, size is nonzero,
  * sha256 is 64 hexadecimal digits and version is a release version without build metadata.
- * Whether the image fits a slot is left to evaluate(). notes is cut at notes_limit on a UTF-8
- * boundary. false, with an English diagnostic, for anything else.
+ * Whether the image fits a slot is left to evaluate(). Release notes are cut at notes_limit
+ * on a UTF-8 boundary. Unusable optional translations are ignored.
  */
 bool parse_manifest(const std::string& json, Manifest& manifest, std::string& error);
+
+/** Returns the translation for language if present, otherwise the primary release notes. */
+const ReleaseNotes& select_release_notes(const Manifest& manifest, i18n::Language language);
 
 /** True when either data schema is newer; installation requires confirmation, including development offers. */
 bool requires_schema_confirmation(const Manifest& manifest);
