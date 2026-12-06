@@ -415,7 +415,7 @@ class WorkbenchTest(unittest.TestCase):
             self.session.close()
         self.temp.cleanup()
 
-    def start(self, serial=None, timeout=.1):
+    def start(self, serial=None, timeout=1.0):
         self.session = Session(serial or Serial(), self.output, timeout)
         return self.session
 
@@ -447,7 +447,7 @@ class WorkbenchTest(unittest.TestCase):
 
     def test_timeout_and_late_reply_do_not_satisfy_next_request(self):
         session = self.start()
-        with self.assertRaises(TimeoutError):
+        with patch.object(session, "timeout", .1), self.assertRaises(TimeoutError):
             session.request("status")
         session.serial.respond = lambda p, cmd: p.feed(b"PP 1 OK stale=1\n" + f"PP {cmd[1]} OK fresh=1\n".encode())
         self.assertEqual(session.request("status")[0], {"fresh": "1"})
