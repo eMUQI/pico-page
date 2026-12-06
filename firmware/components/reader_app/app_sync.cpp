@@ -155,7 +155,7 @@ void ReaderApp::Impl::draw_sync() {
     const auto tz = clock_time::timezone(settings.timezone_offset_minutes)->label;
     const auto summary = !progress
         ? clock_running() ? network::live(wifi_hold) ? tr("设备时钟 · 正在校准") : tr("设备时钟 · 结束中")
-            : clock_time::valid(now) ? trf("设备时钟 · {tz}", {{"tz", tz}}) : tr("设备时钟 · 尚未校准")
+            : clock_time::valid(now) ? trf("设备时钟 · {tz}", {{"tz", tz}}) : tr("设备时钟")
         : txt_name(book_path) ? tr("TXT · 仅本机保存")
         : !badge_configured ? tr("阅读进度 · 未设置账户")
         : uploading ? tr("阅读进度 · 正在上传")
@@ -190,8 +190,8 @@ void ReaderApp::Impl::draw_sync_clock(std::time_t now, bool enabled, bool saved_
     const bool clock_valid = clock_time::valid(now);
     const auto& timezone = *clock_time::timezone(settings.timezone_offset_minutes);
     const auto current = clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准");
-    const auto detail = clock_valid ? std::string(timezone.label) + " · " + clock_panel::local_date(now, timezone.offset_minutes)
-                                    : trf("{tz} · 时钟未就绪", {{"tz", timezone.label}});
+    auto detail = std::string(timezone.label);
+    if (clock_valid) detail += " · " + clock_panel::local_date(now, timezone.offset_minutes);
     const auto last = clock_panel::last_calibration(now, last_clock_sync_at, saved_network, settings.language, timezone);
     sync_information_card(tr("当前时间"), current, detail, panel_card_left, panel_card_width, ui, clock_valid ? 34 : 28, true);
     sync_information_card(tr("上次校准"), last.value, last.detail, panel_card_right, panel_card_width, ui, 28, true);
