@@ -768,6 +768,7 @@ bool ReaderApp::begin_sleep() {
         impl_->view == View::PowerMenu || impl_->view == View::PowerOff || update_busy()) return false;
     impl_->pause_statistics();
     impl_->statistics_sleep_flushed = false;
+    impl_->sleep_waiting_for_dictionary = false;
     impl_->sleep_onboarding = impl_->view == View::Onboarding;
     impl_->sleep_origin = impl_->origin_for(impl_->view);
     impl_->sleep_destination_captured = true;
@@ -775,15 +776,13 @@ bool ReaderApp::begin_sleep() {
     return true;
 }
 bool ReaderApp::sleep_pending() const {
-    if (impl_->sleep_cover_deadline) return true;
-    if (!impl_->sleep_destination_captured) return false;
-    if (impl_->counting_job && impl_->counting_job->request.statistics) return true;
-    return impl_->foreground_job && ContentJob::dictionary_kind(impl_->foreground_job->request.kind) &&
-        impl_->foreground_job->started() && !impl_->foreground_job->done();
+    return impl_->sleep_cover_deadline || impl_->sleep_waiting_for_dictionary ||
+        (impl_->sleep_destination_captured && impl_->counting_job && impl_->counting_job->request.statistics);
 }
 void ReaderApp::cancel_sleep() {
     impl_->statistics_sleep_flushed = false;
     impl_->sleep_destination_captured = false;
+    impl_->sleep_waiting_for_dictionary = false;
     impl_->custom_sleep_attempted = false;
     impl_->custom_prepare_finished = false; impl_->custom_prepare_attempts = 0;
     impl_->custom_sleep_image.reset();
@@ -802,11 +801,14 @@ void ReaderApp::cancel_sleep() {
         impl_->start_wifi(WifiOperation::Kind::Connect, std::move(*target), impl_->manual_hold);
 }
 bool ReaderApp::prepare_sleep() {
+    impl_->sleep_waiting_for_dictionary = false;
     if (impl_->power_menu_wait) return false;
     impl_->pause_statistics();
     if (impl_->foreground_job && ContentJob::dictionary_kind(impl_->foreground_job->request.kind) &&
         impl_->foreground_job->started() && !impl_->foreground_job->done()) {
-        impl_->foreground_job->cancel(); return false;
+        impl_->sleep_waiting_for_dictionary = true;
+        impl_->foreground_job->cancel();
+        return false;
     }
     bool cover_attempted = false;
     if (impl_->sleep_cover_deadline) {
@@ -901,6 +903,7 @@ void ReaderApp::wake(bool slept) {
     impl_->custom_prepare_finished = false; impl_->custom_prepare_attempts = 0;
     impl_->custom_sleep_deadline.reset();
     impl_->sleep_destination_captured = false;
+    impl_->sleep_waiting_for_dictionary = false;
     impl_->custom_notice_pending = slept && impl_->settings.sleep_screen == "custom" && !impl_->custom_notice.empty();
     if (slept) impl_->sleep_wifi_target.reset();
     else cancel_sleep();

@@ -269,9 +269,8 @@ class ReaderApp {
      */
     bool begin_sleep();
     /**
-     * Saves progress and prepares a sleep frame. false with sleep_pending() means content
-     * work is still completing or handing back resources; poll again from the event loop. Other false
-     * results reject sleep. Present a successful frame before suspending storage or hardware.
+     * Saves progress and prepares a sleep frame. After a false result, retry from the event loop if
+     * sleep_pending() is true. Present a successful frame before suspending storage or hardware.
      */
     bool prepare_sleep();
     bool sleep_pending() const;
