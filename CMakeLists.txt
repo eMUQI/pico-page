@@ -116,7 +116,6 @@ target_compile_options(display_compatibility_test PRIVATE -Wall -Wextra -Werror)
 add_test(NAME display_compatibility COMMAND display_compatibility_test)
 add_subdirectory(firmware/components/reader_sync)
 add_subdirectory(firmware/components/reader_app)
-target_compile_definitions(reader_app PRIVATE PICO_PAGE_VERSION="${PROJECT_VER}")
 add_test(NAME project_version COMMAND ${Python3_EXECUTABLE} -m unittest discover
     -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_project_version.py -v)
 add_test(NAME ota_manifest COMMAND ${Python3_EXECUTABLE} -m unittest discover
@@ -158,6 +157,7 @@ add_test(NAME document COMMAND document_test ${document_fixtures}/valid.epub
     ${document_fixtures}/malformed.epub ${document_fixtures}/oversized-chapter.epub ${document_fixtures}/styled.epub
     ${document_fixtures}/image-flow.epub ${document_fixtures}/long-chapter.epub ${document_fixtures}/nested-toc.epub
     ${document_fixtures}/multi-part.epub)
+set_tests_properties(document PROPERTIES COST 110)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
@@ -202,7 +202,20 @@ target_link_libraries(onboarding_test PRIVATE reader_app)
 target_compile_options(onboarding_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME onboarding COMMAND onboarding_test)
 
-add_executable(app_test tests/app_test.cpp)
+add_executable(app_test
+    tests/app_test.cpp
+    tests/app_test_support.cpp
+    tests/app_covers_test.cpp
+    tests/app_card_flow_test.cpp
+    tests/app_content_failure_test.cpp
+    tests/app_dictionary_test.cpp
+    tests/app_sleep_test.cpp
+    tests/app_lock_screen_test.cpp
+    tests/app_typography_test.cpp
+    tests/app_navigation_test.cpp
+    tests/app_txt_test.cpp
+    tests/app_sync_test.cpp
+    tests/app_bookmarks_test.cpp)
 add_dependencies(app_test document_fixtures_target dictionary_fixtures_target)
 target_link_libraries(app_test PRIVATE reader_app reader_input)
 target_compile_options(app_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -210,8 +223,27 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_options(app_test PRIVATE "LINKER:--wrap=malloc" "LINKER:--wrap=fopen" "LINKER:--wrap=readdir" "LINKER:--wrap=lstat")
     target_compile_definitions(app_test PRIVATE PICO_PAGE_WRAP_MALLOC_TEST=1 PICO_PAGE_WRAP_LIBRARY_IO_TEST=1)
 endif()
-add_test(NAME app COMMAND app_test ${document_fixtures}
-    ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf)
+foreach(entry
+    "card_flow:180"
+    "covers:140"
+    "content_failure:110"
+    "sleep:100"
+    "txt:100"
+    "dictionary:90"
+    "navigation:85"
+    "lock_screen:70"
+    "bookmarks:65"
+    "typography:60"
+    "sync:60")
+    string(REPLACE ":" ";" pair "${entry}")
+    list(GET pair 0 suite)
+    list(GET pair 1 cost)
+    add_test(NAME app_${suite} COMMAND app_test ${document_fixtures}
+        ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf --suite=${suite})
+    set_tests_properties(app_${suite} PROPERTIES COST ${cost} FIXTURES_SETUP app_suites)
+endforeach()
+add_test(NAME app COMMAND ${CMAKE_COMMAND} -E true)
+set_tests_properties(app PROPERTIES FIXTURES_REQUIRED app_suites)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(library_async_test tests/library_async_test.cpp)
@@ -219,6 +251,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_options(library_async_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
     target_link_options(library_async_test PRIVATE "LINKER:--wrap=fopen" "LINKER:--wrap=opendir")
     add_test(NAME library_async COMMAND library_async_test)
+    set_tests_properties(library_async PROPERTIES COST 42)
 endif()
 
 add_executable(chapter_jump_test tests/chapter_jump_test.cpp)
@@ -234,6 +267,7 @@ target_link_libraries(statistics_app_test PRIVATE reader_app)
 target_compile_options(statistics_app_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME statistics_app COMMAND statistics_app_test ${document_fixtures}
     ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf)
+set_tests_properties(statistics_app PROPERTIES COST 35)
 
 add_executable(provision_test tests/provision_test.cpp)
 target_link_libraries(provision_test PRIVATE reader_sync)

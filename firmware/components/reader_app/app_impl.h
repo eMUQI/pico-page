@@ -38,6 +38,9 @@
 #endif
 
 namespace pico_page {
+#ifndef ESP_PLATFORM
+const char* host_firmware_version();
+#endif
 namespace app_detail {
 using graphics::decode_utf8;
 inline constexpr int footer_top = 1128, toolbar_top = 1080;
@@ -3189,7 +3192,7 @@ struct ReaderApp::Impl final : DisplayBackend {
 #ifdef ESP_PLATFORM
         return esp_app_get_description()->version;
 #else
-        return PICO_PAGE_VERSION;
+        return host_firmware_version();
 #endif
     }
     StorageUsage storage_usage;

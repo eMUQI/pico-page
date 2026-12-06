@@ -1,38 +1,19 @@
 name: Firmware build
-on: [pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: firmware-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      firmware: ${{ steps.changes.outputs.firmware }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Select firmware checks
-        id: changes
-        shell: bash
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 tools/ci_changes.py --base "$PR_BASE_SHA" | tee -a "$GITHUB_OUTPUT"
-      - name: Test firmware build checks
-        run: python3 -m unittest discover -s tests -p test_check_firmware_build.py -v
-
   build:
-    needs: changes
-    if: needs.changes.outputs.firmware == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    container:
-      image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -41,65 +22,159 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 256Mi
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           clean: true
           persist-credentials: false
-      - name: Verify ESP-IDF revision and apply project linker patch
+      - name: Select firmware checks
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
-          git config --global --add safe.directory "$PWD"
-          expected=$(cat firmware/board/esp-idf-revision.txt)
+          comparison=()
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            comparison=(--base "$PR_BASE_SHA")
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && \
+             [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && \
+             git cat-file -e "$PUSH_BEFORE_SHA^{commit}" 2>/dev/null; then
+            comparison=(--compare "$PUSH_BEFORE_SHA")
+          fi
+          python3 tools/ci_changes.py "${comparison[@]}" | tee -a "$GITHUB_OUTPUT"
+      - name: Test firmware build checks
+        run: python3 -m unittest discover -s tests -p test_check_firmware_build.py -v
+      - name: Configure ESP-IDF paths
+        if: steps.changes.outputs.firmware == 'true'
+        run: |
+          echo "IDF_PATH=$HOME/.pico-esp-idf/esp-idf" >> "$GITHUB_ENV"
+          echo "IDF_TOOLS_PATH=$HOME/.pico-esp-idf/tools" >> "$GITHUB_ENV"
+          echo "CCACHE_DIR=$PWD/.local/firmware-ccache" >> "$GITHUB_ENV"
+          echo "IDF_COMPONENT_CACHE_PATH=$PWD/.local/idf-component-cache" >> "$GITHUB_ENV"
+      - name: Install firmware build dependencies
+        if: steps.changes.outputs.firmware == 'true'
+        run: |
+          packages=(ccache)
+          command -v cmake >/dev/null || packages+=(cmake)
+          command -v ninja >/dev/null || packages+=(ninja-build)
+          command -v flex >/dev/null || packages+=(flex)
+          command -v bison >/dev/null || packages+=(bison)
+          /usr/bin/python3 -c 'import venv, ensurepip' 2>/dev/null || packages+=(python3-venv)
+          apt_args=()
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            apt_sources=$(mktemp -d)
+            trap 'rm -rf "$apt_sources"' EXIT
+            cp /etc/apt/sources.list.d/ubuntu.sources "$apt_sources/"
+            apt_args=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$apt_sources" -o APT::Get::List-Cleanup=0)
+          fi
+          sudo apt-get update "${apt_args[@]}"
+          sudo apt-get install -y --no-upgrade --no-install-recommends \
+            -o Dpkg::Options::=--force-unsafe-io "${apt_args[@]}" "${packages[@]}"
+      - name: Cache ESP-IDF toolchain
+        id: idf_cache
+        if: steps.changes.outputs.firmware == 'true'
+        uses: actions/cache@v5
+        with:
+          path: |
+            ${{ env.IDF_PATH }}
+            ${{ env.IDF_TOOLS_PATH }}
+          key: firmware-idf-esp32s3-${{ runner.os }}-${{ runner.arch }}-py312-${{ hashFiles('firmware/board/esp-idf-revision.txt', 'firmware/board/patches/esp-idf-ext-ram-linker.patch') }}
+      - name: Prepare pinned ESP-IDF v6.1 for ESP32-S3
+        if: steps.changes.outputs.firmware == 'true'
+        run: |
+          expected=$(tr -d '[:space:]' < firmware/board/esp-idf-revision.txt)
+          if [ "${{ steps.idf_cache.outputs.cache-hit }}" != "true" ]; then
+            rm -rf "$IDF_PATH" "$IDF_TOOLS_PATH"
+            mkdir -p "$IDF_PATH" "$IDF_TOOLS_PATH"
+            git init -q "$IDF_PATH"
+            git -C "$IDF_PATH" remote add origin https://github.com/espressif/esp-idf.git
+            git -C "$IDF_PATH" fetch --depth 1 origin "$expected"
+            git -C "$IDF_PATH" checkout --detach "$expected"
+            git -C "$IDF_PATH" submodule update --init --recursive --depth 1 --jobs 8 || \
+              git -C "$IDF_PATH" submodule update --init --recursive --jobs 8
+            git -C "$IDF_PATH" apply "$PWD/firmware/board/patches/esp-idf-ext-ram-linker.patch"
+            /usr/bin/python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install xtensa-esp-elf esp-rom-elfs
+            /usr/bin/python3 "$IDF_PATH/tools/idf_tools.py" --non-interactive install-python-env
+            rm -rf "$IDF_TOOLS_PATH/dist"
+          fi
           actual=$(git -C "$IDF_PATH" rev-parse HEAD)
-          if [[ "$expected" != "$actual" ]]; then
-            echo "ESP-IDF image contains $actual, expected $expected from firmware/board/esp-idf-revision.txt" >&2
+          if [ "$expected" != "$actual" ]; then
+            echo "ESP-IDF checkout contains $actual, expected $expected from firmware/board/esp-idf-revision.txt" >&2
             exit 1
           fi
-          git -C "$IDF_PATH" apply "$PWD/firmware/board/patches/esp-idf-ext-ram-linker.patch"
-          source "$IDF_PATH/export.sh"
+          venv_dir=$(find "$IDF_TOOLS_PATH/python_env" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          rom_dir=$(find "$IDF_TOOLS_PATH/tools/esp-rom-elfs" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          xtensa_compilers=("$IDF_TOOLS_PATH"/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc)
+          if [ -z "$venv_dir" ] || [ -z "$rom_dir" ] || \
+             [ "${#xtensa_compilers[@]}" -ne 1 ] || [ ! -x "${xtensa_compilers[0]}" ]; then
+            echo "Incomplete ESP-IDF toolchain in $IDF_TOOLS_PATH" >&2
+            exit 1
+          fi
+          xtensa_bin=${xtensa_compilers[0]%/*}
+          idf_ver=$(/usr/bin/python3 -c 'import re, sys; t = open(sys.argv[1]).read(); print(re.search(r"IDF_VERSION_MAJOR\s+(\d+)", t)[1] + "." + re.search(r"IDF_VERSION_MINOR\s+(\d+)", t)[1])' "$IDF_PATH/tools/cmake/version.cmake")
+          echo "IDF_PYTHON_ENV_PATH=$venv_dir" >> "$GITHUB_ENV"
+          echo "ESP_IDF_VERSION=$idf_ver" >> "$GITHUB_ENV"
+          echo "ESP_ROM_ELF_DIR=$rom_dir/" >> "$GITHUB_ENV"
+          {
+            echo "$venv_dir/bin"
+            echo "$xtensa_bin"
+            echo "$IDF_PATH/tools"
+          } >> "$GITHUB_PATH"
+          export IDF_PYTHON_ENV_PATH="$venv_dir"
+          export ESP_IDF_VERSION="$idf_ver"
+          export ESP_ROM_ELF_DIR="$rom_dir/"
+          export PATH="$venv_dir/bin:$xtensa_bin:$IDF_PATH/tools:$PATH"
           idf.py --version
           xtensa-esp32s3-elf-gcc --version
           python --version
           cmake --version
           ninja --version
-          echo "CCACHE_DIR=$PWD/.local/firmware-ccache" >> "$GITHUB_ENV"
-          echo "IDF_COMPONENT_CACHE_PATH=$PWD/.local/idf-component-cache" >> "$GITHUB_ENV"
+          ccache --version
       - name: Cache dependency inputs
+        if: steps.changes.outputs.firmware == 'true'
         uses: actions/cache@v5
         with:
           path: |
             .local/downloads/freetype.tar.gz
             .local/idf-component-cache
-          key: firmware-inputs-${{ runner.arch }}-${{ hashFiles('.github/workflows/firmware.yml', 'tools/setup_fonts.py', 'firmware/board/esp-idf-revision.txt', 'firmware/dependencies.lock', 'firmware/**/idf_component.yml') }}
+            .local/read_pico_firmware
+          key: firmware-inputs-${{ runner.arch }}-${{ hashFiles('.github/workflows/firmware.yml', 'tools/setup_fonts.py', 'firmware/board/esp-idf-revision.txt', 'firmware/board/bsp-revision.txt', 'firmware/dependencies.lock', 'firmware/**/idf_component.yml') }}
       - name: Cache compiler outputs
+        if: steps.changes.outputs.firmware == 'true'
         uses: actions/cache@v5
         with:
           path: .local/firmware-ccache
-          key: firmware-ccache-${{ runner.arch }}-${{ hashFiles('.github/workflows/firmware.yml', 'firmware/board/**', 'firmware/configs/release.defaults', 'firmware/dependencies.lock', 'firmware/**/idf_component.yml', 'tools/setup_fonts.py', 'tools/build_firmware.sh') }}
+          key: firmware-ccache-${{ runner.arch }}-${{ hashFiles('firmware/board/esp-idf-revision.txt', 'firmware/board/patches/esp-idf-ext-ram-linker.patch', 'firmware/configs/release.defaults') }}-${{ github.sha }}
+          restore-keys: |
+            firmware-ccache-${{ runner.arch }}-${{ hashFiles('firmware/board/esp-idf-revision.txt', 'firmware/board/patches/esp-idf-ext-ram-linker.patch', 'firmware/configs/release.defaults') }}-
+            firmware-ccache-${{ runner.arch }}-
       - name: Prepare pinned graphics dependencies
+        if: steps.changes.outputs.firmware == 'true'
         run: python3 tools/setup_fonts.py --freetype-only
       - name: Compile Read Pico release configuration
+        if: steps.changes.outputs.firmware == 'true'
         run: |
-          source "$IDF_PATH/export.sh"
+          ccache --zero-stats
           sh tools/build_firmware.sh release || {
             git status --short
             git diff HEAD -- firmware/dependencies.lock
             exit 1
           }
       - name: Check firmware image, OTA slots and build provenance
+        if: steps.changes.outputs.firmware == 'true'
         run: |
-          source "$IDF_PATH/export.sh"
           python tools/check_firmware_build.py build/firmware-release --expect-commit "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
           cat build/firmware-release/provenance.json
       - name: Report component sizes from the linker map
+        if: steps.changes.outputs.firmware == 'true'
         run: |
-          source "$IDF_PATH/export.sh"
           build="$PWD/build/firmware-release"
           idf.py -C firmware -B "$build" size-components --format csv --output-file "$build/size-components.csv"
           cat "$build/size-components.csv"
           ccache --show-stats
       - name: Keep ESP-IDF logs on failure
-        if: failure()
+        if: failure() && steps.changes.outputs.firmware == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: firmware-build-logs
