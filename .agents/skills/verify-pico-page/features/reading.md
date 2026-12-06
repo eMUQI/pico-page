@@ -1,17 +1,34 @@
-# Open and render a book on host
+# Open, turn, and resume a book on host
 
 ## Sub-features
 
-Open a synthetic book, turn pages, force refresh, inspect captured pixels, and confirm saved position through the existing behavior tests.
+Open an EPUB from the library, turn a page across a chapter, force a full refresh, save, and resume in a new process. Capture any screen for a UI change.
 
 ## How to get to it (user POV)
 
-The reader opens a book from the library and uses the same application actions as the device. Host substitutes the display backend.
+Tap the book in the library. Press K3 to advance and K2 to refresh the current page. Put the reader to sleep to commit progress. Relaunch and tap Continue Reading.
 
 ## Driving it with the headless reader
 
-Use the build and dependency commands in `tools/host/README.md`. Prepare a dedicated card directory with a generated EPUB from `build/host/document-fixtures`, the pinned test font, and test settings. Run `build/host/pico_page --card` with that directory plus `--headless --script` with a local script path. Use the documented `open`, `k3`, `k2`, and `capture` commands. Give `capture` an absolute output path. Inspect the captured image and compare persisted position where the task requires it. Run the affected registered CTest entries from `tests/README.md`; use the full matrix for shared core changes.
+The `host_reading` CTest runs this journey through the real `pico_page` binary and a fresh card. It asserts the frame log, compares the captures and checks the saved source anchor across the relaunch. Prepare fonts and the Debug build as in the [test guide](../../../../tests/README.md).
+
+```sh
+cmake --build build/host --target pico_page --parallel 4
+ctest --test-dir build/host -R '^host_reading$' --no-tests=error --output-on-failure
+```
+
+Look at the captures in `build/host/host-reading/` together with `result.json`, and copy the directory into the run's evidence directory. For shared-core changes, also run the affected registered CTest entries.
+
+## Capture a UI screen
+
+For a UI change, write a script with the [headless commands](../../../../tools/host/README.md#脚本与截图) that reaches the changed screen and captures it with an absolute output path. Run it against a dedicated copy of a card, never a personal library:
+
+```sh
+build/host/pico_page --card "$card" --headless --script "$run_dir/ui.script"
+```
+
+Render the same script before and after the change and compare the captures. Wipe old captures first so no stale screen is reported.
 
 ## Gotchas
 
-Do not point automated input at a personal library. Missing fonts or fixtures are prerequisites to fix, not grounds to skip assertions. A captured bitmap verifies host rendering and cannot establish refresh waveform, physical touch, ghosting, or power behavior.
+`host_reading` taps the first row of a one-book list view. When the library layout changes, update the coordinate in `tests/host_reading_check.py` from the new `library.bmp`. Host bitmaps establish rendered output only. Check waveforms, touch, ghosting, and power on authorized hardware.

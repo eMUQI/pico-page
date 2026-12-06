@@ -11,7 +11,7 @@ ctest --test-dir build/host --output-on-failure
 
 `-N` 只列举已注册的测试；需要 Node.js 的入口在找不到 Node 时不注册，不能以跳过代替验证。显示补丁验证加 `-DPICO_PAGE_TEST_BSP_WAVEFORM=ON`，配置时调用 `tools/setup_bsp.sh` 准备固定 BSP，首次需要网络，CI 的 Debug 与 sanitizer 均启用。诊断埋点用 `-DPICO_PAGE_HOST_TRACE_EVENTS=ON`，见[设备诊断](../docs/development/device-diagnostics.md)。
 
-测试 EPUB 由脚本生成。请勿提交个人书籍。`app_test` 使用 `setup_fonts` 下载的完整文楷字体。运行 `ctest --test-dir build/host -R '^app$' --parallel 4 --no-tests=error --output-on-failure` 会执行全部应用套件。可用 `ctest -N` 查看 `app_` 开头的套件名，再按名称运行单个套件。墨水屏、TF 掉电、真实账户与 KOReader 接续按[验收清单](../docs/development/acceptance.md)另行验证。
+测试 EPUB 由脚本生成。请勿提交个人书籍。`app_test` 使用 `setup_fonts` 下载的完整文楷字体。运行 `ctest --test-dir build/host -R '^app$' --parallel 4 --no-tests=error --output-on-failure` 会执行全部应用套件。可用 `ctest -N` 查看 `app_` 开头的套件名，再按名称运行单个套件。`host_reading` 用桌面程序 `pico_page` 和临时卡，依次检查从书库打开、跨章翻页、K2 全刷、休眠保存和重启后继续阅读，截图与 `result.json` 保留在构建目录的 `host-reading/`。墨水屏、TF 掉电、真实账户与 KOReader 接续按[验收清单](../docs/development/acceptance.md)另行验证。
 
 ## 公开 EPUB 样本
 

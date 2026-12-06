@@ -5,28 +5,30 @@ description: Verify Pico Page changes with its existing host tests, command-line
 
 # Verify Pico Page
 
-Read the root AGENTS.md verification matrix and select the affected paths from [the feature map](features/README.md). Reuse those commands and existing assertions. Report a missing prerequisite instead of silently reducing coverage.
+The root AGENTS.md verification matrix decides which checks a change needs, and its evidence, credential and authorization rules apply here unchanged. This skill maps each feature to the command that exercises it and fixes the report format.
 
-## Launch
+## Run
 
-Run from the repository root. For Python tool changes, run the actual CLI with the same input before and after the change, plus its existing unittest target. For shared C++ changes, follow `docs/development/environment.md` to prepare the pinned fonts and toolchain, configure and build host, and inspect `ctest --test-dir build/host -N` before running the required tests. Use `tools/host/README.md` for the headless reader. Build firmware when AGENTS requires it.
+1. Record `git rev-parse HEAD` and `git status --short`. For a bug, reproduce the failure first and reuse the same input after the fix.
+2. Pick the entries touched by the change from [the feature map](features/README.md). For host checks, confirm with `ctest --test-dir build/host -N` that the selected tests are registered.
+3. Run each command through the normal user or CLI route, never through internal state setters. Check the exit code and any JSON verdict separately.
+4. Keep the commands, exit codes, logs and outputs in a new directory under `.local/verification/`.
+5. Stop only the processes this run started and release their files and serial ports. Record any state left on a test device.
 
-For a device path, read `docs/development/device-diagnostics.md` first. Use an already identified diagnostic device only with current task authorization. This skill does not flash or select a partition. Do not open a serial port already owned by another process.
+Device paths need a current task authorization and an already identified diagnostic device. Read the [device diagnostics guide](../../../docs/development/device-diagnostics.md) first. This skill never flashes, selects a partition or opens a serial port owned by another process.
 
-## Doctor
+## Report
 
-Check `git status --short` and the current commit before a run. For a CLI, run its `--help` and verify the input files exist and contain the intended synthetic or authorized data. For host, confirm the requested test is registered and its fonts and fixtures are available. For a device, verify the attached build, test conditions, serial ownership, and initial state through the existing console and workbench checks. A responding process or accepted input alone does not prove the requested behavior.
+List every applicable layer, using the statuses from the [evidence format](../../../docs/development/acceptance.md#证据格式与样本): `not_run`, `pass_host_only`, `fail`, `blocked`, `pass_hardware`.
 
-## Drive
+| Layer | Status | Evidence or reason |
+| --- | --- | --- |
+| Documentation and diff checks | | |
+| Host CTest (registered count) | | |
+| Sanitizer CTest | | |
+| Firmware build | | |
+| Device workbench scenario | | |
+| Physical observation (panel, touch, power) | | |
+| KOReader round trip | | |
 
-Follow the selected feature entry. Exercise the normal command or input route and inspect its output and side effects. Avoid internal state setters as a substitute for the actual user path. Use a dedicated test card for host and synthetic books for automated device scenarios. Keep one writer per card directory and one owner per serial device.
-
-## Evidence
-
-Store original inputs, commands, exit status, stdout, stderr, and resulting artifacts under a new directory in `.local/verification/`. Do not commit credentials, private books, raw device logs, or complete sdkconfig files. For a bug, retain the failing-before and passing-after results from the same reproduction. When the CLI reports a verdict in JSON, inspect that verdict as well as its process exit code.
-
-Separate source checks, host behavior, sanitizer results, firmware builds, device protocol evidence, and physical acceptance. Headless pixels do not establish panel quality; a fixture or model does not establish TF reliability. Summarize failures and missing evidence instead of converting them into success.
-
-## Cleanup
-
-Stop only processes started by this run and close their file or serial handles. Preserve proof artifacts after cleanup. Restore a test device's temporary settings only within the task's authorization and record any state left behind. Do not erase user files or discard unrelated checkout changes. Finish with the applicable checks from AGENTS, `python3 tools/check_docs.py`, and `git diff --check`.
+Fill `Evidence or reason` with the evidence directory, or the missing prerequisite for `not_run` and `blocked`. A layer passes only on its own evidence: host pixels say nothing about the panel, and a fixture says nothing about TF reliability.
