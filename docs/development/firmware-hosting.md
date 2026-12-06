@@ -45,3 +45,13 @@ GitHub 到 COS 的新镜像上传若返回 `UserNetworkTooSlow`，可从腾讯�
 1. 从对应干净标签构建并核验正式附件，或下载正式 Release 附件，确认应用与全量镜像的版本、长度及 SHA-256。
 2. 管理员登录腾讯云控制台，在同一桶根目录上传这两个带版本号的 BIN，选择标准存储并继承桶权限。同名对象已存在时先完整读回比较，只复用一致内容，不覆盖不同内容；不上传可变清单或修改 ACL。
 3. 完整匿名读回两镜像并与正式附件比较，核对官网来源 CORS 后，在 main 手动运行 `Website build`。等待认证与公开读回、Pages 部署及生产检查全部成功，再独立核对官网清单、安装页版本／摘要、更新日志和部署标识。
+
+## 小纸官网分发
+
+[小纸 Pico 产品页](https://dot.mindreset.tech/product/read)使用现有的 Pico Page 软件项目提供「即刻安装」。发布标签包含 `Dot firmware release` 工作流及其上传工具时，公开 GitHub 正式 Release 会触发小纸发布。工作流核对同一标签下的版本、分区布局和 GitHub 附件摘要，再将完整安装镜像作为 `merged` 送交小纸稳定渠道审核。小纸上的更新说明取自正式清单中的简体中文和英文。审核通过后，小纸会自动公开该版本。[小纸版本发布规则](https://dot.mindreset.tech/docs/service/open/organization_software/publish)
+
+在 GitHub 的 `dot-release` Environment 中设置两项配置。变量 `DOT_FIRMWARE_ID` 指向现有 Pico Page 软件项目，密钥 `DOT_ORG_API_KEY` 使用该项目所属组织的 API key。[小纸组织凭据](https://dot.mindreset.tech/docs/service/open/organization/credentials)
+
+从默认分支手动运行工作流时，`verify` 模式只核对指定公开正式标签的附件，可用 `v0.9.0` 演练。`submit` 模式用于向小纸送审同一版本。镜像摘要一致的草稿可继续送审，已送审或已发布的版本会显示当前状态。若小纸要求修改，从组织后台查看审核意见，再按[小纸的重提说明](https://dot.mindreset.tech/docs/service/open/organization_software/review)处理。
+
+工作流返回「审核中」时，以小纸后台的审核结果为准。批准后，核对产品页「即刻安装」提供的版本号，并对照 GitHub Release 的完整安装镜像摘要。
