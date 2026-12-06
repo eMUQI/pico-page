@@ -1,0 +1,447 @@
+#include "app_test_support.h"
+
+namespace pico_page::app_test {
+
+namespace {
+
+void run_sleep_worker_checks(const Context& ctx) {
+    const fs::path& card = ctx.card;
+    const fs::path& fixtures = ctx.fixtures;
+    {
+        using namespace pico_page::platform;
+        using namespace pico_page::input;
+        const auto root = card / "SleepInput";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-input", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        driver.key(Input::K3); driver.present(); driver.complete_content();
+        for (const auto kind : {EventKind::K1, EventKind::K3, EventKind::K2, EventKind::Touch}) {
+            const auto saved = *app.saved_record();
+            const auto pixels = app.canvas().pixels();
+            assert(sleep_frame(app)); driver.present();
+            app.wake(false);
+            assert(app.view() == View::Loading);
+            SleepInput input;
+            input.begin();
+            for (const auto phase : {EventPhase::Begin, EventPhase::End, EventPhase::Cancel}) {
+                assert(SleepInput::ignores(kind));
+                input.accept({kind, phase, 1, 342, 500});
+                assert(input.active() && !input.menu() && !input.power());
+            }
+            driver.present(); driver.complete_content();
+            assert(app.view() == View::Reading && *app.saved_record() == saved);
+            assert(std::equal(pixels.begin(), pixels.begin() + 1128 * app.canvas().stride(), app.canvas().pixels().begin()));
+            input.clear();
+            const auto restored_pixels = app.canvas().pixels();
+            if (kind == EventKind::Touch) driver.tap(342, 500);
+            else driver.key(kind == EventKind::K1 ? Input::K1 : kind == EventKind::K3 ? Input::K3 : Input::K2);
+            if (kind == EventKind::K2)
+                assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
+            driver.present(); driver.complete_content();
+            if (kind == EventKind::K1 || kind == EventKind::K3) {
+                assert(app.saved_record()->anchor != saved.anchor);
+            } else if (kind == EventKind::Touch) {
+                assert(app.view() == View::Tools);
+            } else assert(*app.saved_record() == saved && app.canvas().pixels() == restored_pixels);
+        }
+        driver.tap(50, 50); driver.present();
+        assert(app.view() == View::Library && app.can_long_press_at(300, 220));
+        assert(!app.can_long_press_at(50, 50));
+        assert(sleep_frame(app)); driver.present(); app.wake(false); driver.present();
+        SleepInput input;
+        input.begin();
+        input.accept({EventKind::Touch, EventPhase::Begin, 2, 300, 220, 1000});
+        input.accept({EventKind::Touch, EventPhase::End, 2, 300, 220, 1000 + kLongPressUs});
+        assert(app.view() == View::Library && !input.menu() && !input.power());
+        input.accept({EventKind::PowerLong});
+        input.accept({EventKind::InputReset});
+        assert(input.menu());
+        assert(app.show_power_menu()); driver.present();
+        assert(app.view() == View::PowerMenu);
+        input.clear();
+    }
+    {
+        const auto root = card / "SleepWorker";
+        fs::create_directories(root / "Books"); fs::create_directories(root / "PicoPage");
+        fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-worker", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        assert(sleep_frame(app)); driver.present();
+        const auto default_sleep_pixels = app.canvas().pixels();
+        app.wake(); driver.present();
+        opened(app, "Books/cover.epub"); driver.present();
+        driver.complete_content();
+        const auto cold_decodes = graphics::image_decode_count();
+        const auto saved = *app.saved_record();
+        const auto body_pixels = app.canvas().pixels();
+        assert(!app.book_pages());
+        ContentJob::delay_starts_for_test(ContentJob::Kind::SleepCover, std::chrono::seconds(6));
+        assert(!app.prepare_sleep() && app.sleep_pending());
+        ContentJob::delay_starts_for_test(ContentJob::Kind::SleepCover, std::chrono::milliseconds(0));
+        assert(!app.pending_frame() && app.canvas().pixels() == body_pixels && *app.saved_record() == saved);
+        assert(sleep_frame(app)); driver.present();
+        assert(graphics::image_decode_count() == cold_decodes + 1 && app.view() == View::Sleeping);
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(*app.saved_record() == saved);
+        app.wake(); driver.present(); driver.complete_content();
+        bool old_entry_written = false;
+        for (const auto& entry : fs::directory_iterator(root / "PicoPage/cache/covers")) {
+            if (entry.path().filename().string().find("-684x1040c") == std::string::npos) continue;
+            auto bytes = read(entry.path());
+            assert(bytes.rfind("PPCOVER4\n", 0) == 0);
+            std::size_t header_end = 0;
+            for (int line = 0; line < 3; ++line) header_end = bytes.find('\n', header_end) + 1;
+            assert(header_end > 0 && header_end < bytes.size());
+            bytes.resize(header_end); bytes.replace(0, 8, "PPCOVER3");
+            write(entry.path(), bytes); old_entry_written = true;
+        }
+        assert(old_entry_written);
+        assert(sleep_frame(app)); driver.present();
+        assert(graphics::image_decode_count() == cold_decodes + 2);
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        app.wake(); driver.present(); driver.complete_content();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        const auto prepared_decodes = graphics::image_decode_count();
+        assert(sleep_frame(app)); driver.present();
+        assert(graphics::image_decode_count() == prepared_decodes && app.view() == View::Sleeping);
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        app.wake(); driver.present(); driver.complete_content();
+        fs::remove_all(root / "PicoPage/cache/covers");
+        while (app.save_due() || app.save_busy() || app.background_due()) {
+            if (app.save_due()) app.save_progress();
+            app.background_step(); app.poll_background();
+            if (app.pending_frame()) driver.present_pagination_footer();
+            assert(std::string(app.background_state()) != "sleep-cover" && !fs::exists(root / "PicoPage/cache/covers"));
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(graphics::image_decode_count() == prepared_decodes && app.book_pages());
+        const auto sleep_with_default_cover = [&] {
+            assert(app.begin_sleep()); driver.present();
+            assert(app.prepare_sleep() && !app.sleep_pending()); driver.present();
+            assert(app.view() == View::Sleeping && app.canvas().pixels() == default_sleep_pixels);
+            assert(*app.saved_record() == saved);
+            app.wake(); driver.present();
+        };
+        driver.typography();
+        assert(sleep_frame(app)); driver.present();
+        assert(app.view() == View::Sleeping && *app.saved_record() == saved);
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading);
+        driver.tap(342, 500); driver.present();
+        driver.tap(60, 50); driver.present();
+        assert(app.view() == View::Library);
+        sleep_with_default_cover();
+        assert(app.view() == View::Library);
+        driver.tap(600, 50); driver.present();
+        driver.tap(340, 470); driver.present();
+        assert(app.view() == View::Refresh);
+        driver.tap(300, 270); driver.present(); driver.complete_content();
+        assert(app.view() == View::Typography);
+        sleep_with_default_cover();
+        assert(app.view() == View::Settings);
+        driver.tap(60, 50); driver.present();
+        assert(app.view() == View::Library);
+        driver.tap(100, 230); driver.present();
+        assert(app.view() == View::Reading && *app.saved_record() == saved);
+    }
+    {
+        const auto root = card / "SleepAdopt";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-adopt", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/cover.epub");
+        const auto content_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        do {
+            if (app.pending_frame()) app.complete_frame(true);
+            app.poll_background();
+            assert(std::chrono::steady_clock::now() < content_deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        } while (app.content_busy() || app.pending_frame());
+        assert(app.save_due() && !app.background_due());
+        app.background_step();
+        assert(!app.background_due());
+        app.save_progress();
+        while (app.save_busy()) {
+            app.poll_background();
+            assert(std::chrono::steady_clock::now() < content_deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(!app.save_due() && std::string(app.background_state()) != "sleep-cover");
+        const auto pixels = app.canvas().pixels();
+        assert(!app.prepare_sleep() && app.sleep_pending());
+        app.cancel_sleep();
+        assert(!app.sleep_pending() && std::string(app.background_state()) == "sleep-cover");
+        ContentJob::fail_starts_for_test(ContentJob::Kind::SleepCover, 1, ContentJob::StartFailure::TaskCreate);
+        assert(!app.prepare_sleep() && app.sleep_pending());
+        ContentJob::fail_starts_for_test(ContentJob::Kind::SleepCover, 0, ContentJob::StartFailure::TaskCreate);
+        assert(app.canvas().pixels() == pixels && !app.pending_frame());
+        assert(sleep_frame(app)); driver.present();
+        assert(app.view() == View::Sleeping);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(sleep_frame(app)); driver.present();
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+    }
+    {
+        const auto root = card / "SleepHandoff";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-handoff", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/cover.epub"); driver.present();
+        driver.complete_content();
+        const auto saved = *app.saved_record();
+        const auto pixels = app.canvas().pixels();
+        assert(app.begin_sleep() && app.pending_frame());
+        app.poll_background();
+        assert(*app.saved_record() == saved && app.pending_frame()->purpose == FramePurpose::Overlay);
+        driver.present(); app.cancel_sleep(); driver.present();
+        assert(*app.saved_record() == saved && app.canvas().pixels() == pixels);
+        fs::remove_all(root / "PicoPage/cache/covers");
+        write(root / "PicoPage/cache/covers", "blocked");
+        assert(!app.prepare_sleep() && app.sleep_pending());
+        app.cancel_sleep();
+        assert(!app.sleep_pending() && app.view() == View::Reading);
+        assert(app.show_power_menu());
+        assert(app.view() == View::Reading && !app.pending_frame());
+        assert(!app.prepare_sleep());
+        driver.key(Input::K2);
+        assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
+        driver.present();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (app.view() != View::PowerMenu) {
+            app.poll_background();
+            assert(*app.saved_record() == saved);
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        driver.present(); driver.tap(300, 1120); driver.present();
+        assert(app.view() == View::Reading && app.canvas().pixels() == pixels);
+        assert(std::string(app.background_state()) != "sleep-cover");
+        const auto retry_decodes = graphics::image_decode_count();
+        assert(sleep_frame(app)); driver.present();
+        assert(graphics::image_decode_count() == retry_decodes + 1);
+        assert(app.view() == View::Sleeping && *app.saved_record() == saved);
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        app.wake(); driver.present(); driver.complete_content();
+        ContentJob::fail_starts_for_test(ContentJob::Kind::SleepCover, 1, ContentJob::StartFailure::InternalMemory);
+        assert(app.prepare_sleep() && !app.sleep_pending()); driver.present();
+        assert(app.view() == View::Sleeping && *app.saved_record() == saved);
+        assert(app.canvas().pixel(50, 900) != 5);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(sleep_frame(app)); driver.present();
+        assert(app.view() == View::Sleeping && *app.saved_record() == saved);
+        assert(fs::is_regular_file(root / "PicoPage/cache/covers"));
+        app.wake(); driver.present(); driver.complete_content();
+        fs::remove(root / "PicoPage/cache/covers");
+        assert(sleep_frame(app)); driver.present();
+        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(*app.saved_record() == saved);
+    }
+}
+
+void run_power_checks(const Context& ctx) {
+    const fs::path& card = ctx.card;
+    const fs::path& fixtures = ctx.fixtures;
+    const std::string& sync_config = kSyncConfig;
+    for (const auto action : {PowerAction::Shutdown, PowerAction::Restart}) {
+        const auto home = card / (action == PowerAction::Shutdown ? "PowerShutdown" : "PowerRestart");
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "valid.epub", home / "Books/book.epub");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string()); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        const auto before = app.saved_record();
+        const auto pixels = app.canvas().pixels();
+        assert(app.show_power_menu() && app.pending_frame()->refresh == RefreshIntent::Content);
+        driver.present(); driver.refresh();
+        driver.key(Input::K1); driver.key(Input::K3);
+        assert(!app.pending_frame() && app.take_power_request().action == PowerAction::None);
+        driver.tap(100, 1100);
+        assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
+        driver.present();
+        assert(app.view() == View::Reading && app.canvas().pixels() == pixels && app.saved_record() == before);
+        driver.typography();
+        const auto draft_view = app.view(); const auto draft_pixels = app.canvas().pixels();
+        assert(app.show_power_menu()); driver.present(); driver.tap(100, 1100); driver.present();
+        assert(app.view() == draft_view && app.canvas().pixels() == draft_pixels);
+        assert(app.show_power_menu()); driver.present();
+        const int y = action == PowerAction::Shutdown ? 520 : 650;
+        driver.input_during_refresh(Input::TouchCenter, true, 300, y);
+        assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+        driver.drag(300, y, {23, y, 300, y});
+        driver.drag(300, y, {300, y, 660, y});
+        driver.drag(300, y, {300, y - 45, 300, y});
+        driver.drag(300, y, {300, y, 300, y + 96});
+        assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+        driver.drag(10, y, {10, y, 300, y});
+        assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+        driver.drag(300, y, {298, y - 2, 303, y + 2});
+        const auto request = app.take_power_request();
+        assert(request.action == action && !request.without_save && !app.pending_frame());
+        assert(app.take_power_request().action == PowerAction::None);
+        assert(app.prepare_power(request));
+        assert(app.view() == View::PowerOff && app.pending_frame()->refresh == RefreshIntent::FullClean);
+        assert(!app.close_power_files());
+        app.complete_frame(false);
+        assert(app.view() == View::PowerOff && !app.pending_frame() && app.close_power_files());
+        assert(!app.save_due() && !app.background_due() && !app.take_network_request());
+        app.show_power_off_help(); driver.present();
+        assert(app.status().find("已保存") != std::string::npos);
+        assert(app.status().find("强制关机") != std::string::npos);
+        driver.tap(100, 1100); driver.key(Input::K2); driver.key(Input::K3);
+        app.poll_background(); app.background_step({});
+        assert(app.view() == View::PowerOff && !app.pending_frame() && !app.show_power_menu());
+        std::string detail;
+        assert(FileStore(home.string()).load_last_book(detail) == "Books/book.epub");
+        use_unified_footer_layout(home);
+        ReaderApp reopened(home.string()); Driver reloaded{reopened};
+        assert(reopened.initialize()); reloaded.present(); opened(reopened, "Books/book.epub"); reloaded.present();
+        assert(reopened.saved_record()->anchor == before->anchor);
+    }
+    for (const bool force : {false, true}) {
+        const auto home = card / (force ? "PowerForce" : "PowerReturn");
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "valid.epub", home / "Books/book.epub");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string()); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        const auto previous = app.saved_record();
+        driver.key(Input::K3); app.complete_frame(true);
+        const auto sidecar = home / "Books/book.epub.picopage";
+        fs::rename(sidecar, sidecar.string() + ".held"); write(sidecar, "not a directory");
+        assert(app.show_power_menu()); driver.present(); driver.tap(300, 520);
+        assert(!app.prepare_power(app.take_power_request()));
+        assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
+        driver.present();
+        assert(app.view() == View::PowerMenu && app.saved_record() == previous);
+        assert(app.status().find("TF 卡") != std::string::npos);
+        driver.refresh();
+        if (force) {
+            driver.drag(500, 1100, {353, 1100, 500, 1100});
+            driver.input_during_refresh(Input::TouchCenter, true, 500, 1100);
+            assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+            driver.tap(500, 1100);
+            const auto request = app.take_power_request();
+            assert(request.action == PowerAction::Shutdown && request.without_save);
+            assert(app.prepare_power(request)); app.complete_frame(false);
+            assert(app.close_power_files()); app.show_power_off_help();
+            app.complete_frame(false);
+            assert(app.view() == View::PowerOff && !app.pending_frame());
+            assert(app.status().find("没有完整保存") != std::string::npos && app.saved_record() == previous);
+            assert(!app.take_network_request());
+        } else {
+            driver.tap(100, 1100); driver.present();
+            assert(app.view() == View::Reading && app.saved_record() == previous);
+            fs::remove(sidecar); fs::rename(sidecar.string() + ".held", sidecar);
+            assert(app.show_power_menu()); driver.present(); driver.tap(300, 650);
+            assert(app.prepare_power(app.take_power_request())); driver.present();
+            assert(app.saved_record()->anchor != previous->anchor);
+            assert(app.status().find("已保存") != std::string::npos);
+        }
+    }
+    {
+        const auto home = card / "PowerNetworkShutdown";
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "valid.epub", home / "Books/book.epub");
+        write(home / "PicoPage/sync.toml", sync_config);
+        write(home / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid=\"home\"\npassword=\"password\"\n");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string()); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        const auto saved = app.saved_record();
+        driver.sync_view(); const auto request = driver.check_remote();
+        app.stop_wifi(true); driver.present(); app.cancel_sleep();
+        assert(app.view() == View::NetworkClosing && request.cancelled->load() && !app.show_power_menu());
+        pico_page::input::SleepInput deferred;
+        deferred.begin(); deferred.accept({pico_page::platform::EventKind::PowerLong});
+        const auto closing_pixels = app.canvas().pixels();
+        for (const auto kind : {pico_page::platform::EventKind::Touch, pico_page::platform::EventKind::K1,
+                               pico_page::platform::EventKind::K2, pico_page::platform::EventKind::K3,
+                               pico_page::platform::EventKind::InputReset}) {
+            deferred.accept({kind});
+            assert(!deferred.ready(true, false) && deferred.menu());
+            assert(app.view() == View::NetworkClosing && app.canvas().pixels() == closing_pixels && app.saved_record() == saved);
+        }
+        app.complete_network(request.id, 200,
+            R"({"progress":"/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0","percentage":0.1})", "");
+        driver.present();
+        assert(!deferred.ready(true, false));
+        assert(deferred.ready(!app.content_busy() && !app.pending_frame(), true) && deferred.menu());
+        assert(app.show_power_menu()); deferred.clear(); driver.present();
+        assert(app.view() == View::PowerMenu && app.saved_record() == saved && !app.take_network_request());
+        driver.tap(300, 1120); driver.present();
+        assert(app.view() == View::Sync && app.saved_record() == saved);
+    }
+    for (const bool upload : {false, true}) {
+        const auto home = card / (upload ? "PowerSyncUpload" : "PowerSyncCandidate");
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "valid.epub", home / "Books/book.epub");
+        write(home / "PicoPage/sync.toml", sync_config);
+        write(home / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid=\"home\"\npassword=\"password\"\n");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string()); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.key(Input::K3); driver.present();
+        const auto before = app.saved_record();
+        driver.sync_view(); auto request = driver.check_remote();
+        assert(!app.show_power_menu());
+        app.complete_network(request.id, 200, upload ? "{}" :
+            R"({"progress":"/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0","percentage":0.1})", "");
+        driver.present();
+        if (upload) { driver.tap(180, 1164); driver.present(); }
+        const auto sync_view = app.view(); const auto pixels = app.canvas().pixels();
+        const auto recent = home / "PicoPage/data/last-book.txt";
+        fs::rename(recent, recent.string() + ".held"); fs::create_directory(recent);
+        assert(app.show_power_menu()); driver.present(); driver.tap(300, 520);
+        assert(!app.prepare_power(app.take_power_request())); driver.present();
+        driver.tap(100, 1100); driver.present();
+        assert(app.view() == sync_view && app.canvas().pixels() == pixels);
+        fs::remove(recent); fs::rename(recent.string() + ".held", recent);
+        driver.tap(500, upload ? 1120 : 800); driver.present();
+        if (upload) {
+            const auto sent = app.take_network_request();
+            assert(sent && sent->request.method == "PUT");
+        } else {
+            assert(app.view() == View::Reading && app.saved_record()->anchor != before->anchor);
+        }
+    }
+    {
+        const auto home = card / "PowerCoverResume";
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "image-cover.epub", home / "Books/cover.epub");
+        write(home / "PicoPage/settings.toml", "schema_version = 1\n[library]\nview = 'grid'\n");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string(), "cover-resume", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        assert(app.background_due() && std::string(app.background_state()) == "covers");
+        const auto placeholders = app.canvas().pixels();
+        app.poll_background();
+        assert(app.show_power_menu()); driver.present();
+        driver.tap(100, 1100); driver.present();
+        assert(app.view() == View::Library && app.background_due());
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (app.background_due()) {
+            app.poll_background();
+            if (app.pending_frame()) driver.present();
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        assert(app.canvas().pixels() != placeholders);
+    }
+}
+
+}
+
+void run_app_sleep_suite(const Context& ctx) {
+    run_sleep_worker_checks(ctx);
+    run_power_checks(ctx);
+}
+
+}
