@@ -36,6 +36,8 @@ void configure_toml() {
 }
 namespace {
 constexpr std::size_t config_limit = 32768;
+constexpr char timezone_field[] = "system.timezone";
+constexpr char timezone_requirement[] = "expected a supported fixed UTC offset";
 
 bool allowed_fields(toml_datum_t table, std::initializer_list<const char*> allowed,
                     const std::string& prefix, ConfigDiagnostic& diagnostic) {
@@ -83,7 +85,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         !allowed_fields(toml_get(table, "display"), {"refresh_preset", "balanced_full_refresh_pages", "fast_full_refresh_pages"}, "display", diagnostic) ||
         !allowed_fields(toml_get(table, "library"), {"roots", "view", "sort", "folders"}, "library", diagnostic) ||
         !allowed_fields(toml_get(table, "dictionary"), {"enabled"}, "dictionary", diagnostic) ||
-        !allowed_fields(toml_get(table, "system"), {"language"}, "system", diagnostic) ||
+        !allowed_fields(toml_get(table, "system"), {"language", "timezone"}, "system", diagnostic) ||
         !allowed_fields(toml_get(table, "onboarding"), {"done", "in_progress"}, "onboarding", diagnostic) ||
         !allowed_fields(toml_get(table, "statistics"), {"enabled", "minimum_seconds", "maximum_seconds", "language"}, "statistics", diagnostic) ||
         !allowed_fields(toml_get(table, "network"), {"wifi_enabled"}, "network", diagnostic) ||
@@ -94,6 +96,17 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
     diagnostic.detail = "expected zh-Hans, zh-Hant, en or vi";
     std::string language;
     if (value.type != TOML_UNKNOWN && (!string_value(value, language) || !i18n::parse_language(language, settings.language))) return false;
+
+    value = toml_seek(table, timezone_field);
+    if (value.type != TOML_UNKNOWN) {
+        diagnostic.field = timezone_field;
+        diagnostic.detail = timezone_requirement;
+        std::string label;
+        if (!string_value(value, label)) return false;
+        const auto* zone = clock_time::timezone(label);
+        if (!zone) return false;
+        settings.timezone_offset_minutes = zone->offset_minutes;
+    }
 
     value = toml_seek(table, "reader.font");
     diagnostic.field = "reader.font";
@@ -353,7 +366,7 @@ void load_layer(const std::string& root, const std::string& path, bool book,
     if (!apply_source(bytes, path, book, output.settings, diagnostic)) output.diagnostics.push_back(std::move(diagnostic));
 }
 
-std::string quoted(const std::string& value) {
+std::string quoted(std::string_view value) {
     std::string result = "\"";
     for (const auto ch : value) {
         if (ch == '\\' || ch == '"') result += '\\';
@@ -393,6 +406,7 @@ SettingValues setting_values(const ReaderSettings& values, bool global = false) 
         }
         fields.emplace_back("dictionary.enabled", enabled + "]");
         fields.emplace_back("system.language", quoted(i18n::language_code(values.language)));
+        fields.emplace_back(timezone_field, quoted(clock_time::timezone(values.timezone_offset_minutes)->label));
         fields.emplace_back("onboarding.in_progress", values.onboarding_in_progress ? "true" : "false");
         const auto& stats = values.statistics;
         fields.emplace_back("statistics.enabled", stats.enabled ? "true" : "false");
@@ -428,18 +442,62 @@ std::size_t line_offset(const std::string& source, int line) {
     return offset;
 }
 
+bool patch_inline_timezone(std::string& source, toml_datum_t table, toml_datum_t value, const std::string& replacement) {
+    if (value.type == TOML_UNKNOWN) {
+        const auto line = line_offset(source, table.lineno);
+        if (line == std::string::npos || table.colno <= 0) return false;
+        const auto first_brace = line + static_cast<std::size_t>(table.colno - 1);
+        if (first_brace >= source.size() || source[first_brace] != '{') return false;
+        auto position = source.find_first_not_of(" \t\r\n", first_brace + 1);
+        while (position != std::string::npos && source[position] == '#') {
+            const auto newline = source.find('\n', position);
+            position = source.find_first_not_of(" \t\r\n", newline);
+        }
+        if (position == std::string::npos) return false;
+        const std::string entry = "timezone = " + replacement;
+        source.insert(position, table.u.tab.size ? entry + ", " : entry + " ");
+        return true;
+    }
+    if (value.type != TOML_STRING) return false;
+    const auto line = line_offset(source, value.lineno);
+    if (line == std::string::npos || value.colno <= 0) return false;
+    const auto content = line + static_cast<std::size_t>(value.colno - 1);
+    if (!content || content >= source.size()) return false;
+
+    // tomlc17 locates string contents after the opening delimiter and the trimmed initial newline.
+    auto opening_end = content;
+    if (source[opening_end - 1] == '\n') {
+        --opening_end;
+        if (opening_end && source[opening_end - 1] == '\r') --opening_end;
+    }
+    if (!opening_end) return false;
+    const auto quote = source[opening_end - 1];
+    if (quote != '"' && quote != '\'') return false;
+    const std::string triple_quote(3, quote);
+    const auto delimiter = opening_end >= triple_quote.size() &&
+        source.compare(opening_end - triple_quote.size(), triple_quote.size(), triple_quote) == 0
+        ? triple_quote : std::string(1, quote);
+    const auto closing_begin = source.find(delimiter, content);
+    if (closing_begin == std::string::npos) return false;
+    const auto opening_begin = opening_end - delimiter.size();
+    source.replace(opening_begin, closing_begin + delimiter.size() - opening_begin, replacement);
+    return true;
+}
+
 bool patch_value(std::string& source, const std::string& field,
-                 const std::optional<std::string>& replacement) {
+                 const std::optional<std::string>& replacement, bool insert_only = false) {
     const auto parsed = toml_parse(source.data(), static_cast<int>(source.size()));
     if (!parsed.ok) { toml_free(parsed); return false; }
     const auto value = toml_seek(parsed.toptab, field.c_str());
+    if (insert_only && value.type != TOML_UNKNOWN) { toml_free(parsed); return true; }
     const auto separator = field.find('.');
     const auto section = field.substr(0, separator);
     const auto key = field.substr(separator + 1);
     const auto table = toml_get(parsed.toptab, section.c_str());
     bool success = false;
     const auto edit = [&]() {
-        if (table.flag & TOML_FLAG_INLINED) return false;
+        if (table.flag & TOML_FLAG_INLINED)
+            return field == timezone_field && replacement && patch_inline_timezone(source, table, value, *replacement);
         if (value.type == TOML_UNKNOWN) {
             if (!replacement) return true;
             const std::string assignment = key + " = " + *replacement + "\n";
@@ -588,6 +646,7 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
     }
     if (values.library_roots != effective.library_roots ||
         (book_only && (values.language != effective.language ||
+                       values.timezone_offset_minutes != effective.timezone_offset_minutes ||
                        values.library_view != effective.library_view ||
                        values.library_sort != effective.library_sort ||
                        values.library_folders != effective.library_folders ||
@@ -599,6 +658,11 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
                        values.auto_sleep_minutes != effective.auto_sleep_minutes || values.sleep_screen != effective.sleep_screen || values.sleep_image != effective.sleep_image ||
                        values.sleep_overlay != effective.sleep_overlay))) {
         error = "library.roots is read-only; library.view, library.sort, library.folders, power, network, statistics and dictionary fields are global only";
+        return StoreStatus::Invalid;
+    }
+    const auto* zone = clock_time::timezone(values.timezone_offset_minutes);
+    if (!zone) {
+        error = std::string(timezone_field) + ": " + timezone_requirement;
         return StoreStatus::Invalid;
     }
     const auto desired = setting_values(values, !book_only);
@@ -632,6 +696,11 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         changed = true;
     }
     if (!changed || (expected && source == *expected)) return StoreStatus::Ok;
+    if (!book_only && values.timezone_offset_minutes == global.timezone_offset_minutes &&
+        !patch_value(source, timezone_field, quoted(zone->label), true)) {
+        error = path + ": cannot preserve this TOML syntax while adding " + timezone_field;
+        return StoreStatus::Invalid;
+    }
     checked = book_only ? global : ReaderSettings{};
     if (source.size() > config_limit || !apply_source(source, path, book_only, checked, diagnostic)) {
         error = path + ": the edited configuration did not validate";

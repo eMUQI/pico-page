@@ -148,7 +148,8 @@ void ReaderApp::Impl::reading_header(bool panel) {
          top_for_middle(ui, 22, bottom_row_center), 22, progress_width, 3);
     if (tools_open) {
         const int column_left = bookmark_cell_left - device_column_width;
-        center(reading_footer::clock(std::time(nullptr), 8 * 60), column_left, top_for_middle(ui, 22, top_row_center),
+        center(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes),
+               column_left, top_for_middle(ui, 22, top_row_center),
                device_column_width, 22, 3);
         draw_battery_icon(column_left + device_column_width / 2, bottom_row_center);
         const bool present = !page_bookmarks().empty();

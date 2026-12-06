@@ -228,6 +228,43 @@ void immediate_reopen_and_idle_commit(const fs::path& root, const fs::path& fixt
     assert(device.app.view() == View::Library && report(root).total_ms == 18000);
 }
 
+void timezone_switch_preserves_reading_days(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string path = "Books/sample.txt";
+    fs::copy_file(fixtures / "sample.txt", root / path);
+    Device device(root, true);
+    device.clock.origin = static_cast<std::int64_t>(november_24) * clock_time::unix_seconds_per_day + 22 * 3600;
+    assert(device.app.open_book(path));
+    device.settle();
+    device.clock.milliseconds += 6000;
+    device.tap(342, 500);
+    device.tap(50, 52);
+    assert(device.app.view() == View::Library);
+    device.tap(600, 50);
+    device.tap(300, 370);
+    device.tap(300, 260);
+    assert(device.app.view() == View::TimezoneSettings);
+    for (int screen = 0; screen < 4; ++screen) device.key(Input::K1);
+    device.tap(300, 155);
+    const auto store = FileStore(root.string());
+    assert(store.load_settings().settings.timezone_offset_minutes == -720);
+
+    device.tap(50, 52);
+    device.tap(50, 52);
+    device.tap(50, 52);
+    assert(device.app.view() == View::Library && device.app.open_book(path));
+    device.settle();
+    device.clock.milliseconds += 7000;
+    device.handoff();
+
+    StatisticsReport data;
+    StatisticsQuery query;
+    query.from_day = november_24;
+    query.to_day = november_24 + 1;
+    assert(store.query_statistics(query, data) == StoreStatus::Ok);
+    assert((data.day_ms == std::vector<std::uint64_t>{7000, 6000}));
+}
+
 void cancellable_sleep_commit(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
     prepare_card(root, font);
     fs::copy_file(fixtures / "valid.epub", root / "Books/sample.epub");
@@ -605,9 +642,12 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
         assert(device.app.view() == View::Library);
         device.tap(600, 50);
         device.tap(300, 370);
+        assert(device.app.view() == View::LanguageTimezoneSettings);
+        device.tap(300, 155);
         assert(device.app.view() == View::LanguageSettings);
         device.tap(300, y);
         assert(device.app.language() == language);
+        device.tap(30, 50);
         device.tap(30, 50);
         device.tap(30, 50);
         device.open_statistics();
@@ -983,6 +1023,7 @@ int main(int argc, char** argv) {
     acquisition(directory / "txt", fixtures, font, "sample.txt", false);
     force_power_without_statistics(directory / "forced-power", fixtures, font);
     immediate_reopen_and_idle_commit(directory / "immediate-reopen", fixtures, font);
+    timezone_switch_preserves_reading_days(directory / "timezone", fixtures, font);
     cancellable_sleep_commit(directory / "sleep-commit", fixtures, font);
     usb_handoff_write_failure(directory / "usb-failure", fixtures, font, healthy_usb);
     wifi_transfer_and_resume(directory / "wifi-transfer", fixtures, font);

@@ -26,6 +26,92 @@ static std::string get(const fs::path& path) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+static void timezone_settings_tests(const fs::path& root) {
+    const FileStore store(root.string());
+    const auto global = root / "PicoPage/settings.toml";
+    const std::string original = "# settings note\nschema_version=1\n[system]\nlanguage = 'en' # language note\n";
+    put(global, original);
+    auto snapshot = store.settings_snapshot();
+    auto values = snapshot.config.settings;
+    std::string error;
+    assert(snapshot.config.diagnostics.empty() && values.timezone_offset_minutes == 480 && get(global) == original);
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok && get(global) == original);
+    values.auto_sleep_minutes = 15;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    assert(get(global).find("timezone = \"UTC+8\"") != std::string::npos);
+
+    const std::string prefix = original + "timezone = ";
+    const std::string suffix = " # timezone note\n";
+    put(global, prefix + "\"UTC+8\"" + suffix);
+    const std::pair<const char*, int> legal[] = {
+        {"UTC-12", -720}, {"UTC-11", -660}, {"UTC-10", -600}, {"UTC-9:30", -570},
+        {"UTC-9", -540}, {"UTC-8", -480}, {"UTC-7", -420}, {"UTC-6", -360},
+        {"UTC-5", -300}, {"UTC-4", -240}, {"UTC-3:30", -210}, {"UTC-3", -180},
+        {"UTC-2", -120}, {"UTC-1", -60}, {"UTC+0", 0}, {"UTC+1", 60}, {"UTC+2", 120},
+        {"UTC+3", 180}, {"UTC+3:30", 210}, {"UTC+4", 240}, {"UTC+4:30", 270}, {"UTC+5", 300},
+        {"UTC+5:30", 330}, {"UTC+5:45", 345}, {"UTC+6", 360}, {"UTC+6:30", 390}, {"UTC+7", 420},
+        {"UTC+8", 480}, {"UTC+8:45", 525}, {"UTC+9", 540}, {"UTC+9:30", 570}, {"UTC+10", 600},
+        {"UTC+10:30", 630}, {"UTC+11", 660}, {"UTC+12", 720}, {"UTC+12:45", 765}, {"UTC+13", 780}, {"UTC+14", 840},
+    };
+    for (const auto& [label, minutes] : legal) {
+        snapshot = store.settings_snapshot();
+        values = snapshot.config.settings;
+        values.timezone_offset_minutes = minutes;
+        assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+        const auto readback = store.load_settings();
+        assert(readback.diagnostics.empty() && readback.settings.timezone_offset_minutes == minutes);
+        assert(get(global) == prefix + "\"" + label + "\"" + suffix);
+    }
+    const std::string valid = get(global);
+    for (const auto* invalid : {"'UTC'", "'UTC+08:00'", "'UTC+8:00'", "'UTC-0'", "'UTC+0:00'", "'GMT+8'", "8",
+                               "'UTC+15'", "'UTC-13'", "'UTC+4:45'", "'UTC−8'", "' UTC+8'"}) {
+        const auto malformed = prefix + invalid + suffix;
+        put(global, malformed);
+        const auto readback = store.load_settings();
+        assert(readback.diagnostics.size() == 1 && readback.diagnostics.front().field == "system.timezone");
+        assert(readback.settings.timezone_offset_minutes == 480 && get(global) == malformed);
+    }
+    put(global, valid);
+    snapshot = store.settings_snapshot();
+    values = snapshot.config.settings;
+    values.timezone_offset_minutes = 1;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Invalid && get(global) == valid);
+
+    const std::string book = "Books/timezone.txt";
+    put(root / book, "sample");
+    const auto book_settings = root / (book + ".picopage/settings.toml");
+    const std::string disallowed = "schema_version = 1\n[system]\ntimezone = 'UTC-12'\n";
+    put(book_settings, disallowed);
+    const auto book_config = store.load_settings(book);
+    assert(book_config.diagnostics.size() == 1 && book_config.diagnostics.front().field == "system");
+    assert(book_config.settings.timezone_offset_minutes == 840 && get(book_settings) == disallowed);
+    fs::remove(book_settings);
+    snapshot = store.settings_snapshot(book);
+    values = snapshot.config.settings;
+    values.timezone_offset_minutes = -720;
+    assert(store.apply_settings(snapshot, values, true, error) == StoreStatus::Invalid && !fs::exists(book_settings));
+
+    const std::string inline_system = "schema_version = 1\nsystem = { language = 'en' } # system note\n"
+                                      "[power]\nauto_sleep_minutes = 10 # idle note\n";
+    put(global, inline_system);
+    snapshot = store.settings_snapshot();
+    values = snapshot.config.settings;
+    assert(snapshot.config.diagnostics.empty() && values.timezone_offset_minutes == 480);
+    values.auto_sleep_minutes = 15;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    assert(get(global) == "schema_version = 1\nsystem = { timezone = \"UTC+8\", language = 'en' } # system note\n"
+                          "[power]\nauto_sleep_minutes = 15 # idle note\n");
+
+    put(global, "schema_version = 1\nsystem = { language = 'en', timezone = '''\nUTC+8''' } # system note\n");
+    snapshot = store.settings_snapshot();
+    values = snapshot.config.settings;
+    assert(snapshot.config.diagnostics.empty() && values.timezone_offset_minutes == 480);
+    values.timezone_offset_minutes = -570;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    assert(get(global) == "schema_version = 1\nsystem = { language = 'en', timezone = \"UTC-9:30\" } # system note\n");
+    assert(store.load_settings().settings.timezone_offset_minutes == -570);
+}
+
 static void clock_sync_tests(const fs::path& root) {
     const FileStore store(root.string());
     const auto record = root / "PicoPage/data/last-clock-sync.txt";
@@ -923,6 +1009,7 @@ int main() {
     bookmark_tests(root, store);
     dictionary_files_tests(root, store);
     clock_sync_tests(root / "clock");
+    timezone_settings_tests(root / "timezone");
 
     fs::remove_all(root);
     std::cout << "store: committed recovery, configuration, cache and bookmark boundaries passed\n";

@@ -11,7 +11,7 @@ using namespace pico_page;
 
 constexpr std::uint64_t book = 14;
 constexpr std::int32_t day = 20000;
-constexpr std::int64_t midnight_utc = std::int64_t{day} * 86400 - 8 * 3600;
+constexpr auto midnight_utc = std::int64_t{day} * clock_time::unix_seconds_per_day - clock_time::default_offset_minutes * 60;
 
 static StatisticsClock at(std::uint64_t ms) {
     return {ms, midnight_utc + static_cast<std::int64_t>(ms / 1000)};
@@ -24,6 +24,39 @@ static std::map<std::int32_t, std::uint64_t> collect(ReadingStatistics& stats) {
         CHECK(stats.acknowledge(delta->id));
     }
     return totals;
+}
+
+static void fixed_offsets() {
+    struct Example {
+        int offset_minutes;
+        int utc_minute;
+        int local_minute;
+        int day_change;
+    };
+    const Example examples[] = {
+        {480, 23 * 60 + 45, 7 * 60 + 45, 1},
+        {-300, 15, 19 * 60 + 15, -1},
+        {330, 18 * 60 + 30, 0, 1},
+        {345, 18 * 60 + 14, 23 * 60 + 59, 0},
+        {345, 18 * 60 + 15, 0, 1},
+        {-570, 9 * 60 + 29, 23 * 60 + 59, -1},
+        {-570, 9 * 60 + 30, 0, 0},
+        {765, 23 * 60 + 45, 12 * 60 + 30, 1},
+        {840, 23 * 60 + 45, 13 * 60 + 45, 1},
+        {-720, 15, 12 * 60 + 15, -1},
+    };
+    for (const auto& example : examples) {
+        const auto utc = std::int64_t{day} * clock_time::unix_seconds_per_day + example.utc_minute * 60 + 47;
+        const auto local_day = day + example.day_change;
+        CHECK(clock_time::local_seconds(utc, example.offset_minutes) ==
+              local_day * clock_time::unix_seconds_per_day + example.local_minute * 60 + 47);
+        CHECK(clock_time::local_day(utc, example.offset_minutes) == local_day);
+    }
+    CHECK(clock_time::local_day(0, -720) == -1);
+    CHECK(clock_time::local_day(-clock_time::unix_seconds_per_day, 0) == -1);
+    CHECK(clock_time::local_day(-clock_time::unix_seconds_per_day - 1, 0) == -2);
+    CHECK(!clock_time::local_seconds(std::numeric_limits<std::int64_t>::max(), 840));
+    CHECK(!clock_time::local_day(std::numeric_limits<std::int64_t>::min(), -720));
 }
 
 static void visits() {
@@ -87,7 +120,8 @@ static void civil_time() {
     days = collect(stats);
     CHECK(days[day - 1] == 2000 && days[day] == 3250);
 
-    constexpr auto last_midnight = std::int64_t{statistics_day_limit} * 86400 - 8 * 3600;
+    constexpr auto last_midnight = std::int64_t{statistics_day_limit} * clock_time::unix_seconds_per_day
+        - clock_time::default_offset_minutes * 60;
     stats.present(book, true, {0, last_midnight - 3});
     stats.sample({9000, last_midnight + 6});
     stats.end_visit({12000, last_midnight + 9});
@@ -105,6 +139,24 @@ static void civil_time() {
     stats.present(book, true, {0, std::numeric_limits<std::int64_t>::max()});
     stats.end_visit({std::numeric_limits<std::uint64_t>::max(), {}});
     CHECK(collect(stats)[statistics_unknown_day] == 120000);
+}
+
+static void timezone_change() {
+    ReadingStatistics stats;
+    constexpr int new_offset_minutes = -570;
+    constexpr auto new_midnight_utc = std::int64_t{day} * clock_time::unix_seconds_per_day - new_offset_minutes * 60;
+    stats.present(book, true, {0, new_midnight_utc - 10});
+    StatisticsClock change{4500, new_midnight_utc - 6};
+    stats.sample(change);
+    change.utc_offset_minutes = new_offset_minutes;
+    stats.sample(change);
+    stats.end_visit({15000, new_midnight_utc + 5, new_offset_minutes});
+    const auto expected = std::map<std::int32_t, std::uint64_t>{{day - 1, 5500}, {day, 9500}};
+    CHECK(collect(stats) == expected);
+
+    stats.present(book, true, {0, 2, new_offset_minutes});
+    stats.end_visit({5000, 7, new_offset_minutes});
+    CHECK(collect(stats)[statistics_unknown_day] == 5000);
 }
 
 static void thresholds_and_acknowledgements() {
@@ -202,8 +254,10 @@ static void clear_with_pending_writes() {
 }
 
 int main() {
+    fixed_offsets();
     visits();
     civil_time();
+    timezone_change();
     thresholds_and_acknowledgements();
     bounded_queue();
     clear_with_pending_writes();

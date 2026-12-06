@@ -1,4 +1,5 @@
 #include "pico_page/app.h"
+#include "pico_page/clock_time.h"
 #include "pico_page/store.h"
 #include <cassert>
 #include <filesystem>
@@ -114,13 +115,14 @@ int main(int argc, char** argv) {
         i18n::Language language;
         std::string tag;
         int y;
+        int offset_minutes;
     };
     const LanguageChoice language_choices[] = {
-        {i18n::Language::TraditionalChinese, "traditional", 340},
-        {i18n::Language::English, "english", 480},
-        {i18n::Language::Vietnamese, "vietnamese", 625},
+        {i18n::Language::TraditionalChinese, "traditional", 340, clock_time::default_offset_minutes},
+        {i18n::Language::English, "english", 480, 0},
+        {i18n::Language::Vietnamese, "vietnamese", 625, 420},
     };
-    for (const auto& [language, tag, language_y] : language_choices) for (bool async : {false, true}) {
+    for (const auto& [language, tag, language_y, offset_minutes] : language_choices) for (bool async : {false, true}) {
         const auto root = base / (tag + (async ? "-async" : "-sync")); fs::create_directories(root);
         FileStore store(root.string());
         {
@@ -128,6 +130,7 @@ int main(int argc, char** argv) {
             assert(app.initialize() && app.view() == View::Onboarding); d.present();
             d.tap(300, 200); assert(!app.pending_frame());
             assert(!fs::exists(root / "PicoPage/settings.toml"));
+            assert(store.load_settings().settings.timezone_offset_minutes == clock_time::default_offset_minutes);
             fs::create_directories(root / "PicoPage/settings.toml.tmp");
             d.tap(300, language_y); d.present();
             assert(app.language() == i18n::Language::SimplifiedChinese && !app.status().empty());
@@ -137,7 +140,8 @@ int main(int argc, char** argv) {
             assert(app.language() == language);
             const auto saved = store.load_settings();
             assert(saved.diagnostics.empty() && saved.settings.language == language &&
-                   saved.settings.onboarding_in_progress && !saved.settings.onboarding_done);
+                   saved.settings.onboarding_in_progress && !saved.settings.onboarding_done &&
+                   saved.settings.timezone_offset_minutes == offset_minutes);
             assert(store.needs_onboarding());
             d.capture((shots / ("language-" + tag + ".pgm")).string()); d.refresh(); d.sleep();
             d.input(Input::TouchCenter, true, 300, 200, true); assert(!app.pending_frame());
@@ -145,10 +149,12 @@ int main(int argc, char** argv) {
             fs::create_directory(root / "PicoPage/settings.toml.tmp");
             d.tap(300, 200); d.present();
             assert(app.language() == language && !app.status().empty());
-            assert(store.load_settings().settings.language == language);
+            assert(store.load_settings().settings.language == language &&
+                   store.load_settings().settings.timezone_offset_minutes == offset_minutes);
             d.capture((shots / ("language-save-failed-" + tag + ".pgm")).string());
             fs::remove(root / "PicoPage/settings.toml.tmp");
             d.tap(300, 200); d.present(); assert(app.language() == i18n::Language::SimplifiedChinese);
+            assert(store.load_settings().settings.timezone_offset_minutes == clock_time::default_offset_minutes);
             d.tap(300, language_y); d.present(); assert(store.needs_onboarding());
             d.tap(300, 1120); d.present(); d.capture((shots / ("welcome-" + tag + ".pgm")).string());
             d.tap(300, 200); d.tap(300, language_y); assert(!app.pending_frame());
@@ -160,6 +166,7 @@ int main(int argc, char** argv) {
             ReaderApp reboot(root.string(), "onboarding-language", true, async); Driver d{reboot};
             assert(reboot.initialize() && reboot.view() == View::Onboarding);
             assert(reboot.language() == language); d.present();
+            assert(store.load_settings().settings.timezone_offset_minutes == offset_minutes);
             d.input(Input::K3); d.present(); d.sleep();
             d.input(Input::K3); d.present(); d.sleep();
             if (language == i18n::Language::Vietnamese) d.capture((shots / "practice-vietnamese.pgm").string());
@@ -173,11 +180,27 @@ int main(int argc, char** argv) {
             assert(replay.view() == View::Onboarding);
             d.tap(300, 200); d.present(); assert(replay.language() == i18n::Language::SimplifiedChinese);
             assert(store.load_settings().settings.onboarding_done && !store.load_settings().settings.onboarding_in_progress);
+            assert(store.load_settings().settings.timezone_offset_minutes == offset_minutes);
             assert(!store.needs_onboarding()); d.sleep();
             d.tap(300, 1120); d.present(); d.tap(30, 50); d.present();
             d.capture((shots / ("language-replay-" + tag + ".pgm")).string());
             d.tap(30, 50); d.present(); assert(replay.view() == View::Help);
         }
+    }
+    for (bool async : {false, true}) {
+        const auto root = base / (async ? "choose-twice-async" : "choose-twice-sync");
+        const auto config = root / "PicoPage/settings.toml";
+        put(config, "schema_version=1\nonboarding.in_progress=true\nsystem.timezone=\"UTC-9:30\"\n");
+        FileStore store(root.string());
+        ReaderApp app(root.string(), "onboarding-timezone", true, async); Driver d{app};
+        assert(app.initialize() && app.view() == View::Onboarding); d.present();
+        d.tap(300, 200);
+        assert(!app.pending_frame() && store.load_settings().settings.timezone_offset_minutes == -570);
+        d.tap(300, 625); d.present();
+        assert(store.load_settings().settings.timezone_offset_minutes == 420);
+        d.tap(300, 1120); d.present(); d.tap(30, 50); d.present();
+        d.tap(300, 480); d.present();
+        assert(app.language() == i18n::Language::English && store.load_settings().settings.timezone_offset_minutes == 0);
     }
     const auto interrupted = base / "interrupted"; fs::create_directories(interrupted);
     std::vector<std::uint8_t> language_pixels;

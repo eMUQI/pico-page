@@ -1,10 +1,9 @@
 #pragma once
 
-#include "pico_page/provision.h"
+#include "pico_page/clock_time.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <ctime>
 #include <string>
 #include <string_view>
 
@@ -35,9 +34,12 @@ inline std::string chapter_label(std::string_view label, std::size_t index) {
     return label.empty() ? "第 " + std::to_string(index + 1) + " 章" : display_label(label);
 }
 
-inline std::string clock(std::time_t utc, int offset_minutes) {
-    if (utc < provision::clock_floor) return "—";
-    const auto minute = ((static_cast<std::int64_t>(utc) % 86400 / 60 + offset_minutes) % 1440 + 1440) % 1440;
+inline std::string clock(std::int64_t utc, int offset_minutes) {
+    if (utc < clock_time::floor) return "—";
+    const auto local = clock_time::local_seconds(utc, offset_minutes);
+    if (!local) return "—";
+    const auto seconds_in_day = *local % clock_time::unix_seconds_per_day;
+    const auto minute = (seconds_in_day + clock_time::unix_seconds_per_day) % clock_time::unix_seconds_per_day / 60;
     char value[8];
     std::snprintf(value, sizeof(value), "%02d:%02d", static_cast<int>(minute / 60), static_cast<int>(minute % 60));
     return value;

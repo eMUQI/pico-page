@@ -69,13 +69,15 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 固件默认 → 全局 PicoPage/settings.toml → 本书 settings.toml → 本次面板尚未保存的预览
 ```
 
-最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。`library.*`、`network.wifi_enabled`、`power.*`、`system.language`（`zh-Hans`、`zh-Hant`、`en`、`vi`）、`onboarding.*` 和 `dictionary.enabled` 只允许全局设置，单书文件中出现即视为无效。全局文件上限 32 KiB；`/Books` 表示卡根相对路径 `Books`。
+最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。`library.*`、`network.wifi_enabled`、`power.*`、`system.*`、`onboarding.*` 和 `dictionary.enabled` 只允许全局设置，单书文件中出现即视为无效。全局文件上限 32 KiB，`/Books` 表示卡根相对路径 `Books`。
+
+`[system].language` 的取值为 `zh-Hans`、`zh-Hant`、`en`、`vi`。`[system].timezone` 接受时区选择页列出的 38 个固定偏移字符串，缺省为 `UTC+8`。整数小时写作 `UTC+8` 或 `UTC-12`，半点和 45 分分别写作 `UTC-9:30`、`UTC+5:45` 等，零偏移写作 `UTC+0`。非法值按 `system.timezone` 报告配置错误，保留原文件。
 
 读取：缺失文件采用上层值；语法、UTF-8、类型、范围、未知字段或新 schema 错误时整层回退，报告路径、字段或行号，保留原文件，不触发恢复出厂。配置在启动、开书和对应设置页打开时读取，不监视文件变化。
 
-写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，只替换变化的单行值，保留字段顺序、空白和注释；新增字段插入对应表；行内表、多行字符串等无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
+写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，保留未修改字段和注释。首次保存全局设置时加入缺失的 `system.timezone`，现有行内 `system` 表也在原位增补或改写该字段。其他无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
 
-新增字段会被旧固件判为未知并整层拒绝；降级前须手动移除，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`[dictionary]`。
+新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。
 
 `[onboarding]` 的 `done`、`in_progress` 由引导流程按上述协议写入，提交失败不在内存中宣称完成；判定规则见[首次开机引导](ui-implementation.md#首次开机引导)。
 
@@ -101,7 +103,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 全局配置的 `[statistics]` 节保存采集开关、最短停留时间和单次上限。书籍副本的身份保存在原书旁的 `.picopage/statistics-id.{0,1}`，汇总保存在 `PicoPage/data/statistics/`。复制一份仍留在原处的书及其伴随目录后，新副本使用独立身份；连同伴随目录移动书籍可保留绑定。统计汇总与正式阅读进度分别保存，删除进度或清理缓存会保留阅读历史。
 
-统计使用位置签名验证单书百分比，签名包含书籍和已保存的进度信息。书库可继续显示语言匹配的旧版位置缓存。新缓存写入当前界面语言及进度签名。
+统计按当前时区为新记录划分日期，已保存的按日汇总保留原日期。统计使用位置签名验证单书百分比，签名包含书籍和已保存的进度信息。书库可继续显示语言匹配的旧版位置缓存。新缓存写入当前界面语言及进度签名。
 
 ## 8. 多端访问与备份
 

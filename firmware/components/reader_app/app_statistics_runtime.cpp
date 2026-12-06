@@ -71,11 +71,26 @@ std::uint64_t ReaderApp::Impl::statistics_milliseconds() const {
 
 StatisticsClock ReaderApp::Impl::statistics_now() const {
 #ifndef ESP_PLATFORM
-    if (statistics_test_clock) return statistics_test_clock();
+    if (statistics_test_clock) {
+        auto now = statistics_test_clock();
+        now.utc_offset_minutes = settings.timezone_offset_minutes;
+        return now;
+    }
 #endif
     const auto utc = std::time(nullptr);
     return {statistics_milliseconds(), utc >= provision::clock_floor
-        ? std::optional<std::int64_t>{utc} : std::nullopt};
+        ? std::optional<std::int64_t>{utc} : std::nullopt, settings.timezone_offset_minutes};
+}
+
+void ReaderApp::Impl::adopt_timezone_offset(int offset_minutes) {
+    if (offset_minutes == settings.timezone_offset_minutes) return;
+    auto now = statistics_now();
+    statistics_collector.sample(now);
+    settings.timezone_offset_minutes = offset_minutes;
+    now.utc_offset_minutes = offset_minutes;
+    statistics_collector.sample(now);
+    clear_library_labels();
+    statistics_browse = {};
 }
 
 void ReaderApp::Impl::adopt_statistics_options(StatisticsOptions options) {

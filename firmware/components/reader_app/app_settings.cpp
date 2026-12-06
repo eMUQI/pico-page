@@ -1,4 +1,5 @@
 #include "app_impl.h"
+#include "clock_panel.h"
 
 namespace pico_page {
 
@@ -387,7 +388,9 @@ void ReaderApp::Impl::draw_settings() {
     row(Import, tr("网络与传输"), (wifi.rfind("Wi-Fi", 0) == 0 || wifi.rfind(tr("设备热点"), 0) == 0 ? wifi : "Wi-Fi " + wifi) + " · " +
         (std::time(nullptr) >= provision::clock_floor ? tr("时间已校准") : tr("时间未校准")));
     row(SyncSettings, tr("KOReader 同步"), configured ? server_name(account) + " · " + account.username : tr("未配置"));
-    row(LanguageSettings, tr("语言"), i18n::language_name(settings.language));
+    const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
+    row(LanguageTimezoneSettings, tr("语言与时区"), std::string(i18n::language_name(settings.language)) + " · " +
+        std::string(timezone->label));
     row(Refresh, tr("阅读"), trf("{font} {size} · 行距 {spacing} · {refresh}刷新",
         {{"font", font_name(values.font)}, {"size", std::to_string(values.font_size_px)},
          {"spacing", compact(values.line_height)}, {"refresh", refresh_name(values)}}));
@@ -426,13 +429,23 @@ void ReaderApp::Impl::draw_settings() {
 bool ReaderApp::Impl::save_language(const SettingsSnapshot& snapshot, i18n::Language language, bool onboarding_pending) {
     auto values = snapshot.config.settings;
     values.language = language;
-    if (onboarding_pending && !values.onboarding_done) values.onboarding_in_progress = true;
+    const bool first_onboarding = onboarding_pending && !values.onboarding_done;
+    if (first_onboarding) {
+        values.onboarding_in_progress = true;
+        switch (language) {
+        case i18n::Language::SimplifiedChinese:
+        case i18n::Language::TraditionalChinese: values.timezone_offset_minutes = clock_time::default_offset_minutes; break;
+        case i18n::Language::English: values.timezone_offset_minutes = 0; break;
+        case i18n::Language::Vietnamese: values.timezone_offset_minutes = 7 * 60; break;
+        }
+    }
     std::string detail;
     if (store.apply_settings(snapshot, values, false, detail) != StoreStatus::Ok) {
         message = view == View::Onboarding ? tr("语言设置未保存，请检查 TF 卡后重试。") :
             tr("语言设置未保存，请检查 TF 卡后重新打开设置。");
         return false;
     }
+    if (first_onboarding) adopt_timezone_offset(values.timezone_offset_minutes);
     settings.language = values.language;
     settings.onboarding_in_progress = values.onboarding_in_progress;
     clear_library_labels();
@@ -440,11 +453,82 @@ bool ReaderApp::Impl::save_language(const SettingsSnapshot& snapshot, i18n::Lang
     return true;
 }
 
+void ReaderApp::Impl::draw_language_timezone_settings() {
+    view = View::LanguageTimezoneSettings;
+    hits.clear(); canvas.clear(); header(tr("语言与时区"), Back, tr("设置"));
+    value_row(LanguageSettings, tr("界面语言"), "", i18n::language_name(settings.language), 104);
+
+    const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
+    const auto now = statistics_now().unix_seconds.value_or(0);
+    const auto city = tr(timezone->city_key.data());
+    const auto description = clock_time::valid(now)
+        ? trf("{city} · 现在 {time}", {{"city", city}, {"time", clock_panel::local_date(now, timezone->offset_minutes) + " " +
+            reading_footer::clock(now, timezone->offset_minutes)}})
+        : trf("{city} · 时间尚未校准", {{"city", city}});
+    value_row(TimezoneSettings, tr("时区"), description, std::string(timezone->label), 104 + settings_pitch);
+    footer_bar(notice());
+}
+
 void ReaderApp::Impl::draw_language_settings() {
     view = View::LanguageSettings;
-    hits.clear(); canvas.clear(); header(tr("语言"), Back, tr("设置"));
+    hits.clear(); canvas.clear();
+    header(tr("语言"), Back, tr("语言与时区"), 660, nullptr, nullptr, true);
     draw_language_choices();
     footer_bar(notice());
+}
+
+void ReaderApp::Impl::open_timezone_settings() {
+    if (!begin_settings_edit(true)) return;
+    const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
+    timezone_screen = static_cast<std::size_t>(timezone - clock_time::timezones.data()) / timezones_per_screen;
+    draw_timezone_settings();
+    overlay();
+}
+
+void ReaderApp::Impl::draw_timezone_settings() {
+    view = View::TimezoneSettings;
+    hits.clear(); canvas.clear();
+    const auto current = clock_time::timezone(settings.timezone_offset_minutes);
+    const auto header_status = trf("当前 {tz}", {{"tz", current->label}});
+    const int status_width = text_width(header_status, 24);
+    header(tr("时区"), Back, tr("语言与时区"), 648 - status_width - 16, nullptr, nullptr, true);
+    text(header_status, 648 - status_width, top_for_middle(ui, 24, 52), 24, status_width, 3);
+
+    const auto now = statistics_now().unix_seconds.value_or(0);
+    const bool calibrated = clock_time::valid(now);
+    const auto start = timezone_screen * timezones_per_screen;
+    int y = 104;
+    for (std::size_t index = start; index < std::min(start + timezones_per_screen, clock_time::timezones.size()); ++index) {
+        const auto& timezone = clock_time::timezones[index];
+        const bool selected = &timezone == current;
+        auto status = calibrated ? reading_footer::clock(now, timezone.offset_minutes) : std::string();
+        if (selected) status = calibrated ? tr("当前 · ") + status : tr("当前");
+        constexpr int row_height = 116, status_left = 444, status_right = 648, title_left = 102;
+        choice_mark(62, y + 48, selected);
+        text(std::string(timezone.label), title_left, y + 16, 28, status_left - title_left - 16, 1, true);
+        text(tr(timezone.city_key.data()), title_left, y + 65, 24, status_left - title_left - 16, 3);
+        const int width = std::min(text_width(status, 24), status_right - status_left);
+        if (width) text(status, status_right - width, top_for_middle(ui, 24, y + row_height / 2), 24, width, 3);
+        hits.push_back({24, y, 636, row_height, TimezoneChoiceBase + static_cast<int>(index)});
+        y += row_height;
+    }
+    footer_bar(notice(), timezone_screen, timezone_screens);
+}
+
+void ReaderApp::Impl::save_timezone(int offset_minutes) {
+    if (offset_minutes == settings.timezone_offset_minutes || !bookmark_io_ready()) return;
+    auto values = edit_snapshot.config.settings;
+    values.timezone_offset_minutes = offset_minutes;
+    std::string detail;
+    if (store.apply_settings(edit_snapshot, values, false, detail) != StoreStatus::Ok) {
+        message = tr("时区未保存，请检查 TF 卡后重试。");
+    } else {
+        adopt_timezone_offset(offset_minutes);
+        message.clear();
+        if (!begin_settings_edit(true)) return;
+    }
+    draw_timezone_settings();
+    overlay();
 }
 
 void ReaderApp::Impl::draw_help_demo() {

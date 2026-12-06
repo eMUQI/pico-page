@@ -4,6 +4,8 @@ schema_version = 1
 [system]
 # Interface language: zh-Hans / zh-Hant / en / vi (global setting).
 language = "zh-Hans"
+# Fixed UTC offset from the time zone menu (global setting), such as "UTC+0", "UTC-9:30", or "UTC+5:45".
+timezone = "UTC+8"
 
 [library]
 roots = ["/Books"]

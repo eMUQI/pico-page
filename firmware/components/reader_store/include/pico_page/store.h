@@ -1,5 +1,6 @@
 #pragma once
 
+#include "pico_page/clock_time.h"
 #include "pico_page/record.h"
 #include "pico_page/i18n.h"
 #include "pico_page/statistics_store.h"
@@ -97,6 +98,7 @@ bool valid_dictionary_id(const std::string& path);
 
 struct ReaderSettings {
     i18n::Language language = i18n::Language::SimplifiedChinese;
+    int timezone_offset_minutes = clock_time::default_offset_minutes;
     StatisticsOptions statistics;
     std::string font = "Fonts/LXGWWenKai-Regular.ttf";
     std::string font_weight = "regular";  // light, regular, medium or bold; unsupported heavier weights are synthesized.
