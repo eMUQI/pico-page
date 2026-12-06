@@ -104,12 +104,14 @@ jobs:
             exit 1
           fi
           venv_dir=$(find "$IDF_TOOLS_PATH/python_env" -maxdepth 1 -mindepth 1 -type d | head -n 1)
-          xtensa_bin=$(find "$IDF_TOOLS_PATH/tools/xtensa-esp-elf" -path '*/xtensa-esp-elf/bin' -type d | head -n 1)
           rom_dir=$(find "$IDF_TOOLS_PATH/tools/esp-rom-elfs" -maxdepth 1 -mindepth 1 -type d | head -n 1)
-          if [ -z "$venv_dir" ] || [ -z "$xtensa_bin" ] || [ -z "$rom_dir" ]; then
+          xtensa_compilers=("$IDF_TOOLS_PATH"/tools/xtensa-esp-elf/*/xtensa-esp-elf/bin/xtensa-esp32s3-elf-gcc)
+          if [ -z "$venv_dir" ] || [ -z "$rom_dir" ] || \
+             [ "${#xtensa_compilers[@]}" -ne 1 ] || [ ! -x "${xtensa_compilers[0]}" ]; then
             echo "Incomplete ESP-IDF toolchain in $IDF_TOOLS_PATH" >&2
             exit 1
           fi
+          xtensa_bin=${xtensa_compilers[0]%/*}
           idf_ver=$(/usr/bin/python3 -c 'import re, sys; t = open(sys.argv[1]).read(); print(re.search(r"IDF_VERSION_MAJOR\s+(\d+)", t)[1] + "." + re.search(r"IDF_VERSION_MINOR\s+(\d+)", t)[1])' "$IDF_PATH/tools/cmake/version.cmake")
           echo "IDF_PYTHON_ENV_PATH=$venv_dir" >> "$GITHUB_ENV"
           echo "ESP_IDF_VERSION=$idf_ver" >> "$GITHUB_ENV"
