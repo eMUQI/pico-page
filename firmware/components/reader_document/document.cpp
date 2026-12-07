@@ -784,7 +784,6 @@ struct AuthorLayoutState {
         css::Element element;
         css::ComputedStyle style;
         std::size_t names_begin = 0;
-        bool suppressed = false;
     };
     struct SiblingStyle {
         const Ancestor* parent = nullptr;
@@ -931,8 +930,7 @@ struct AuthorLayoutState {
             }
         }
         if (parent && parent->style.underline) current.style.underline = true;
-        current.suppressed = current.style.display == css::Display::None || (parent && parent->suppressed);
-        if (current.suppressed) current.style.display = css::Display::None;
+        if (parent && parent->style.display == css::Display::None) current.style.display = css::Display::None;
         if (!parent) context.root_font_px = current.style.font_px;
         return true;
     }
