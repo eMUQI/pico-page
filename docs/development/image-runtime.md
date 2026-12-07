@@ -14,11 +14,11 @@
 
 ## 资源边界与依赖
 
-编码图片最多 2 MiB，原图每边最多 4096 像素、总像素最多 8 Mi。最大目标区域为 684 × 1216，临时灰阶缓冲最多 415,872 字节。PNG 使用约 44 KiB 解码结构、按宽度分配的扫描行（最坏约 32 KiB）及不超过 1 KiB 的调色板；baseline JPEG 使用固定 8 KiB 工作区；切入渐进式解码前释放它。JPEGDEC 对象在堆上分配，ESP32-S3 构建的对象大小为 17,884 字节，macOS arm64 为 17,944 字节，无库内动态分配。另有最多 16,388 字节的缩放坐标表，以及调用者持有的编码字节、目标 Canvas 和已缓存像素。不会分配原图大小的 RGB/RGBA 帧或整图系数数组。这是代码限额，不是设备总内存峰值；原章、字体、ZIP 目录和显示帧仍另占内存。ESP 路径每处理 65,536 个源像素让出一个调度 tick，避免长图持续占用 CPU。
+编码图片最多 2 MiB，原图每边最多 4096 像素、总像素最多 8 Mi。最大目标区域为 684 × 1216，临时灰阶缓冲最多 415,872 字节。PNG 按行解码并保留所需的扫描行。8 位非交错 PNG 的逐行路径使用 miniz 解压窗口和两条扫描行，另按 IDAT 块记录偏移和长度。ESP 上逐行路径每完成 16 行检查取消和调度让出。baseline JPEG 使用固定 8 KiB 工作区，切入渐进式解码前释放它。JPEGDEC 对象在堆上分配，ESP32-S3 构建的对象大小为 17,884 字节，macOS arm64 为 17,944 字节，无库内动态分配。缩放坐标、调用者持有的编码字节、目标 Canvas 和已缓存像素另外计入内存。解码不分配原图大小的 RGB/RGBA 帧或整图系数数组。
 
 GIF 解码器按 [GIF89a 规范](https://giflib.sourceforge.net/gifstandard/GIF89a.html)原创实现，不引入外部库或复制参考阅读器源码。LZW 字典固定 4,096 项，prefix／suffix／展开栈合计 16 KiB，分配在堆上；复用目标灰度缓冲和缩放表，不分配原图索引帧。GIF 为 CompuServe 的 Graphics Interchange Format，原规范将 GIF 与 Graphics Interchange Format 标为服务标记。正文／封面允许 GIF，不改变传书和锁屏文件入口只接收 PNG／JPEG 的规则。
 
-PNG 使用固定 commit 的 MIT `pngle`，复用已审查的 miniz；JPEG 使用固定来源的 TJpgDec R0.03。渐进式 JPEG 另使用 Apache-2.0 JPEGDEC 与 CrossPoint 的三个修复补丁，来源 MIT 声明一并保留；本地第四个补丁修正未对齐读取、32/64 位读取宽度及未定义移位。没有引入其他阅读器的应用层。拷贝前已阅读源码与许可；精确版本、文件摘要、源代码修正及分发义务见[图片依赖记录](../../firmware/components/reader_graphics/third_party/README.md)。PNG 本地修正包括 bKGD 数组越界、窄图 Adam7 下溢、CRC 高字节移位、deflate 完整性、解压数量上限和独立解码器 RGBA 临时值；没有关闭 CRC 校验。
+普通 PNG 绘制的 8 位非交错路径直接复用已审查的 miniz。其他位深、Adam7 及流式锁屏图片继续用固定 commit 的 MIT `pngle` 解码。PNG 路径均校验 CRC。JPEG 使用固定来源的 TJpgDec R0.03。渐进式 JPEG 另使用 Apache-2.0 JPEGDEC 与 CrossPoint 的三个修复补丁，来源 MIT 声明一并保留。本地第四个补丁修正未对齐读取、32/64 位读取宽度及未定义移位。精确版本、文件摘要、源代码修正及分发义务见[图片依赖记录](../../firmware/components/reader_graphics/third_party/README.md)。`pngle` 本地修正包括 bKGD 数组越界、窄图 Adam7 下溢、CRC 高字节移位、deflate 完整性、解压数量上限和独立解码器 RGBA 临时值。
 
 ## 休眠图片
 

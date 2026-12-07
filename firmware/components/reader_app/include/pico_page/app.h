@@ -325,6 +325,10 @@ class ReaderApp {
     static constexpr std::int64_t background_idle_ms = 1000;
     /** True when optional background work is due or active, including covers, caches and page counting. */
     bool background_due() const;
+    /** True when foreground-accelerating next-page or next-chapter prefetch can run while reading. */
+    bool reading_prefetch_due(bool allow_chapter_prefetch = true) const;
+    /** Advances next-page layout/render or next-chapter prefetch without waiting for background_idle_ms. */
+    void reading_prefetch_step(const std::function<bool()>& stop = {}, bool allow_chapter_prefetch = true);
     /** True while foreground content is pending, including the inline-image dwell interval and cancellation. */
     bool content_busy() const;
     /**

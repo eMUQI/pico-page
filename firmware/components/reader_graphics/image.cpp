@@ -1,5 +1,6 @@
 #include "pico_page/stage_timer.h"
 #include "pico_page/graphics.h"
+#include "miniz.h"
 #include "pngle.h"
 #include "tjpgd.h"
 #include "JPEGDEC.h"
@@ -31,6 +32,62 @@ bool fail(std::string& error, ContentFailureKind* failure_kind, const std::strin
 }
 std::uint32_t be32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
+}
+std::uint16_t be16(const std::uint8_t* p) {
+    return static_cast<std::uint16_t>(std::uint16_t(p[0]) << 8 | p[1]);
+}
+constexpr std::array<std::uint8_t, 256> build_luminance_to_gray4() {
+    std::array<std::uint8_t, 256> table{};
+    for (unsigned i = 0; i < 256; ++i) table[i] = static_cast<std::uint8_t>((i * 15U + 127U) / 255U);
+    return table;
+}
+constexpr auto kLuminanceToGray4 = build_luminance_to_gray4();
+inline std::uint8_t div255_rounded(unsigned value) {
+    const unsigned adjusted = value + 127U;
+    return static_cast<std::uint8_t>((adjusted + 1U + ((adjusted + 1U) >> 8)) >> 8);
+}
+inline std::uint8_t blend_gray4_on_white(unsigned luminance, unsigned alpha) {
+    if (alpha == 255U) return kLuminanceToGray4[luminance];
+    if (alpha == 0U) return 15U;
+    const unsigned blended = div255_rounded(luminance * alpha + 255U * (255U - alpha));
+    return kLuminanceToGray4[blended];
+}
+inline std::uint8_t paeth_predictor(int left, int up, int up_left) {
+    const int estimate = left + up - up_left;
+    const int dist_left = std::abs(estimate - left);
+    const int dist_up = std::abs(estimate - up);
+    const int dist_up_left = std::abs(estimate - up_left);
+    if (dist_left <= dist_up && dist_left <= dist_up_left) return static_cast<std::uint8_t>(left);
+    return static_cast<std::uint8_t>(dist_up <= dist_up_left ? up : up_left);
+}
+bool unfilter_png_row(std::uint8_t filter, std::uint8_t* current, const std::uint8_t* previous,
+                      std::size_t row_bytes, unsigned bpp) {
+    switch (filter) {
+    case 0:
+        return true;
+    case 1:
+        for (std::size_t i = bpp; i < row_bytes; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + current[i - bpp]);
+        return true;
+    case 2:
+        for (std::size_t i = 0; i < row_bytes; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + previous[i]);
+        return true;
+    case 3:
+        for (std::size_t i = 0; i < bpp; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + (previous[i] >> 1));
+        for (std::size_t i = bpp; i < row_bytes; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + ((unsigned(current[i - bpp]) + previous[i]) >> 1));
+        return true;
+    case 4:
+        for (std::size_t i = 0; i < bpp; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + previous[i]);
+        for (std::size_t i = bpp; i < row_bytes; ++i)
+            current[i] = static_cast<std::uint8_t>(current[i] + paeth_predictor(current[i - bpp], previous[i], previous[i - bpp]));
+        return true;
+    default:
+        return false;
+    }
 }
 bool dimensions(unsigned width, unsigned height) {
     return width && height && width <= 4096 && height <= 4096 && std::uint64_t(width) * height <= kPixelLimit;
@@ -124,14 +181,324 @@ struct Raster {
             }
             return;
         }
-        const unsigned blended = (luminance * alpha + 255U * (255U - alpha) + 127U) / 255U;
-        const auto gray = static_cast<std::uint8_t>((blended * 15U + 127U) / 255U);
+        const auto gray = blend_gray4_on_white(luminance, alpha);
         for (unsigned row = top; row < bottom; ++row) for (unsigned col = left; col < right; ++col) {
             auto& value = pixels.get()[std::size_t(row) * stride + col / 2];
             value = col & 1 ? (value & 0x0f) | (gray << 4) : (value & 0xf0) | gray;
         }
     }
 };
+
+bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned source_w, unsigned source_h,
+                          std::uint8_t color_type, int width, int height, Raster& raster,
+                          std::string& error, ContentFailureKind* failure_kind) {
+    unsigned bpp = 0;
+    switch (color_type) {
+    case 0: bpp = 1; break;
+    case 2: bpp = 3; break;
+    case 3: bpp = 1; break;
+    case 4: bpp = 2; break;
+    case 6: bpp = 4; break;
+    default: return fail(error, failure_kind, "Unsupported PNG color type");
+    }
+    const std::uint8_t* palette_rgb = nullptr;
+    unsigned palette_count = 0;
+    const std::uint8_t* trns_data = nullptr;
+    std::size_t trns_length = 0;
+    bool seen_idat = false, idat_finished = false;
+    std::vector<std::pair<std::size_t, std::size_t>> idats;
+    for (std::size_t at = 8; at < input.size();) {
+        const auto length = be32(input.data() + at);
+        const auto* type = input.data() + at + 4;
+        const auto* payload = input.data() + at + 8;
+        const auto expected_crc = be32(payload + length);
+        const auto actual_crc = static_cast<std::uint32_t>(mz_crc32(0, type, 4U + length));
+        if (actual_crc != expected_crc) return fail(error, failure_kind, "PNG CRC mismatch");
+        if (std::memcmp(type, "PLTE", 4) == 0) {
+            if (seen_idat || palette_rgb || color_type == 0 || color_type == 4 ||
+                length == 0 || length % 3 != 0 || length > 768)
+                return fail(error, failure_kind, "Invalid PNG palette chunk");
+            palette_rgb = payload;
+            palette_count = static_cast<unsigned>(length / 3);
+        } else if (std::memcmp(type, "tRNS", 4) == 0) {
+            if (seen_idat || trns_data || color_type == 4 || color_type == 6)
+                return fail(error, failure_kind, "Invalid PNG transparency chunk");
+            if (color_type == 0 && length != 2) return fail(error, failure_kind, "Invalid PNG transparency chunk");
+            if (color_type == 2 && length != 6) return fail(error, failure_kind, "Invalid PNG transparency chunk");
+            if (color_type == 3 && (!palette_rgb || length == 0 || length > palette_count))
+                return fail(error, failure_kind, "Invalid PNG transparency chunk");
+            trns_data = payload;
+            trns_length = length;
+        } else if (std::memcmp(type, "IDAT", 4) == 0) {
+            if (idat_finished) return fail(error, failure_kind, "Non-contiguous PNG IDAT chunks");
+            seen_idat = true;
+            if (length) idats.emplace_back(at + 8, length);
+        } else if (seen_idat) {
+            idat_finished = true;
+        }
+        at += 12 + length;
+    }
+    if (color_type == 3 && !palette_rgb) return fail(error, failure_kind, "Missing PNG palette");
+    if (!seen_idat || idats.empty()) return fail(error, failure_kind, "Missing PNG image data");
+    if (!raster.create(source_w, source_h, width, height))
+        return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+    std::array<std::uint8_t, 256> palette_lum{};
+    std::array<std::uint8_t, 256> palette_alpha{};
+    std::array<std::uint8_t, 256> palette_gray4{};
+    if (color_type == 3) {
+        for (unsigned i = 0; i < palette_count; ++i) {
+            const auto* rgb = palette_rgb + i * 3;
+            const auto lum = static_cast<std::uint8_t>((77U * rgb[0] + 150U * rgb[1] + 29U * rgb[2] + 128U) >> 8);
+            const auto alpha = static_cast<std::uint8_t>(trns_data && i < trns_length ? trns_data[i] : 255U);
+            palette_lum[i] = lum;
+            palette_alpha[i] = alpha;
+            palette_gray4[i] = blend_gray4_on_white(lum, alpha);
+        }
+    }
+    const bool has_gray_trns = color_type == 0 && trns_data && be16(trns_data) < 256U;
+    const std::uint8_t trns_gray = has_gray_trns ? static_cast<std::uint8_t>(be16(trns_data)) : 0;
+    const bool has_rgb_trns = color_type == 2 && trns_data &&
+        be16(trns_data) < 256U && be16(trns_data + 2) < 256U && be16(trns_data + 4) < 256U;
+    const std::uint8_t trns_r = has_rgb_trns ? static_cast<std::uint8_t>(be16(trns_data)) : 0;
+    const std::uint8_t trns_g = has_rgb_trns ? static_cast<std::uint8_t>(be16(trns_data + 2)) : 0;
+    const std::uint8_t trns_b = has_rgb_trns ? static_cast<std::uint8_t>(be16(trns_data + 4)) : 0;
+    const std::size_t row_bytes = std::size_t(source_w) * bpp;
+    std::unique_ptr<tinfl_decompressor, decltype(&std::free)> inflator(
+        static_cast<tinfl_decompressor*>(std::malloc(sizeof(tinfl_decompressor))), &std::free);
+    std::unique_ptr<std::uint8_t, decltype(&std::free)> dict(
+        static_cast<std::uint8_t*>(std::malloc(TINFL_LZ_DICT_SIZE)), &std::free);
+    std::unique_ptr<std::uint8_t, decltype(&std::free)> row_storage(
+        static_cast<std::uint8_t*>(std::malloc(row_bytes * 2)), &std::free);
+    if (!inflator || !dict || !row_storage)
+        return fail(error, failure_kind, "PNG decoder allocation failed", ContentFailureKind::OutOfMemory);
+    tinfl_init(inflator.get());
+    std::uint8_t* prev_row = row_storage.get();
+    std::uint8_t* curr_row = row_storage.get() + row_bytes;
+    std::memset(prev_row, 0, row_bytes);
+    std::vector<std::uint16_t> dst_src_x(raster.width, 0);
+    for (unsigned sx = 0; sx < source_w; ++sx) {
+        const unsigned left = raster.columns[sx], right = raster.columns[sx + 1];
+        for (unsigned col = left; col < right; ++col) dst_src_x[col] = static_cast<std::uint16_t>(sx);
+    }
+    const auto sample_pixel = [&](const std::uint8_t* row, unsigned sx, std::uint8_t& lum, std::uint8_t& alpha) -> bool {
+        switch (color_type) {
+        case 0:
+            lum = row[sx];
+            alpha = has_gray_trns && lum == trns_gray ? 0U : 255U;
+            return true;
+        case 2: {
+            const auto* p = row + std::size_t(sx) * 3;
+            lum = static_cast<std::uint8_t>((77U * p[0] + 150U * p[1] + 29U * p[2] + 128U) >> 8);
+            alpha = has_rgb_trns && p[0] == trns_r && p[1] == trns_g && p[2] == trns_b ? 0U : 255U;
+            return true;
+        }
+        case 3: {
+            const auto idx = row[sx];
+            if (idx >= palette_count) return false;
+            lum = palette_lum[idx];
+            alpha = palette_alpha[idx];
+            return true;
+        }
+        case 4:
+            lum = row[std::size_t(sx) * 2];
+            alpha = row[std::size_t(sx) * 2 + 1];
+            return true;
+        case 6: {
+            const auto* p = row + std::size_t(sx) * 4;
+            lum = static_cast<std::uint8_t>((77U * p[0] + 150U * p[1] + 29U * p[2] + 128U) >> 8);
+            alpha = p[3];
+            return true;
+        }
+        default:
+            return false;
+        }
+    };
+    const auto gray4_for_x = [&](const std::uint8_t* row, unsigned sx) -> std::uint8_t {
+        switch (color_type) {
+        case 0: {
+            const auto v = row[sx];
+            return has_gray_trns && v == trns_gray ? 15U : kLuminanceToGray4[v];
+        }
+        case 2: {
+            const auto* p = row + std::size_t(sx) * 3;
+            if (has_rgb_trns && p[0] == trns_r && p[1] == trns_g && p[2] == trns_b) return 15U;
+            return kLuminanceToGray4[(77U * p[0] + 150U * p[1] + 29U * p[2] + 128U) >> 8];
+        }
+        case 3:
+            return palette_gray4[row[sx]];
+        case 4:
+            return blend_gray4_on_white(row[std::size_t(sx) * 2], row[std::size_t(sx) * 2 + 1]);
+        case 6: {
+            const auto* p = row + std::size_t(sx) * 4;
+            const auto a = p[3];
+            if (a == 0U) return 15U;
+            const unsigned lum = (77U * p[0] + 150U * p[1] + 29U * p[2] + 128U) >> 8;
+            return a == 255U ? kLuminanceToGray4[lum] : blend_gray4_on_white(lum, a);
+        }
+        default:
+            return 15U;
+        }
+    };
+    unsigned y = 0;
+    std::size_t line_pos = 0;
+    std::uint8_t filter_byte = 0;
+    std::size_t idat_index = 0, idat_offset = 0;
+    std::size_t dict_pos = 0;
+    bool deflate_done = false;
+#ifdef ESP_PLATFORM
+    TickType_t yielded_at = xTaskGetTickCount();
+#endif
+    while (!deflate_done) {
+        if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
+        const std::uint8_t* in_ptr = nullptr;
+        std::size_t in_bytes = 0;
+        bool has_more_input = false;
+        if (idat_index < idats.size()) {
+            in_ptr = input.data() + idats[idat_index].first + idat_offset;
+            in_bytes = idats[idat_index].second - idat_offset;
+            has_more_input = idat_index + 1 < idats.size();
+        }
+        std::size_t out_bytes = TINFL_LZ_DICT_SIZE - dict_pos;
+        const mz_uint32 flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32 |
+            (has_more_input ? static_cast<unsigned>(TINFL_FLAG_HAS_MORE_INPUT) : 0U);
+        const tinfl_status status = tinfl_decompress(
+            inflator.get(), in_ptr, &in_bytes, dict.get(), dict.get() + dict_pos, &out_bytes, flags);
+        if (idat_index < idats.size()) {
+            idat_offset += in_bytes;
+            if (idat_offset >= idats[idat_index].second) {
+                ++idat_index;
+                idat_offset = 0;
+            }
+        }
+        if (status < 0) return fail(error, failure_kind, "PNG decode failed: invalid compressed stream");
+        const std::uint8_t* produced = dict.get() + dict_pos;
+        std::size_t remaining = out_bytes;
+        while (remaining) {
+            if (y >= source_h) return fail(error, failure_kind, "PNG pixel stream exceeds image height");
+            if (line_pos == 0) {
+                filter_byte = *produced++;
+                --remaining;
+                line_pos = 1;
+                if (!remaining && row_bytes > 0) break;
+            }
+            const std::size_t need = (1U + row_bytes) - line_pos;
+            const std::size_t take = std::min(need, remaining);
+            if (take) {
+                std::memcpy(curr_row + (line_pos - 1), produced, take);
+                produced += take;
+                remaining -= take;
+                line_pos += take;
+            }
+            if (line_pos == 1U + row_bytes) {
+                if (!unfilter_png_row(filter_byte, curr_row, prev_row, row_bytes, bpp))
+                    return fail(error, failure_kind, "PNG decode failed: invalid filter type");
+                if (color_type == 3) {
+                    for (unsigned sx = 0; sx < source_w; ++sx)
+                        if (curr_row[sx] >= palette_count)
+                            return fail(error, failure_kind, "PNG decode failed: palette index out of range");
+                }
+                const unsigned top = raster.rows[y], bottom = raster.rows[y + 1];
+                if (raster.keep_alpha) {
+                    if (!raster.has_alpha) {
+                        if (color_type == 4) {
+                            for (unsigned sx = 0; sx < source_w; ++sx)
+                                if (curr_row[std::size_t(sx) * 2 + 1] != 255U) { raster.has_alpha = true; break; }
+                        } else if (color_type == 6) {
+                            for (unsigned sx = 0; sx < source_w; ++sx)
+                                if (curr_row[std::size_t(sx) * 4 + 3] != 255U) { raster.has_alpha = true; break; }
+                        } else if (color_type == 3 && trns_data) {
+                            for (unsigned sx = 0; sx < source_w; ++sx)
+                                if (palette_alpha[curr_row[sx]] != 255U) { raster.has_alpha = true; break; }
+                        } else if (has_gray_trns) {
+                            for (unsigned sx = 0; sx < source_w; ++sx)
+                                if (curr_row[sx] == trns_gray) { raster.has_alpha = true; break; }
+                        } else if (has_rgb_trns) {
+                            for (unsigned sx = 0; sx < source_w; ++sx) {
+                                const auto* p = curr_row + std::size_t(sx) * 3;
+                                if (p[0] == trns_r && p[1] == trns_g && p[2] == trns_b) { raster.has_alpha = true; break; }
+                            }
+                        }
+                    }
+                    if (top < bottom) {
+                        const unsigned ox = (raster.box_width - raster.width) / 2;
+                        const unsigned oy = (raster.box_height - raster.height) / 2;
+                        auto* first_dst = raster.layer.data() + (std::size_t(top + oy) * raster.box_width + ox) * 2;
+                        for (unsigned col = 0; col < raster.width; ++col) {
+                            std::uint8_t lum = 255, alpha = 255;
+                            sample_pixel(curr_row, dst_src_x[col], lum, alpha);
+                            first_dst[col * 2] = static_cast<char>(lum);
+                            first_dst[col * 2 + 1] = static_cast<char>(alpha);
+                        }
+                        for (unsigned dst_y = top + 1; dst_y < bottom; ++dst_y) {
+                            auto* dst = raster.layer.data() + (std::size_t(dst_y + oy) * raster.box_width + ox) * 2;
+                            std::memcpy(dst, first_dst, std::size_t(raster.width) * 2);
+                        }
+                    }
+                } else if (top < bottom) {
+                    auto* first_dst = raster.pixels.get() + std::size_t(top) * raster.stride;
+                    const unsigned pairs = raster.width / 2;
+                    const auto* const sx_map = dst_src_x.data();
+                    if (color_type == 2 && !has_rgb_trns) {
+                        for (unsigned col = 0; col < pairs; ++col) {
+                            const auto* p0 = curr_row + std::size_t(sx_map[col * 2]) * 3;
+                            const auto* p1 = curr_row + std::size_t(sx_map[col * 2 + 1]) * 3;
+                            const auto lo = kLuminanceToGray4[(77U * p0[0] + 150U * p0[1] + 29U * p0[2] + 128U) >> 8];
+                            const auto hi = kLuminanceToGray4[(77U * p1[0] + 150U * p1[1] + 29U * p1[2] + 128U) >> 8];
+                            first_dst[col] = static_cast<std::uint8_t>(lo | (hi << 4));
+                        }
+                    } else if (color_type == 3) {
+                        for (unsigned col = 0; col < pairs; ++col) {
+                            const auto lo = palette_gray4[curr_row[sx_map[col * 2]]];
+                            const auto hi = palette_gray4[curr_row[sx_map[col * 2 + 1]]];
+                            first_dst[col] = static_cast<std::uint8_t>(lo | (hi << 4));
+                        }
+                    } else if (color_type == 0 && !has_gray_trns) {
+                        for (unsigned col = 0; col < pairs; ++col) {
+                            const auto lo = kLuminanceToGray4[curr_row[sx_map[col * 2]]];
+                            const auto hi = kLuminanceToGray4[curr_row[sx_map[col * 2 + 1]]];
+                            first_dst[col] = static_cast<std::uint8_t>(lo | (hi << 4));
+                        }
+                    } else {
+                        for (unsigned col = 0; col < pairs; ++col) {
+                            const auto lo = gray4_for_x(curr_row, sx_map[col * 2]);
+                            const auto hi = gray4_for_x(curr_row, sx_map[col * 2 + 1]);
+                            first_dst[col] = static_cast<std::uint8_t>(lo | (hi << 4));
+                        }
+                    }
+                    if (raster.width & 1U) {
+                        const auto lo = gray4_for_x(curr_row, sx_map[raster.width - 1]);
+                        first_dst[pairs] = static_cast<std::uint8_t>((first_dst[pairs] & 0xf0U) | lo);
+                    }
+                    for (unsigned dst_y = top + 1; dst_y < bottom; ++dst_y)
+                        std::memcpy(raster.pixels.get() + std::size_t(dst_y) * raster.stride, first_dst, raster.stride);
+                }
+                std::swap(prev_row, curr_row);
+                ++y;
+                line_pos = 0;
+                if ((y & 15U) == 0) {
+                    if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
+#ifdef ESP_PLATFORM
+                    if (xTaskGetTickCount() - yielded_at >= pdMS_TO_TICKS(20)) {
+                        vTaskDelay(1);
+                        yielded_at = xTaskGetTickCount();
+                    }
+#endif
+                }
+            }
+        }
+        dict_pos = (dict_pos + out_bytes) & (TINFL_LZ_DICT_SIZE - 1);
+        if (status == TINFL_STATUS_DONE) {
+            deflate_done = true;
+        } else if (status == TINFL_STATUS_NEEDS_MORE_INPUT && idat_index >= idats.size()) {
+            return fail(error, failure_kind, "Truncated PNG stream");
+        }
+    }
+    if (y != source_h || line_pos != 0)
+        return fail(error, failure_kind, "PNG pixel stream is incomplete");
+    raster.done = true;
+    raster.samples = std::uint64_t(source_w) * source_h;
+    return true;
+}
 
 bool png(const std::vector<std::uint8_t>& input, int width, int height, Raster& raster, std::string& error, ContentFailureKind* failure_kind) {
     if (input.size() < 33 || be32(input.data() + 8) != 13 || std::memcmp(input.data() + 12, "IHDR", 4))
@@ -155,6 +522,11 @@ bool png(const std::vector<std::uint8_t>& input, int width, int height, Raster& 
         at += 12 + length;
     }
     if (!ended) return fail(error, failure_kind, "Missing PNG end marker");
+    const std::uint8_t bit_depth = input[24], color_type = input[25], compression = input[26], filter = input[27], interlace = input[28];
+    if (!raster.paint && bit_depth == 8 && compression == 0 && filter == 0 && interlace == 0 &&
+        (color_type == 0 || color_type == 2 || color_type == 3 || color_type == 4 || color_type == 6)) {
+        return decode_png_8bit_fast(input, source_w, source_h, color_type, width, height, raster, error, failure_kind);
+    }
     if (!raster.create(source_w, source_h, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
     std::unique_ptr<pngle_t, decltype(&pngle_destroy)> decoder(pngle_new(), &pngle_destroy);
     if (!decoder) return fail(error, failure_kind, "PNG decoder allocation failed", ContentFailureKind::OutOfMemory);
@@ -163,7 +535,7 @@ bool png(const std::vector<std::uint8_t>& input, int width, int height, Raster& 
         static_cast<Raster*>(pngle_get_user_data(png))->sample(x, y, w, h, rgba, rgba[3]);
     });
     pngle_set_done_callback(decoder.get(), [](pngle_t* png) { static_cast<Raster*>(pngle_get_user_data(png))->done = true; });
-    std::size_t at = 0, window = 32;
+    std::size_t at = 0, window = 4096;
     while (at < input.size()) {
         if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
         const auto count = std::min(window, input.size() - at);
@@ -173,8 +545,8 @@ bool png(const std::vector<std::uint8_t>& input, int width, int height, Raster& 
         if (!consumed) {
             // Headers and palette chunks require contiguous bytes; retain the unconsumed prefix.
             if (count == input.size() - at) return fail(error, failure_kind, "Truncated PNG stream");
-            window += 32;
-        } else { at += static_cast<std::size_t>(consumed); window = 32; }
+            window += 4096;
+        } else { at += static_cast<std::size_t>(consumed); window = 4096; }
     }
     if (!raster.done || raster.samples != std::uint64_t(source_w) * source_h)
         return fail(error, failure_kind, "PNG pixel stream is incomplete");
@@ -561,9 +933,18 @@ bool render_image(Canvas& canvas, const std::vector<std::uint8_t>& encoded,
     x += (width - static_cast<int>(raster.width)) / 2;
     y += (height - static_cast<int>(raster.height)) / 2;
     for (unsigned row = 0; row < raster.height; ++row) {
-        for (unsigned col = 0; col < raster.width; ++col) {
-            const auto packed = raster.pixels.get()[std::size_t(row) * raster.stride + col / 2];
-            canvas.pixel(x + col, y + row, col & 1 ? packed >> 4 : packed & 15);
+        const auto* src = raster.pixels.get() + std::size_t(row) * raster.stride;
+        if ((x & 1) == 0) {
+            const std::size_t full_bytes = raster.width / 2;
+            if (full_bytes)
+                std::memcpy(canvas.data() + std::size_t(y + row) * canvas.stride() + x / 2, src, full_bytes);
+            if (raster.width & 1U)
+                canvas.pixel(x + static_cast<int>(raster.width) - 1, y + static_cast<int>(row), src[full_bytes] & 15U);
+        } else {
+            for (unsigned col = 0; col < raster.width; ++col) {
+                const auto packed = src[col / 2];
+                canvas.pixel(x + static_cast<int>(col), y + static_cast<int>(row), col & 1U ? packed >> 4 : packed & 15U);
+            }
         }
         if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
     }

@@ -68,19 +68,27 @@ struct Font::Stream {
 
 struct Font::FileStream {
     static constexpr unsigned long window_bytes = 512;
+    static constexpr std::size_t window_count = 16;
 
     struct Window {
         unsigned long offset = 0;
         unsigned long size = 0;
-        std::array<unsigned char, window_bytes> bytes;
+    };
+
+    struct CachedTable {
+        std::uint32_t tag = 0;
+        unsigned long offset = 0;
+        unsigned long length = 0;
+        std::unique_ptr<unsigned char, decltype(&std::free)> data{nullptr, &std::free};
     };
 
     FT_StreamRec record{};
     int fd = -1;
     off_t file_offset = 0;
-    std::unique_ptr<unsigned char, decltype(&std::free)> horizontal_metrics{nullptr, &std::free};
-    unsigned long metrics_offset = 0, metrics_length = 0;
-    std::array<Window, 4> windows;
+    std::array<CachedTable, 3> cached_tables;
+    std::size_t cached_table_count = 0;
+    std::array<Window, window_count> windows{};
+    std::unique_ptr<unsigned char, decltype(&std::free)> window_storage{nullptr, &std::free};
     std::size_t next_window = 0;
 
     ~FileStream() { if (fd >= 0) ::close(fd); }
@@ -90,6 +98,12 @@ struct Font::FileStream {
         struct stat info{};
         if (fd < 0 || fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
             static_cast<std::uintmax_t>(info.st_size) > std::numeric_limits<unsigned long>::max()) return false;
+#ifdef ESP_PLATFORM
+        window_storage.reset(static_cast<unsigned char*>(
+            heap_caps_malloc(window_count * window_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#else
+        window_storage.reset(static_cast<unsigned char*>(std::malloc(window_count * window_bytes)));
+#endif
         record.size = static_cast<unsigned long>(info.st_size);
         record.descriptor.pointer = this;
         record.read = [](FT_Stream stream, unsigned long offset, unsigned char* buffer, unsigned long count) -> unsigned long {
@@ -97,6 +111,12 @@ struct Font::FileStream {
             return static_cast<FileStream*>(stream->descriptor.pointer)->read(offset, buffer, count);
         };
         return true;
+    }
+
+    bool has_cached_table(std::uint32_t tag) const {
+        for (std::size_t i = 0; i < cached_table_count; ++i)
+            if (cached_tables[i].tag == tag) return true;
+        return false;
     }
 
     unsigned long read_file(unsigned long offset, unsigned char* buffer, unsigned long count) {
@@ -121,31 +141,35 @@ struct Font::FileStream {
     unsigned long read(unsigned long offset, unsigned char* buffer, unsigned long count) {
         if (offset >= record.size) return 0;
         count = std::min(count, record.size - offset);
-        if (horizontal_metrics && offset >= metrics_offset && offset - metrics_offset < metrics_length &&
-            count <= metrics_length - (offset - metrics_offset)) {
-            std::memcpy(buffer, horizontal_metrics.get() + (offset - metrics_offset), count);
-            return count;
+        for (std::size_t i = 0; i < cached_table_count; ++i) {
+            const auto& table = cached_tables[i];
+            if (offset >= table.offset && offset - table.offset < table.length &&
+                count <= table.length - (offset - table.offset)) {
+                std::memcpy(buffer, table.data.get() + (offset - table.offset), count);
+                return count;
+            }
         }
-        if (count > window_bytes) return read_file(offset, buffer, count);
+        if (!window_storage || count > window_bytes) return read_file(offset, buffer, count);
 
         unsigned long filled = 0;
         while (filled < count) {
             const auto position = offset + filled;
-            const auto window_offset = position - position % window_bytes;
-            auto window = std::find_if(windows.begin(), windows.end(), [window_offset](const auto& entry) {
-                return entry.size && entry.offset == window_offset;
-            });
-            if (window == windows.end()) {
-                window = windows.begin() + next_window;
-                next_window = (next_window + 1) % windows.size();
-                window->offset = window_offset;
+            const auto window_offset = position - (position & (window_bytes - 1));
+            std::size_t slot = window_count;
+            for (std::size_t i = 0; i < window_count; ++i) {
+                if (windows[i].size && windows[i].offset == window_offset) { slot = i; break; }
+            }
+            if (slot == window_count) {
+                slot = next_window;
+                next_window = (next_window + 1) % window_count;
+                windows[slot].offset = window_offset;
                 const auto size = std::min(window_bytes, record.size - window_offset);
-                window->size = read_file(window_offset, window->bytes.data(), size);
+                windows[slot].size = read_file(window_offset, window_storage.get() + slot * window_bytes, size);
             }
             const auto within = position - window_offset;
-            if (within >= window->size) return filled + read_file(position, buffer + filled, count - filled);
-            const auto size = std::min(count - filled, window->size - within);
-            std::memcpy(buffer + filled, window->bytes.data() + within, size);
+            if (within >= windows[slot].size) return filled + read_file(position, buffer + filled, count - filled);
+            const auto size = std::min(count - filled, windows[slot].size - within);
+            std::memcpy(buffer + filled, window_storage.get() + slot * window_bytes + within, size);
             filled += size;
         }
         return filled;
@@ -214,9 +238,53 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
     const auto first_byte = static_cast<std::size_t>(top) * row_stride + static_cast<std::size_t>(left) / 2;
     const auto mask_offset = static_cast<std::size_t>(top - y) * glyph_width + static_cast<std::size_t>(left - x);
     const auto ink = static_cast<unsigned>(gray & 15);
-    const auto blend = [ink](unsigned old, unsigned coverage) {
-        return (old * (255 - coverage) + ink * coverage + 127) / 255;
+    static constexpr auto kWhiteToInk1 = [] {
+        std::array<std::uint8_t, 256> lut{};
+        for (unsigned c = 0; c < 256; ++c)
+            lut[c] = static_cast<std::uint8_t>((15U * (255U - c) + c + 127U) / 255U);
+        return lut;
+    }();
+    const auto blend = [ink](unsigned old, unsigned coverage) -> unsigned {
+        if (coverage == 255U) return ink;
+        const unsigned v = old * (255U - coverage) + ink * coverage + 128U;
+        return (v + (v >> 8)) >> 8;
     };
+
+    if (ink == 1U) {
+        for (int row = 0; row < clipped_height; ++row) {
+            auto* pixels = pixels_.data() + first_byte + static_cast<std::size_t>(row) * row_stride;
+            const auto* coverage = mask.data() + mask_offset + static_cast<std::size_t>(row) * glyph_width;
+            int remaining = clipped_width;
+            if (left & 1) {
+                if (*coverage) {
+                    const unsigned old = *pixels;
+                    const unsigned hi = old >> 4;
+                    const unsigned out_hi = hi == 15U ? kWhiteToInk1[*coverage] : blend(hi, *coverage);
+                    *pixels = static_cast<std::uint8_t>((old & 15U) | (out_hi << 4));
+                }
+                ++pixels;
+                ++coverage;
+                --remaining;
+            }
+            for (; remaining >= 2; remaining -= 2, coverage += 2, ++pixels) {
+                const unsigned low = coverage[0], high = coverage[1];
+                if (!(low | high)) continue;
+                const unsigned old = *pixels;
+                if (old == 0xffU) {
+                    *pixels = static_cast<std::uint8_t>(kWhiteToInk1[low] | (kWhiteToInk1[high] << 4));
+                } else {
+                    *pixels = static_cast<std::uint8_t>(blend(old & 15U, low) | (blend(old >> 4, high) << 4));
+                }
+            }
+            if (remaining && *coverage) {
+                const unsigned old = *pixels;
+                const unsigned lo = old & 15U;
+                const unsigned out_lo = lo == 15U ? kWhiteToInk1[*coverage] : blend(lo, *coverage);
+                *pixels = static_cast<std::uint8_t>((old & 0xf0U) | out_lo);
+            }
+        }
+        return;
+    }
 
     for (int row = 0; row < clipped_height; ++row) {
         auto* pixels = pixels_.data() + first_byte + static_cast<std::size_t>(row) * row_stride;
@@ -240,10 +308,29 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
 }
 
 void Canvas::fill_rect(int x, int y, int width, int height, std::uint8_t gray) {
-    const auto right = std::min<std::int64_t>(width_, static_cast<std::int64_t>(x) + width);
-    const auto bottom = std::min<std::int64_t>(height_, static_cast<std::int64_t>(y) + height);
-    for (int row = std::max(0, y); row < bottom; ++row)
-        for (int col = std::max(0, x); col < right; ++col) pixel(col, row, gray);
+    const int left = std::max(0, x);
+    const int top = std::max(0, y);
+    const int right = static_cast<int>(std::min<std::int64_t>(width_, static_cast<std::int64_t>(x) + width));
+    const int bottom = static_cast<int>(std::min<std::int64_t>(height_, static_cast<std::int64_t>(y) + height));
+    if (left >= right || top >= bottom) return;
+    const auto g = static_cast<std::uint8_t>(gray & 15U);
+    const auto packed = static_cast<std::uint8_t>(g | (g << 4));
+    const int aligned_left = (left + 1) & ~1;
+    const int aligned_right = right & ~1;
+    const auto row_stride = static_cast<std::size_t>(stride());
+    for (int row = top; row < bottom; ++row) {
+        auto* row_bytes = pixels_.data() + static_cast<std::size_t>(row) * row_stride;
+        if (left & 1) {
+            auto& b = row_bytes[left / 2];
+            b = static_cast<std::uint8_t>((b & 0x0fU) | (g << 4));
+        }
+        if (aligned_right > aligned_left)
+            std::memset(row_bytes + aligned_left / 2, packed, static_cast<std::size_t>(aligned_right - aligned_left) / 2);
+        if (right & 1) {
+            auto& b = row_bytes[aligned_right / 2];
+            b = static_cast<std::uint8_t>((b & 0xf0U) | g);
+        }
+    }
 }
 
 void Canvas::line(int x0, int y0, int x1, int y1, std::uint8_t gray, int thickness) {
@@ -293,6 +380,7 @@ void Font::close() {
     glyph_order_.clear();
     glyphs_.clear();
     glyph_bytes_ = 0;
+    char_index_cache_.reset();
     if (face_) FT_Done_Face(static_cast<FT_Face>(face_));
     face_ = nullptr;
     stream_.reset();
@@ -403,11 +491,16 @@ const char* Font::fallback_identity() { return kFallbackIdentity; }
 
 bool Font::open_fallback() { return open_memory(kFallbackFont, kFallbackFontSize); }
 
-bool Font::cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop) {
+namespace {
+constexpr std::size_t kCharIndexSlots = 2048;
+}
+
+bool Font::cache_sfnt_tables(const std::uint32_t* wanted_tags, std::size_t wanted_count,
+                             unsigned long max_single_bytes, unsigned long max_total_bytes,
+                             bool (*memory_available)(std::size_t), const std::function<bool()>& stop) {
     auto face = static_cast<FT_Face>(face_);
     if (!memory_available || !file_stream_ || !face || face->stream != &file_stream_->record) return false;
     auto& stream = *file_stream_;
-    if (stream.horizontal_metrics) return true;
     std::array<unsigned char, 12> header;
     if ((stop && stop()) || face->num_faces != 1 || FT_HAS_MULTIPLE_MASTERS(face) ||
         stream.read(0, header.data(), header.size()) != header.size()) return false;
@@ -420,46 +513,78 @@ bool Font::cache_horizontal_metrics(bool (*memory_available)(std::size_t), const
     const unsigned table_count = (unsigned{header[4]} << 8) | header[5];
     const auto directory_end = header.size() + table_count * 16U;
     if (!table_count || table_count > 128 || directory_end > stream.record.size) return false;
-    unsigned long offset = 0, length = 0;
-    std::uint32_t expected_checksum = 0;
+    struct Candidate {
+        std::uint32_t tag = 0;
+        unsigned long offset = 0, length = 0;
+        std::uint32_t checksum = 0;
+    };
+    std::array<Candidate, 3> found{};
+    std::size_t found_count = 0;
     for (unsigned i = 0; i < table_count; ++i) {
         std::array<unsigned char, 16> entry;
         if ((stop && stop()) || stream.read(header.size() + i * 16U, entry.data(), entry.size()) != entry.size()) return false;
-        if (read_be32(entry.data()) != FT_MAKE_TAG('h', 'm', 't', 'x')) continue;
-        if (length) return false;
-        offset = read_be32(entry.data() + 8);
-        length = read_be32(entry.data() + 12);
-        expected_checksum = read_be32(entry.data() + 4);
-        if (!length || length > 192U * 1024 || offset % 4 || offset < directory_end ||
-            offset > stream.record.size || length > stream.record.size - offset) return false;
+        const auto tag = read_be32(entry.data());
+        bool wanted = false;
+        for (std::size_t w = 0; w < wanted_count; ++w) if (wanted_tags[w] == tag) { wanted = true; break; }
+        if (!wanted || stream.has_cached_table(tag)) continue;
+        for (std::size_t f = 0; f < found_count; ++f) if (found[f].tag == tag) return false;
+        const unsigned long offset = read_be32(entry.data() + 8);
+        const unsigned long length = read_be32(entry.data() + 12);
+        const std::uint32_t expected_checksum = read_be32(entry.data() + 4);
+        if (!length || length > max_single_bytes || offset % 4 || offset < directory_end ||
+            offset > stream.record.size || length > stream.record.size - offset) continue;
+        if (found_count < found.size()) found[found_count++] = {tag, offset, length, expected_checksum};
     }
-    if (!length || !memory_available(length)) return false;
+    unsigned long total_cached = 0;
+    for (std::size_t i = 0; i < stream.cached_table_count; ++i) total_cached += stream.cached_tables[i].length;
+    bool loaded_any = false;
+    for (std::size_t i = 0; i < found_count; ++i) {
+        if (stream.cached_table_count >= stream.cached_tables.size()) break;
+        const auto& c = found[i];
+        if (total_cached + c.length > max_total_bytes || !memory_available(c.length)) continue;
 #ifdef ESP_PLATFORM
-    auto* data = static_cast<unsigned char*>(heap_caps_malloc(length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        auto* data = static_cast<unsigned char*>(heap_caps_malloc(c.length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 #else
-    auto* data = static_cast<unsigned char*>(std::malloc(length));
+        auto* data = static_cast<unsigned char*>(std::malloc(c.length));
 #endif
-    decltype(stream.horizontal_metrics) snapshot(data, &std::free);
-    if (!snapshot) return false;
-    std::uint32_t checksum = 0;
-    for (unsigned long pos = 0; pos < length;) {
-        if (stop && stop()) return false;
-        const auto count = std::min(8192UL, length - pos);
-        if (stream.read_file(offset + pos, data + pos, count) != count) return false;
-        const auto block_end = pos + count;
-        while (block_end - pos >= 4) { checksum += read_be32(data + pos); pos += 4; }
-        if (pos < block_end) {
-            std::array<unsigned char, 4> tail{};
-            std::memcpy(tail.data(), data + pos, block_end - pos);
-            checksum += read_be32(tail.data());
-            pos = block_end;
+        std::unique_ptr<unsigned char, decltype(&std::free)> snapshot(data, &std::free);
+        if (!snapshot) continue;
+        std::uint32_t checksum = 0;
+        bool ok = true;
+        for (unsigned long pos = 0; pos < c.length;) {
+            if (stop && stop()) { ok = false; break; }
+            const auto count = std::min(8192UL, c.length - pos);
+            if (stream.read_file(c.offset + pos, data + pos, count) != count) { ok = false; break; }
+            const auto block_end = pos + count;
+            while (block_end - pos >= 4) { checksum += read_be32(data + pos); pos += 4; }
+            if (pos < block_end) {
+                std::array<unsigned char, 4> tail{};
+                std::memcpy(tail.data(), data + pos, block_end - pos);
+                checksum += read_be32(tail.data());
+                pos = block_end;
+            }
         }
+        if (!ok || checksum != c.checksum || (stop && stop())) continue;
+        stream.cached_tables[stream.cached_table_count++] = {c.tag, c.offset, c.length, std::move(snapshot)};
+        total_cached += c.length;
+        loaded_any = true;
     }
-    if (checksum != expected_checksum || (stop && stop())) return false;
-    stream.metrics_offset = offset;
-    stream.metrics_length = length;
-    stream.horizontal_metrics = std::move(snapshot);
-    return true;
+    return loaded_any;
+}
+
+bool Font::cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop) {
+    if (file_stream_ && file_stream_->has_cached_table(FT_MAKE_TAG('h', 'm', 't', 'x'))) return true;
+    static constexpr std::uint32_t tags[] = {FT_MAKE_TAG('h', 'm', 't', 'x')};
+    return cache_sfnt_tables(tags, 1, 192U * 1024, 192U * 1024, memory_available, stop);
+}
+
+bool Font::cache_reading_tables(bool (*memory_available)(std::size_t), const std::function<bool()>& stop) {
+    static constexpr std::uint32_t tags[] = {
+        FT_MAKE_TAG('c', 'm', 'a', 'p'),
+        FT_MAKE_TAG('l', 'o', 'c', 'a'),
+        FT_MAKE_TAG('h', 'm', 't', 'x'),
+    };
+    return cache_sfnt_tables(tags, 3, 256U * 1024, 640U * 1024, memory_available, stop);
 }
 
 bool Font::set_pixel_size(int pixels) {
@@ -495,8 +620,33 @@ bool cjk(char32_t c) {
 }
 }
 
+std::uint32_t Font::char_index(char32_t scalar) const {
+    if (!face_) return 0;
+    if (!char_index_cache_) {
+#ifdef ESP_PLATFORM
+        auto* storage = static_cast<CharIndexEntry*>(
+            heap_caps_malloc(kCharIndexSlots * sizeof(CharIndexEntry), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+        auto* storage = static_cast<CharIndexEntry*>(std::malloc(kCharIndexSlots * sizeof(CharIndexEntry)));
+#endif
+        if (storage) {
+            for (std::size_t i = 0; i < kCharIndexSlots; ++i) storage[i] = {0xffffffffU, 0};
+            char_index_cache_.reset(storage);
+        }
+    }
+    if (char_index_cache_) {
+        const auto slot = (static_cast<std::uint32_t>(scalar) * 2654435761U) & (kCharIndexSlots - 1);
+        auto& entry = char_index_cache_[slot];
+        if (entry.scalar == scalar) return entry.glyph_index;
+        const auto index = static_cast<std::uint32_t>(FT_Get_Char_Index(static_cast<FT_Face>(face_), scalar));
+        entry = {scalar, index};
+        return index;
+    }
+    return static_cast<std::uint32_t>(FT_Get_Char_Index(static_cast<FT_Face>(face_), scalar));
+}
+
 bool Font::contains(char32_t scalar) const {
-    return face_ && FT_Get_Char_Index(static_cast<FT_Face>(face_), scalar) != 0;
+    return char_index(scalar) != 0;
 }
 
 bool Font::missing(char32_t scalar) const { return !contains(scalar) && !invisible_without_glyph(scalar); }
@@ -511,7 +661,7 @@ int Font::advance(char32_t scalar) {
     if (!face) { fail("Font face unavailable", 0, scalar); return -1; }
     int width;
     FT_Fixed design = 0;
-    const auto glyph_index = FT_Get_Char_Index(face, scalar);
+    const auto glyph_index = char_index(scalar);
     if (!glyph_index) {
         width = invisible_without_glyph(scalar) ? 0 : cjk(scalar) ? pixel_size_ : (pixel_size_ + 1) / 2;
     } else {
@@ -543,12 +693,17 @@ FontMetrics Font::metrics() const {
             static_cast<int>((metrics.height + 63) >> 6)};
 }
 
-std::uint64_t Font::glyph_key(char32_t scalar, bool bold, bool italic, int weight_adjustment) const {
-    if (!contains(scalar))
+std::uint64_t Font::glyph_key_for(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic,
+                                  int weight_adjustment) const {
+    if (!glyph_index)
         return (std::uint64_t(pixel_size_) << 32) | (invisible_without_glyph(scalar) ? 0xfffffffdU : cjk(scalar) ? 0xffffffffU : 0xfffffffeU);
     const auto adjustment = std::clamp(weight_adjustment, -1, 1) + 1;
     return (std::uint64_t(bold) << 63) | (std::uint64_t(weight_) << 60) | (std::uint64_t(italic) << 59) |
         (std::uint64_t(adjustment) << 57) | (std::uint64_t(pixel_size_) << 32) | std::uint32_t(scalar);
+}
+
+std::uint64_t Font::glyph_key(char32_t scalar, bool bold, bool italic, int weight_adjustment) const {
+    return glyph_key_for(scalar, char_index(scalar), bold, italic, weight_adjustment);
 }
 
 bool Font::placeholder(char32_t scalar, Glyph& glyph) {
@@ -568,8 +723,8 @@ bool Font::placeholder(char32_t scalar, Glyph& glyph) {
     return true;
 }
 
-bool Font::rasterize(char32_t scalar, bool bold, bool italic, int weight_adjustment, Glyph& glyph) {
-    const auto loaded = FT_Load_Char(static_cast<FT_Face>(face_), scalar, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL);
+bool Font::rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic, int weight_adjustment, Glyph& glyph) {
+    const auto loaded = FT_Load_Glyph(static_cast<FT_Face>(face_), glyph_index, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL);
     if (loaded) return fail("Font glyph load failed", loaded, scalar);
     const auto slot = static_cast<FT_Face>(face_)->glyph;
     const int adjustment = weight_adjustment < 0 ? -pixel_size_ / 2 : weight_adjustment > 0 ? pixel_size_ : 0;
@@ -588,27 +743,36 @@ bool Font::rasterize(char32_t scalar, bool bold, bool italic, int weight_adjustm
     glyph.left = slot->bitmap_left; glyph.top = slot->bitmap_top;
     glyph.width = bitmap.width; glyph.rows = bitmap.rows;
     glyph.coverage.resize(static_cast<std::size_t>(bitmap.width) * bitmap.rows);
-    for (unsigned row = 0; row < bitmap.rows; ++row) {
-        const auto* bytes = bitmap.buffer + (bitmap.pitch >= 0 ? row : bitmap.rows - 1 - row) *
-                                           std::abs(bitmap.pitch);
-        for (unsigned col = 0; col < bitmap.width; ++col)
-            glyph.coverage[static_cast<std::size_t>(row) * bitmap.width + col] =
-                bitmap.pixel_mode == FT_PIXEL_MODE_MONO
-                    ? ((bytes[col / 8] & (0x80 >> (col & 7))) ? 255 : 0) : bytes[col];
+    if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && bitmap.pitch >= 0 &&
+        static_cast<unsigned>(bitmap.pitch) == bitmap.width) {
+        if (!glyph.coverage.empty()) std::memcpy(glyph.coverage.data(), bitmap.buffer, glyph.coverage.size());
+    } else {
+        for (unsigned row = 0; row < bitmap.rows; ++row) {
+            const auto* bytes = bitmap.buffer + (bitmap.pitch >= 0 ? row : bitmap.rows - 1 - row) *
+                                               std::abs(bitmap.pitch);
+            if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+                std::memcpy(glyph.coverage.data() + static_cast<std::size_t>(row) * bitmap.width, bytes, bitmap.width);
+            } else {
+                for (unsigned col = 0; col < bitmap.width; ++col)
+                    glyph.coverage[static_cast<std::size_t>(row) * bitmap.width + col] =
+                        (bytes[col / 8] & (0x80 >> (col & 7))) ? 255 : 0;
+            }
+        }
     }
     return true;
 }
 
-bool Font::warm(char32_t scalar, bool bold, bool italic, int weight_adjustment) {
-    if (scalar == U'\n' || scalar == U'\r' || scalar == U'\t') return true;
-    if (!face_) return fail("Font face unavailable", 0, scalar);
-    const auto key = glyph_key(scalar, bold, italic, weight_adjustment);
+const Font::Glyph* Font::warm_glyph(char32_t scalar, bool bold, bool italic, int weight_adjustment) {
+    if (!face_) { fail("Font face unavailable", 0, scalar); return nullptr; }
+    const auto index = char_index(scalar);
+    const auto key = glyph_key_for(scalar, index, bold, italic, weight_adjustment);
     auto cached = glyphs_.find(key);
     if (cached == glyphs_.end()) {
         Glyph glyph;
-        if (!(contains(scalar) ? rasterize(scalar, bold, italic, weight_adjustment, glyph) : placeholder(scalar, glyph))) return false;
+        if (!(index ? rasterize(scalar, index, bold, italic, weight_adjustment, glyph) : placeholder(scalar, glyph))) return nullptr;
         if (glyph.coverage.size() > glyph_cache_limit_bytes_) {
-            return fail("Font glyph exceeds cache budget", 0, scalar);
+            fail("Font glyph exceeds cache budget", 0, scalar);
+            return nullptr;
         }
         while (!glyph_order_.empty() && glyph_bytes_ + glyph.coverage.size() > glyph_cache_limit_bytes_) {
             const auto oldest = glyph_order_.front();
@@ -622,30 +786,34 @@ bool Font::warm(char32_t scalar, bool bold, bool italic, int weight_adjustment) 
         cached = glyphs_.emplace(key, std::move(glyph)).first;
     }
     glyph_order_.splice(glyph_order_.end(), glyph_order_, cached->second.age);
-    return true;
+    return &cached->second;
+}
+
+bool Font::warm(char32_t scalar, bool bold, bool italic, int weight_adjustment) {
+    if (scalar == U'\n' || scalar == U'\r' || scalar == U'\t') return true;
+    return warm_glyph(scalar, bold, italic, weight_adjustment) != nullptr;
 }
 
 bool Font::draw(Canvas& canvas, char32_t scalar, int x, int baseline, std::uint8_t gray, bool bold, bool italic,
                 int weight_adjustment) {
+    if (scalar == U'\n' || scalar == U'\r' || scalar == U'\t') return true;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
     auto* const timing = page_render_timing;
     const auto preparation_start_us = timing ? esp_timer_get_time() : 0;
 #endif
-    const bool prepared = warm(scalar, bold, italic, weight_adjustment);
+    const auto* glyph = warm_glyph(scalar, bold, italic, weight_adjustment);
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
     if (timing) {
         timing->glyph_prepare_us += esp_timer_get_time() - preparation_start_us;
         ++timing->glyph_calls;
     }
 #endif
-    if (!prepared) return false;
-    if (scalar == U'\n' || scalar == U'\r' || scalar == U'\t') return true;
+    if (!glyph) return false;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
     const auto blend_start_us = timing ? esp_timer_get_time() : 0;
 #endif
-    const auto& glyph = glyphs_.at(glyph_key(scalar, bold, italic, weight_adjustment));
-    canvas.blend_glyph(static_cast<std::int64_t>(x) + glyph.left, static_cast<std::int64_t>(baseline) - glyph.top,
-                       glyph.width, glyph.rows, glyph.coverage, gray);
+    canvas.blend_glyph(static_cast<std::int64_t>(x) + glyph->left, static_cast<std::int64_t>(baseline) - glyph->top,
+                       glyph->width, glyph->rows, glyph->coverage, gray);
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
     if (timing) timing->glyph_blend_us += esp_timer_get_time() - blend_start_us;
 #endif
@@ -653,11 +821,11 @@ bool Font::draw(Canvas& canvas, char32_t scalar, int x, int baseline, std::uint8
 }
 
 bool Font::ink_rows(char32_t scalar, int& above_baseline, int& rows, bool bold) {
-    if (!warm(scalar, bold)) return false;
-    const auto found = glyphs_.find(glyph_key(scalar, bold));
-    if (found == glyphs_.end()) return false;
-    above_baseline = found->second.top;
-    rows = static_cast<int>(found->second.rows);
+    if (scalar == U'\n' || scalar == U'\r' || scalar == U'\t') return false;
+    const auto* glyph = warm_glyph(scalar, bold, false, 0);
+    if (!glyph) return false;
+    above_baseline = glyph->top;
+    rows = static_cast<int>(glyph->rows);
     return true;
 }
 

@@ -2,11 +2,15 @@
 
 namespace pico_page {
 
-bool ReaderApp::Impl::chapter_prefetch_due() const {
-    return async_content && background_content_ready() && !counting_job &&
-        !prepared_chapter && !chapter_prefetch_attempted && !chapter.text.empty() &&
-        (readable_offset(page.end) == chapter.text.size() ||
-         (next_page && readable_offset(next_page->end) == chapter.text.size()));
+bool ReaderApp::Impl::chapter_prefetch_due(bool allow_unsaved) const {
+    if (!async_content || !background_content_ready(allow_unsaved) || counting_job ||
+        prepared_chapter || chapter_prefetch_attempted || chapter.text.empty()) return false;
+    if (readable_offset(page.end) == chapter.text.size()) return true;
+    if (!next_page) return false;
+    const auto after_next = readable_offset(next_page->end);
+    if (after_next == chapter.text.size()) return true;
+    const auto page_span = next_page->end > next_page->start ? next_page->end - next_page->start : 0;
+    return page_span > 0 && chapter.text.size() - after_next <= page_span;
 }
 
 void ReaderApp::Impl::prepare_chapter() {
@@ -66,7 +70,7 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
         const auto start = readable_offset(page.end);
         if (start >= chapter.text.size()) { prefetch_done = true; return; }
 #ifdef ESP_PLATFORM
-        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 2048U * 1024 ||
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 1280U * 1024 ||
             heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 256U * 1024) {
             prefetch_done = true;
             return;
@@ -85,7 +89,7 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
         return;
     }
 #ifdef ESP_PLATFORM
-    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 2048U * 1024 ||
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 1280U * 1024 ||
         heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 64U * 1024) {
         next_page.reset(); prefetch_done = true; return;
     }
@@ -93,7 +97,7 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
     if (!next_page->images.empty()) { prefetch_done = true; return; }
     if (!body.set_pixel_size(next_page->font_px)) { next_page.reset(); prefetch_done = true; return; }
     const graphics::AuthorFontIo input{&author_fonts};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(15);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
     {
         const StageTimer timer{"next_page_glyph_prepare", 0};
         while (warm_cursor < next_page->glyphs.size()) {
