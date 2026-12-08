@@ -54,6 +54,7 @@ extern std::atomic<unsigned> cover_read_attempts;
 extern std::atomic<unsigned> cover_read_failures;
 extern std::atomic<bool> fail_wait_footer_malloc;
 extern std::atomic<unsigned> failed_wait_footer_mallocs;
+extern std::atomic<std::size_t> fail_next_malloc_bytes;
 #endif
 
 #ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST

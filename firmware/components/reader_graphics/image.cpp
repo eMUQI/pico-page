@@ -30,6 +30,9 @@ bool fail(std::string& error, ContentFailureKind* failure_kind, const std::strin
     error = message;
     return false;
 }
+bool fail_out_of_memory(std::string& error, ContentFailureKind* failure_kind) {
+    return fail(error, failure_kind, "Out of memory", ContentFailureKind::OutOfMemory);
+}
 std::uint32_t be32(const std::uint8_t* p) {
     return std::uint32_t(p[0]) << 24 | std::uint32_t(p[1]) << 16 | std::uint32_t(p[2]) << 8 | p[3];
 }
@@ -106,7 +109,9 @@ struct Raster {
     const std::function<bool()>* stop = nullptr;
     const std::function<void(int, int, int, int, std::uint8_t, std::uint8_t)>* paint = nullptr;
     bool cancelled() const { return stop && *stop && (*stop)(); }
-    std::vector<std::uint16_t> columns, rows;
+    std::unique_ptr<std::uint16_t[], decltype(&std::free)> scale_coordinates{nullptr, &std::free};
+    std::size_t scale_capacity = 0;
+    std::uint16_t *columns = nullptr, *rows = nullptr;
     bool create(unsigned source_w, unsigned source_h, int box_w, int box_h) {
         width = static_cast<unsigned>(box_w);
         height = std::max(1U, static_cast<unsigned>(std::uint64_t(source_h) * width / source_w));
@@ -123,29 +128,34 @@ struct Raster {
         stride = (width + 1) / 2;
         if (paint) {
             box_width = static_cast<unsigned>(box_w); box_height = static_cast<unsigned>(box_h);
-            source(source_w, source_h);
-            return true;
+            return source(source_w, source_h);
         }
         if (keep_alpha) {
             box_width = static_cast<unsigned>(box_w); box_height = static_cast<unsigned>(box_h);
             layer.assign(std::size_t(box_width) * box_height * 2, '\0');
-            source(source_w, source_h);
-            return true;
+            return source(source_w, source_h);
         }
         pixels.reset(static_cast<std::uint8_t*>(std::malloc(std::size_t(stride) * height)));
         if (!pixels) return false;
         std::memset(pixels.get(), 0xff, std::size_t(stride) * height);
-        source(source_w, source_h);
-        return true;
+        return source(source_w, source_h);
     }
-    void source(unsigned source_w, unsigned source_h) {
+    bool source(unsigned source_w, unsigned source_h) {
+        const auto coordinate_count = std::size_t(source_w) + source_h + 2;
+        if (coordinate_count > scale_capacity) {
+            auto* coordinates = static_cast<std::uint16_t*>(std::malloc(coordinate_count * sizeof(std::uint16_t)));
+            if (!coordinates) return false;
+            scale_coordinates.reset(coordinates);
+            scale_capacity = coordinate_count;
+        }
         source_width = source_w; source_height = source_h;
-        columns.resize(source_w + 1);
-        rows.resize(source_h + 1);
+        columns = scale_coordinates.get();
+        rows = columns + source_w + 1;
         for (unsigned x = 0; x <= source_w; ++x)
             columns[x] = static_cast<std::uint16_t>(mapped(x, scaled_width, source_w, crop_x, width));
         for (unsigned y = 0; y <= source_h; ++y)
             rows[y] = static_cast<std::uint16_t>(mapped(y, scaled_height, source_h, crop_y, height));
+        return true;
     }
     static unsigned mapped(unsigned coordinate, unsigned scaled, unsigned source, unsigned offset, unsigned limit) {
         const auto position = (std::uint64_t(coordinate) * scaled + source - 1) / source;
@@ -206,8 +216,9 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
     const std::uint8_t* trns_data = nullptr;
     std::size_t trns_length = 0;
     bool seen_idat = false, idat_finished = false;
-    std::vector<std::pair<std::size_t, std::size_t>> idats;
+    std::size_t first_idat = 0, idat_end = 0;
     for (std::size_t at = 8; at < input.size();) {
+        if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
         const auto length = be32(input.data() + at);
         const auto* type = input.data() + at + 4;
         const auto* payload = input.data() + at + 8;
@@ -232,16 +243,19 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
         } else if (std::memcmp(type, "IDAT", 4) == 0) {
             if (idat_finished) return fail(error, failure_kind, "Non-contiguous PNG IDAT chunks");
             seen_idat = true;
-            if (length) idats.emplace_back(at + 8, length);
+            if (length) {
+                if (!first_idat) first_idat = at;
+                idat_end = at + 12 + length;
+            }
         } else if (seen_idat) {
             idat_finished = true;
         }
         at += 12 + length;
     }
     if (color_type == 3 && !palette_rgb) return fail(error, failure_kind, "Missing PNG palette");
-    if (!seen_idat || idats.empty()) return fail(error, failure_kind, "Missing PNG image data");
+    if (!first_idat) return fail(error, failure_kind, "Missing PNG image data");
     if (!raster.create(source_w, source_h, width, height))
-        return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+        return fail_out_of_memory(error, failure_kind);
     std::array<std::uint8_t, 256> palette_lum{};
     std::array<std::uint8_t, 256> palette_alpha{};
     std::array<std::uint8_t, 256> palette_gray4{};
@@ -265,17 +279,21 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
     const std::size_t row_bytes = std::size_t(source_w) * bpp;
     std::unique_ptr<tinfl_decompressor, decltype(&std::free)> inflator(
         static_cast<tinfl_decompressor*>(std::malloc(sizeof(tinfl_decompressor))), &std::free);
+    if (!inflator) return fail_out_of_memory(error, failure_kind);
     std::unique_ptr<std::uint8_t, decltype(&std::free)> dict(
         static_cast<std::uint8_t*>(std::malloc(TINFL_LZ_DICT_SIZE)), &std::free);
+    if (!dict) return fail_out_of_memory(error, failure_kind);
     std::unique_ptr<std::uint8_t, decltype(&std::free)> row_storage(
         static_cast<std::uint8_t*>(std::malloc(row_bytes * 2)), &std::free);
-    if (!inflator || !dict || !row_storage)
-        return fail(error, failure_kind, "PNG decoder allocation failed", ContentFailureKind::OutOfMemory);
+    if (!row_storage) return fail_out_of_memory(error, failure_kind);
     tinfl_init(inflator.get());
     std::uint8_t* prev_row = row_storage.get();
     std::uint8_t* curr_row = row_storage.get() + row_bytes;
     std::memset(prev_row, 0, row_bytes);
-    std::vector<std::uint16_t> dst_src_x(raster.width, 0);
+    std::unique_ptr<std::uint16_t[], decltype(&std::free)> dst_src_x(
+        static_cast<std::uint16_t*>(std::malloc(std::size_t(raster.width) * sizeof(std::uint16_t))), &std::free);
+    if (!dst_src_x) return fail_out_of_memory(error, failure_kind);
+    std::fill_n(dst_src_x.get(), raster.width, 0);
     for (unsigned sx = 0; sx < source_w; ++sx) {
         const unsigned left = raster.columns[sx], right = raster.columns[sx + 1];
         for (unsigned col = left; col < right; ++col) dst_src_x[col] = static_cast<std::uint16_t>(sx);
@@ -342,7 +360,7 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
     unsigned y = 0;
     std::size_t line_pos = 0;
     std::uint8_t filter_byte = 0;
-    std::size_t idat_index = 0, idat_offset = 0;
+    std::size_t idat_chunk = first_idat, idat_offset = 0;
     std::size_t dict_pos = 0;
     bool deflate_done = false;
 #ifdef ESP_PLATFORM
@@ -350,25 +368,28 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
 #endif
     while (!deflate_done) {
         if (raster.cancelled()) return fail(error, failure_kind, kImageCancelled, ContentFailureKind::Cancelled);
-        const std::uint8_t* in_ptr = nullptr;
+        const std::uint8_t* in_ptr = input.data() + idat_end;
         std::size_t in_bytes = 0;
-        bool has_more_input = false;
-        if (idat_index < idats.size()) {
-            in_ptr = input.data() + idats[idat_index].first + idat_offset;
-            in_bytes = idats[idat_index].second - idat_offset;
-            has_more_input = idat_index + 1 < idats.size();
+        std::size_t chunk_size = 0, next_chunk = idat_end;
+        if (idat_chunk < idat_end) {
+            chunk_size = be32(input.data() + idat_chunk);
+            next_chunk = idat_chunk + 12 + chunk_size;
+            if (!chunk_size) {
+                idat_chunk = next_chunk;
+                continue;
+            }
+            in_ptr = input.data() + idat_chunk + 8 + idat_offset;
+            in_bytes = chunk_size - idat_offset;
         }
         std::size_t out_bytes = TINFL_LZ_DICT_SIZE - dict_pos;
         const mz_uint32 flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_COMPUTE_ADLER32 |
-            (has_more_input ? static_cast<unsigned>(TINFL_FLAG_HAS_MORE_INPUT) : 0U);
+            (next_chunk < idat_end ? static_cast<unsigned>(TINFL_FLAG_HAS_MORE_INPUT) : 0U);
         const tinfl_status status = tinfl_decompress(
             inflator.get(), in_ptr, &in_bytes, dict.get(), dict.get() + dict_pos, &out_bytes, flags);
-        if (idat_index < idats.size()) {
-            idat_offset += in_bytes;
-            if (idat_offset >= idats[idat_index].second) {
-                ++idat_index;
-                idat_offset = 0;
-            }
+        idat_offset += in_bytes;
+        if (idat_offset == chunk_size) {
+            idat_chunk = next_chunk;
+            idat_offset = 0;
         }
         if (status < 0) return fail(error, failure_kind, "PNG decode failed: invalid compressed stream");
         const std::uint8_t* produced = dict.get() + dict_pos;
@@ -437,7 +458,7 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
                 } else if (top < bottom) {
                     auto* first_dst = raster.pixels.get() + std::size_t(top) * raster.stride;
                     const unsigned pairs = raster.width / 2;
-                    const auto* const sx_map = dst_src_x.data();
+                    const auto* const sx_map = dst_src_x.get();
                     if (color_type == 2 && !has_rgb_trns) {
                         for (unsigned col = 0; col < pairs; ++col) {
                             const auto* p0 = curr_row + std::size_t(sx_map[col * 2]) * 3;
@@ -489,7 +510,7 @@ bool decode_png_8bit_fast(const std::vector<std::uint8_t>& input, unsigned sourc
         dict_pos = (dict_pos + out_bytes) & (TINFL_LZ_DICT_SIZE - 1);
         if (status == TINFL_STATUS_DONE) {
             deflate_done = true;
-        } else if (status == TINFL_STATUS_NEEDS_MORE_INPUT && idat_index >= idats.size()) {
+        } else if (status == TINFL_STATUS_NEEDS_MORE_INPUT && idat_chunk == idat_end) {
             return fail(error, failure_kind, "Truncated PNG stream");
         }
     }
@@ -527,7 +548,7 @@ bool png(const std::vector<std::uint8_t>& input, int width, int height, Raster& 
         (color_type == 0 || color_type == 2 || color_type == 3 || color_type == 4 || color_type == 6)) {
         return decode_png_8bit_fast(input, source_w, source_h, color_type, width, height, raster, error, failure_kind);
     }
-    if (!raster.create(source_w, source_h, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+    if (!raster.create(source_w, source_h, width, height)) return fail_out_of_memory(error, failure_kind);
     std::unique_ptr<pngle_t, decltype(&pngle_destroy)> decoder(pngle_new(), &pngle_destroy);
     if (!decoder) return fail(error, failure_kind, "PNG decoder allocation failed", ContentFailureKind::OutOfMemory);
     pngle_set_user_data(decoder.get(), &raster);
@@ -611,7 +632,7 @@ bool gif(const std::vector<std::uint8_t>& input, int width, int height, Raster& 
         const unsigned minimum = input[at++];
         if (minimum < 2 || minimum > 8) return fail(error, failure_kind, "Invalid GIF LZW minimum code size");
         if (decoded) { if (!blocks()) return fail(error, failure_kind, "Truncated GIF animation frame"); continue; }
-        if (!raster.create(sw, sh, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+        if (!raster.create(sw, sh, width, height)) return fail_out_of_memory(error, failure_kind);
         if (transparent < 0 && global && input[11] < global_count) {
             const auto* rgb = global + input[11] * 3;
             const unsigned gray = (((77U * rgb[0] + 150U * rgb[1] + 29U * rgb[2] + 128U) >> 8) * 15U + 127U) / 255U;
@@ -739,9 +760,9 @@ bool progressive_jpeg(const std::vector<std::uint8_t>& input, int width, int hei
             decoder->getLastError() == JPEG_ERROR_MEMORY ? ContentFailureKind::OutOfMemory : ContentFailureKind::InvalidFormat);
     const auto source_w = decoder->getWidth(), source_h = decoder->getHeight();
     if (!dimensions(source_w, source_h)) return fail(error, failure_kind, "JPEG exceeds 4096-pixel side or 8-megapixel limit");
-    if (!raster.create(source_w, source_h, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+    if (!raster.create(source_w, source_h, width, height)) return fail_out_of_memory(error, failure_kind);
     // JPEGDEC retains only DC coefficients, producing one pixel per 8-by-8 source block.
-    raster.source((source_w + 7) / 8, (source_h + 7) / 8);
+    if (!raster.source((source_w + 7) / 8, (source_h + 7) / 8)) return fail_out_of_memory(error, failure_kind);
     decoder->setPixelType(EIGHT_BIT_GRAYSCALE);
     decoder->setMaxOutputSize(1);
     decoder->setUserPointer(&raster);
@@ -773,11 +794,11 @@ bool jpeg(const std::vector<std::uint8_t>& input, int width, int height, Raster&
     if (result != JDR_OK) return fail(error, failure_kind, "JPEG header is invalid or unsupported",
         result == JDR_MEM1 || result == JDR_MEM2 ? ContentFailureKind::OutOfMemory : ContentFailureKind::InvalidFormat);
     if (!dimensions(decoder.width, decoder.height)) return fail(error, failure_kind, "JPEG exceeds 4096-pixel side or 8-megapixel limit");
-    if (!raster.create(decoder.width, decoder.height, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+    if (!raster.create(decoder.width, decoder.height, width, height)) return fail_out_of_memory(error, failure_kind);
     unsigned scale = 0;
     while (scale < 3 && static_cast<unsigned>(decoder.width >> (scale + 1)) >= raster.width &&
            static_cast<unsigned>(decoder.height >> (scale + 1)) >= raster.height) ++scale;
-    raster.source(decoder.width >> scale, decoder.height >> scale);
+    if (!raster.source(decoder.width >> scale, decoder.height >> scale)) return fail_out_of_memory(error, failure_kind);
     result = jd_decomp(&decoder, [](JDEC* decoder, void* bitmap, JRECT* rect) -> int {
         auto& raster = static_cast<JpegInput*>(decoder->device)->raster;
         if (raster.cancelled()) return 0;
@@ -852,7 +873,7 @@ bool decode_png_stream(std::size_t size,
     }
     if (!ended) return fail(error, failure_kind, "Missing PNG end marker");
     Raster raster; raster.stop = &stop; raster.paint = &paint;
-    if (!raster.create(sw, sh, width, height)) return fail(error, failure_kind, "Image canvas allocation failed", ContentFailureKind::OutOfMemory);
+    if (!raster.create(sw, sh, width, height)) return fail_out_of_memory(error, failure_kind);
     painted.x = (width - raster.width) / 2; painted.y = (height - raster.height) / 2;
     painted.width = raster.width; painted.height = raster.height;
     std::unique_ptr<pngle_t, decltype(&pngle_destroy)> decoder(pngle_new(), &pngle_destroy);
