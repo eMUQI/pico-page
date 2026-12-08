@@ -1286,8 +1286,9 @@ struct ChapterParser {
         if (keep_anchors) chapter.runs.push_back({begin, begin + 1, *source, false, style ? retain_style(*style) : std::uint16_t{0}});
         else { chapter.runs.push_back({begin, begin + 1, {{}, {}, source->offset}}); last_run_node = source->node; }
     }
+    template <typename ResolveStyle>
     void append_node_scalar(char32_t cp, const std::string& node_path, std::uint64_t node_id,
-                            std::uint32_t source_offset, std::uint16_t style_id) {
+                            std::uint32_t source_offset, ResolveStyle resolve_style) {
         if ((split_pending || hard_full()) && !next_part()) return;
         const auto begin = static_cast<std::uint32_t>(chapter.text.size());
         if (!append_text_scalar(cp)) return;
@@ -1303,8 +1304,11 @@ struct ChapterParser {
         retained_metadata_bytes += node_path.size() + chapter.resource.size();
         if (chapter.runs.size() >= 8192 || retained_metadata_bytes > 512 * 1024) { xml.stop("Chapter source mapping limit exceeded"); return; }
         last_run_node_id = node_id;
-        if (keep_anchors) chapter.runs.push_back({begin, begin + 1, {chapter.resource, node_path, source_offset}, false, style_id});
-        else { chapter.runs.push_back({begin, begin + 1, {{}, {}, source_offset}}); last_run_node = node_path; }
+        if (keep_anchors) {
+            const auto style_id = resolve_style();
+            if (!xml.error.empty()) return;
+            chapter.runs.push_back({begin, begin + 1, {chapter.resource, node_path, source_offset}, false, style_id});
+        } else { chapter.runs.push_back({begin, begin + 1, {{}, {}, source_offset}}); last_run_node = node_path; }
     }
     bool place_media(const std::string& label, const std::string& path, std::uint32_t& begin,
                      const css::ComputedStyle* style = nullptr) {
@@ -1589,13 +1593,16 @@ struct ChapterParser {
         }
         const auto* style = author ? &author->ancestors[frames.size() - 1].style : nullptr;
         std::uint16_t style_id = 0;
-        bool style_resolved = !keep_anchors || !style;
+        std::uint32_t resolved_style_part = kLastChapterPart;
         const auto current_style_id = [&]() -> std::uint16_t {
-            if (!style_resolved) {
+            if (style && resolved_style_part != part) {
                 style_id = retain_style(*style);
-                style_resolved = true;
+                resolved_style_part = part;
             }
             return style_id;
+        };
+        const auto pending_style_id = [&]() -> std::uint16_t {
+            return style ? retain_style(pending_space_style) : 0;
         };
         for (auto cp : scalars) {
             const auto cp_offset = frame.source_offset++;
@@ -1609,15 +1616,11 @@ struct ChapterParser {
                 continue;
             }
             if (pending_space) {
-                const auto pending_id = keep_anchors && style ? retain_style(pending_space_style) : std::uint16_t{0};
-                if (!xml.error.empty()) return;
-                append_node_scalar(U' ', pending_anchor.node, pending_node_id, pending_anchor.offset, pending_id);
+                append_node_scalar(U' ', pending_anchor.node, pending_node_id, pending_anchor.offset, pending_style_id);
                 pending_space = false;
                 if (!xml.error.empty()) return;
             }
-            const auto sid = current_style_id();
-            if (!xml.error.empty()) return;
-            append_node_scalar(cp, frame.node, frame.node_id, cp_offset, sid);
+            append_node_scalar(cp, frame.node, frame.node_id, cp_offset, current_style_id);
             if (!xml.error.empty()) return;
         }
     }

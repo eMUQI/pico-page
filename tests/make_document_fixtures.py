@@ -546,6 +546,11 @@ def generate(directory: Path) -> None:
     entries["EPUB/chapter1.xhtml"] = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>' +
                                       "<p>这一章用于检查长章节的回翻与页起点。</p>" * 2000 + "</body></html>")
     write_fixture(directory / "long-chapter.epub", entries)
+    entries["EPUB/chapter1.xhtml"] = (
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p><b>Bold</b><i>' +
+        "x" * 130000 + "</i></p></body></html>"
+    )
+    write_fixture(directory / "split-author-style.epub", entries)
     entries = fixture_entries()
     entries["EPUB/chapter1.xhtml"] = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>' + "".join(
         f'<p{" id=" + chr(34) + "late" + chr(34) if number == 4500 else ""}>第{number}段：这一段用于检查长章节按段落边界分成多个部分。</p>'

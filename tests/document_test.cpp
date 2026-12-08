@@ -1164,5 +1164,19 @@ int main(int argc, char** argv) {
         same_reading_part(expected, actual);
         assert(!sequential.read_stats().stream_active);
     }
+    {
+        const auto path = std::filesystem::path(argv[1]).parent_path() / "split-author-style.epub";
+        for (const auto detail : {ChapterLoad::Original, ChapterLoad::OriginalLayout}) {
+            for (bool sequential : {false, true}) {
+                EpubDocument styled;
+                Chapter part;
+                assert(styled.open(path.string(), error));
+                assert(styled.load_chapter(0, part, error, detail, 0, {}, {}, sequential) && !part.last_part);
+                assert(styled.load_chapter(0, part, error, detail, 1, {}, {}, sequential) && part.part == 1);
+                assert(!part.author_style_fallback && !part.text.empty() && part.text.front() == U'x' && !part.runs.empty());
+                assert(part.runs.front().begin == 0 && part.style(part.runs.front().style).italic);
+            }
+        }
+    }
     return 0;
 }
