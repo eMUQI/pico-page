@@ -63,6 +63,8 @@ public:
     bool open_fallback();
     /** Cache validated raw SFNT metrics from a file-backed face if memory permits. Failure preserves normal streaming. */
     bool cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop);
+    /** Cache validated raw SFNT hmtx, loca and cmap tables for a long-lived reading font if memory permits. */
+    bool cache_reading_tables(bool (*memory_available)(std::size_t), const std::function<bool()>& stop = {});
     void close();
     /** SHA-256 of the compiled fallback font bytes. */
     static const char* fallback_identity();
@@ -121,8 +123,20 @@ private:
     std::unordered_map<std::uint64_t, Glyph> glyphs_;
     std::size_t glyph_bytes_ = 0;
     const std::size_t glyph_cache_limit_bytes_, advance_cache_limit_;
+    struct CharIndexEntry {
+        char32_t scalar = 0xffffffffU;
+        std::uint32_t glyph_index = 0;
+    };
+    mutable std::unique_ptr<CharIndexEntry[], decltype(&std::free)> char_index_cache_{nullptr, &std::free};
+    std::uint32_t char_index(char32_t scalar) const;
+    bool cache_sfnt_tables(const std::uint32_t* wanted_tags, std::size_t wanted_count,
+                           unsigned long max_single_bytes, unsigned long max_total_bytes,
+                           bool (*memory_available)(std::size_t), const std::function<bool()>& stop);
+    std::uint64_t glyph_key_for(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic,
+                                int weight_adjustment) const;
     std::uint64_t glyph_key(char32_t scalar, bool bold, bool italic = false, int weight_adjustment = 0) const;
-    bool rasterize(char32_t scalar, bool bold, bool italic, int weight_adjustment, Glyph& glyph);
+    const Glyph* warm_glyph(char32_t scalar, bool bold, bool italic, int weight_adjustment);
+    bool rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic, int weight_adjustment, Glyph& glyph);
     bool placeholder(char32_t scalar, Glyph& glyph);
     bool fail(const char* stage, int native_error = 0, std::optional<char32_t> scalar = std::nullopt);
 

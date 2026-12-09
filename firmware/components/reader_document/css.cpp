@@ -307,8 +307,17 @@ struct Value { float number = 0; Unit unit = Unit::Number; Word word = Word::Non
 struct Declaration { Value value; Property property = Property::FontSize; bool important = false; };
 struct Atom { uint16_t offset = 0, bytes = 0; char kind = 0; };
 struct Step { uint16_t first = 0; uint8_t count = 0; char relation = 0; };
-struct Selector { uint32_t specificity = 0; uint16_t first = 0; uint8_t count = 0; };
-struct Rule { uint16_t first_selector = 0, selectors = 0, first_declaration = 0, declarations = 0; };
+struct Selector { uint32_t specificity = 0; uint16_t first = 0; uint8_t count = 0; uint8_t key_kind = '*'; };
+struct Rule {
+    uint16_t first_selector = 0, selectors = 0, first_declaration = 0, declarations = 0;
+    uint16_t key_hash = 0;
+    uint8_t key_kind = 0, reserved = 0;
+};
+uint16_t selector_key_hash(std::string_view text) {
+    uint32_t h = 2166136261u;
+    for (unsigned char c : text) h = (h ^ c) * 16777619u;
+    return static_cast<uint16_t>((h >> 16) ^ (h & 0xffffu));
+}
 struct TokenList {
     std::array<Token, max_tokens> values;
     size_t size = 0;
@@ -692,16 +701,18 @@ public:
     bool equal(std::string_view a, std::string_view b) {
         if (!take()) return false;
         if (a.size() != b.size()) return false;
-        for (size_t i = 0; i < a.size(); ++i) if (!take() || a[i] != b[i]) return false;
-        return true;
+        if (!a.empty() && std::memcmp(a.data(), b.data(), a.size()) != 0) return false;
+        return a.empty() || take(static_cast<uint32_t>(a.size()));
     }
     bool has_class(std::string_view classes, std::string_view name) {
+        if (classes.empty()) return false;
         size_t start = 0;
         while (start < classes.size()) {
             if (!take()) return false;
             if (space(classes[start])) { ++start; continue; }
             size_t end = start;
-            while (end < classes.size() && !space(classes[end])) { if (!take()) return false; ++end; }
+            while (end < classes.size() && !space(classes[end])) { ++end; }
+            if (!take(static_cast<uint32_t>(end - start))) return false;
             if (equal(classes.substr(start, end - start), name)) return true;
             start = end;
         }
@@ -747,7 +758,7 @@ struct StyleSheet::Impl {
         for (size_t i = 0; i < text.size; ++i) names.push(text.bytes[i]);
         return atoms.push({static_cast<uint16_t>(offset), static_cast<uint16_t>(text.size), kind});
     }
-    bool selector(const TokenList& list, size_t begin, size_t end) {
+    bool selector(const TokenList& list, size_t begin, size_t end, uint8_t& out_key_kind, uint16_t& out_key_hash) {
         while (begin < end && list.values[begin].kind == Kind::Space) ++begin;
         while (end > begin && list.values[end - 1].kind == Kind::Space) --end;
         if (begin == end) return false;
@@ -783,18 +794,39 @@ struct StyleSheet::Impl {
             } else if (whitespace) relation = ' ';
             else return false;
         }
+        out_key_kind = '*';
+        out_key_hash = 0;
+        const auto& last_step = steps[selector.first + selector.count - 1];
+        for (size_t i = 0; i < last_step.count; ++i) {
+            const auto& a = atoms[last_step.first + i];
+            const int rank = a.kind == '#' ? 3 : a.kind == '.' ? 2 : a.kind == 't' ? 1 : 0;
+            const int current_rank = out_key_kind == '#' ? 3 : out_key_kind == '.' ? 2 : out_key_kind == 't' ? 1 : 0;
+            if (rank > current_rank) {
+                out_key_kind = static_cast<uint8_t>(a.kind);
+                out_key_hash = selector_key_hash(name(a));
+            }
+        }
+        selector.key_kind = out_key_kind;
         if (!selectors.push(selector)) { ready = Result::Limit; return false; }
         return true;
     }
-    bool selector_group(const TokenList& list) {
+    bool selector_group(const TokenList& list, uint8_t& rule_key_kind, uint16_t& rule_key_hash) {
         if (!list.valid) return false;
-        size_t begin = 0;
+        size_t begin = 0, count = 0;
+        uint8_t single_kind = 0;
+        uint16_t single_hash = 0;
         for (size_t i = 0; i <= list.size; ++i) {
             if (i == list.size || is(list.values[i], ',')) {
-                if (!selector(list, begin, i)) return false;
+                uint8_t k = '*';
+                uint16_t h = 0;
+                if (!selector(list, begin, i, k, h)) return false;
+                if (count == 0) { single_kind = k; single_hash = h; }
+                ++count;
                 begin = i + 1;
             }
         }
+        rule_key_kind = count == 1 ? single_kind : 0;
+        rule_key_hash = count == 1 ? single_hash : 0;
         return true;
     }
     bool matches_step(const Step& step, const Element& element, Matching& matching) const {
@@ -932,9 +964,11 @@ Result StyleSheet::append(std::string_view source, Checkpoint checkpoint, const 
         if (!is(terminator, '{')) { ++data.report.rejected_rules; continue; }
         const auto selectors_start = data.selectors.size, steps_start = data.steps.size,
                    atoms_start = data.atoms.size, names_start = data.names.size, values_start = data.values.size;
-        const bool valid = data.selector_group(list);
+        uint8_t rule_key_kind = 0;
+        uint16_t rule_key_hash = 0;
+        const bool valid = data.selector_group(list, rule_key_kind, rule_key_hash);
         Rule rule{static_cast<uint16_t>(selectors_start), static_cast<uint16_t>(data.selectors.size - selectors_start),
-                  static_cast<uint16_t>(values_start), 0};
+                  static_cast<uint16_t>(values_start), 0, rule_key_hash, rule_key_kind, 0};
         if (valid) {
             for (;;) {
                 const auto token = nonspace(scanner);
@@ -987,13 +1021,54 @@ Result StyleSheet::compute(const Element& element, const ComputedStyle* parent, 
     }
     std::array<Winner, property_count> winners{};
     const auto& data = *impl_;
+    if (data.rules.size == 0 && inline_style.empty()) {
+        phase.change(Phase::Cascade);
+        if (defaults) output = *defaults;
+        return Result::Complete;
+    }
+    const uint16_t tag_hash = selector_key_hash(element.tag);
+    const bool has_id = !element.id.empty();
+    const uint16_t id_hash = has_id ? selector_key_hash(element.id) : 0;
+    const bool has_classes = !element.classes.empty();
+    std::array<uint16_t, 16> elem_class_hashes{};
+    size_t elem_class_count = 0;
+    bool classes_overflow = false;
+    if (has_classes && data.rules.size) {
+        size_t pos = 0;
+        while (pos < element.classes.size()) {
+            if (space(element.classes[pos])) { ++pos; continue; }
+            const size_t start = pos;
+            while (pos < element.classes.size() && !space(element.classes[pos])) {
+                ++pos;
+                if (((pos - start) & 31U) == 0 && !matching.take(32)) return matching.result;
+            }
+            if (!matching.take()) return matching.result;
+            if (elem_class_count < elem_class_hashes.size())
+                elem_class_hashes[elem_class_count++] = selector_key_hash(element.classes.substr(start, pos - start));
+            else classes_overflow = true;
+        }
+    }
+    const auto has_class_hash = [&](uint16_t hash) {
+        if (!has_classes) return false;
+        if (classes_overflow) return true;
+        for (size_t k = 0; k < elem_class_count; ++k) if (elem_class_hashes[k] == hash) return true;
+        return false;
+    };
     for (size_t i = 0; i < data.rules.size && matching.result == Result::Complete; ++i) {
         if (!matching.take()) break;
         const auto& rule = data.rules[i];
+        if (rule.key_kind == 't') {
+            if (rule.key_hash != tag_hash) continue;
+        } else if (rule.key_kind == '#') {
+            if (!has_id || rule.key_hash != id_hash) continue;
+        } else if (rule.key_kind == '.') {
+            if (!has_class_hash(rule.key_hash)) continue;
+        }
         bool matched = false;
         uint32_t specificity = 0;
         for (size_t j = 0; j < rule.selectors && matching.result == Result::Complete; ++j) {
             const auto& selector = data.selectors[rule.first_selector + j];
+            if ((selector.key_kind == '#' && !has_id) || (selector.key_kind == '.' && !has_classes)) continue;
             if (data.matches(selector, selector.count - 1, ancestry.data(), depth, 0, matching)) {
                 matched = true; specificity = std::max(specificity, selector.specificity);
             }

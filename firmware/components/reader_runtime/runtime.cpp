@@ -1195,10 +1195,20 @@ void pico_page::runtime::run() {
             platform::persist_clock();
             if (!platform::input_waiting_before(std::numeric_limits<std::int64_t>::max())) app->save_clock_sync();
         }
-        const bool background = !usb_mode && idle >= idle_background_us && !physical_source && !resume_input.active() &&
+        const bool allow_chapter_prefetch = idle >= 350'000;
+        const bool fast_prefetch = !usb_mode && !physical_source && !resume_input.active() &&
+                                   !network_busy && !sleep_requested && !app->pending_frame() &&
+                                   !app->save_busy() && !(idle >= idle_save_us && app->save_due()) &&
+                                   !pico_page::console::transfer_active() &&
+                                   app->reading_prefetch_due(allow_chapter_prefetch);
+        const bool background = !fast_prefetch && !usb_mode && idle >= idle_background_us && !physical_source && !resume_input.active() &&
                                 !network_busy && !sleep_requested && !app->pending_frame() &&
                                 !pico_page::console::transfer_active() && app->background_due();
-        if (background) {
+        if (fast_prefetch) {
+            app->reading_prefetch_step([] {
+                return pico_page::platform::input_waiting_before(std::numeric_limits<std::int64_t>::max());
+            }, allow_chapter_prefetch);
+        } else if (background) {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
             const auto started = esp_timer_get_time();
 #endif
@@ -1221,6 +1231,6 @@ void pico_page::runtime::run() {
             begin_sleep();
         }
         if (pico_page::console::transfer_active()) vTaskDelay(pdMS_TO_TICKS(1));
-        else pico_page::platform::wait_for_input(background ? portTICK_PERIOD_MS : 20);
+        else pico_page::platform::wait_for_input((fast_prefetch || background) ? portTICK_PERIOD_MS : 20);
     }
 }

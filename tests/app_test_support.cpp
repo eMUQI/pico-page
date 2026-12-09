@@ -10,6 +10,7 @@ std::atomic<unsigned> cover_read_attempts{0};
 std::atomic<unsigned> cover_read_failures{0};
 std::atomic<bool> fail_wait_footer_malloc{false};
 std::atomic<unsigned> failed_wait_footer_mallocs{0};
+std::atomic<std::size_t> fail_next_malloc_bytes{0};
 #endif
 
 #ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
@@ -326,6 +327,9 @@ extern "C" FILE* __wrap_fopen(const char* path, const char* mode) {
 extern "C" void* __real_malloc(std::size_t size);
 extern "C" void* __wrap_malloc(std::size_t size) {
     using namespace pico_page::app_test;
+    auto requested_failure = fail_next_malloc_bytes.load();
+    if (requested_failure != 0 && requested_failure == size &&
+        fail_next_malloc_bytes.compare_exchange_strong(requested_failure, 0)) return nullptr;
     if (size == 342U * 88U && fail_wait_footer_malloc.load()) {
         ++failed_wait_footer_mallocs;
         return nullptr;

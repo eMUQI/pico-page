@@ -46,6 +46,17 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
         }
         font_fallback = true;
     }
+    if (!builtin_body) {
+        body.cache_reading_tables([](std::size_t bytes) {
+#ifdef ESP_PLATFORM
+            return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= bytes + 1536U * 1024 &&
+                   heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= bytes;
+#else
+            static_cast<void>(bytes);
+            return true;
+#endif
+        });
+    }
     effective_font = resolved;
     effective_weight = weight;
     if (!library_font_path.empty()) load_library_font(library_font_path);

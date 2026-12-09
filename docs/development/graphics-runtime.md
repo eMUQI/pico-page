@@ -14,7 +14,7 @@
 
 ## FreeType 配置
 
-FreeType 源码未修改，使用上游 stdio 文件流。ESP 上用 `FT_New_Library` 和静态寿命的 `FT_Memory` 把字体内部分配放入 PSRAM，遵守 FreeType 的重分配约定（失败保留旧块、零尺寸释放、负尺寸拒绝）。只选取 TrueType、CFF、SFNT、PS 辅助和灰阶／单色栅格化模块，关闭压缩字体、SVG、彩色字形和外部图像解码。没有链接 HarfBuzz，不支持复杂文字塑形和双向文字。
+FreeType 源码未修改。文件字体优先使用应用提供的只读文件流，小范围随机读取可使用 16 个 512 B 窗口。正文字体加载时可校验并缓存 `cmap`、`loca` 和 `hmtx` 表，常驻数据合计最多 640 KiB。内存不足或校验失败时按需读取。ESP 上用 `FT_New_Library` 和静态寿命的 `FT_Memory` 把字体内部分配放入 PSRAM，遵守 FreeType 的重分配约定（失败保留旧块、零尺寸释放、负尺寸拒绝）。只选取 TrueType、CFF、SFNT、PS 辅助和灰阶／单色栅格化模块，关闭压缩字体、SVG、彩色字形和外部图像解码。没有链接 HarfBuzz，不支持复杂文字塑形和双向文字。
 
 `Font` 由单一所有者使用，设置字号、测量和绘制不能并发；`open_memory` 的字节由调用者保持有效。正文与界面字体各自缓存精确字宽和栅格化位图，按最久未用淘汰，重新打开字体时清空；缓存命中与首次栅格化的像素相同，单个字形超过缓存上限时绘制失败。字体失败保留阶段、原始 FreeType 错误码和 Unicode 码位，只有 `FT_ERROR_BASE(error) == FT_Err_Out_Of_Memory` 时才标记内存不足；应用映射到[错误编号](ui-implementation.md#错误返回与恢复)。
 

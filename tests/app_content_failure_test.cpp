@@ -403,12 +403,19 @@ static void body_image_cache_checks(const fs::path& root, const fs::path& fixtur
 
     ContentJob::Request request;
     request.kind = ContentJob::Kind::Image; request.root = root.string(); request.cache_name = name;
-    request.path = (fixtures / "image-cover.epub").string();
+    request.path = (fixtures / "split-idat.epub").string();
     EpubDocument document; std::string error;
     assert(document.open(request.path, error)); request.identity = document.metadata();
     request.layout.width = 684; request.layout.height = 1216;
     request.page.images.push_back({0, 0, 0, 684, 1216, "EPUB/cover.png"});
     fs::remove(path);
+#ifdef PICO_PAGE_WRAP_MALLOC_TEST
+    const auto before_decoding = graphics::image_decode_count();
+    fail_next_malloc_bytes = 684 * sizeof(std::uint16_t);
+    ContentJob low_memory(request); assert(low_memory.start()); low_memory.wait();
+    assert(fail_next_malloc_bytes == 0 && graphics::image_decode_count() == before_decoding + 1);
+    assert(low_memory.result.failed_images == std::vector<std::size_t>{0} && !fs::exists(path));
+#endif
     ContentJob cold(request); assert(cold.start()); cold.wait();
     assert(cold.result.error.empty() && cold.result.image && cold.result.failed_images.empty());
     const auto decoded = graphics::image_decode_count();
@@ -440,6 +447,15 @@ static void content_failure_test(const fs::path& root, const fs::path& fixtures)
     assert(failure == Failure::InvalidFormat && content_failure_is_permanent(failure));
     assert(!graphics::render_image(canvas, bytes, 0, 0, 684, 1216, error, false, [] { return true; }, &failure));
     assert(failure == Failure::Cancelled && !content_failure_is_permanent(failure));
+#ifdef PICO_PAGE_WRAP_MALLOC_TEST
+    const auto original_canvas = canvas.pixels();
+    for (const auto allocation_bytes : {6 * sizeof(std::uint16_t), 684 * sizeof(std::uint16_t)}) {
+        fail_next_malloc_bytes = allocation_bytes;
+        assert(!graphics::render_image(canvas, bytes, 0, 0, 684, 1216, error, false, {}, &failure));
+        assert(fail_next_malloc_bytes == 0 && failure == Failure::OutOfMemory && content_failure_is_retryable(failure));
+        assert(canvas.pixels() == original_canvas);
+    }
+#endif
     graphics::ImageBox painted{};
     bool alpha = false;
     assert(!graphics::decode_png_stream(bytes.size(), [](std::size_t, char*, std::size_t) { return false; },
