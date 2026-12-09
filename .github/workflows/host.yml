@@ -80,7 +80,8 @@ jobs:
           if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
             apt_sources=$(mktemp -d)
             trap 'rm -rf "$apt_sources"' EXIT
-            cp /etc/apt/sources.list.d/ubuntu.sources "$apt_sources/"
+            sed 's|^URIs:[[:blank:]]*mirror+file:/etc/apt/apt-mirrors\.txt[[:blank:]]*$|URIs: https://archive.ubuntu.com/ubuntu/|' \
+              /etc/apt/sources.list.d/ubuntu.sources > "$apt_sources/ubuntu.sources"
             apt_args=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$apt_sources" -o APT::Get::List-Cleanup=0)
           fi
           sudo apt-get update "${apt_args[@]}"
@@ -195,7 +196,8 @@ jobs:
           if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
             apt_sources=$(mktemp -d)
             trap 'rm -rf "$apt_sources"' EXIT
-            cp /etc/apt/sources.list.d/ubuntu.sources "$apt_sources/"
+            sed 's|^URIs:[[:blank:]]*mirror+file:/etc/apt/apt-mirrors\.txt[[:blank:]]*$|URIs: https://archive.ubuntu.com/ubuntu/|' \
+              /etc/apt/sources.list.d/ubuntu.sources > "$apt_sources/ubuntu.sources"
             apt_args=(-o Dir::Etc::sourcelist=/dev/null -o "Dir::Etc::sourceparts=$apt_sources" -o APT::Get::List-Cleanup=0)
           fi
           sudo apt-get update "${apt_args[@]}"
