@@ -4,7 +4,7 @@
 
 ## 当前版本
 
-主线版本为 [0.10.0](releases/0.10.0.md)。当前发布版本见 [GitHub Releases](https://github.com/eMUQI/pico-page/releases/latest)。双 4 MiB 布局的 [OTA 清单](https://picopage.wulu.zone/firmware/manifest.json)固定提供 0.6.2，双 7 MiB 布局使用[独立清单](https://picopage.wulu.zone/firmware/ota-v2/manifest.json)；旧布局设备需通过[官网安装页](https://picopage.wulu.zone/install/)完整重装一次，见[分区迁移方案](planning/ota-partition-migration.md)。
+主线版本为 [0.10.1](releases/0.10.1.md)。当前发布版本见 [GitHub Releases](https://github.com/eMUQI/pico-page/releases/latest)。双 4 MiB 布局的 [OTA 清单](https://picopage.wulu.zone/firmware/manifest.json)固定提供 0.6.2，双 7 MiB 布局使用[独立清单](https://picopage.wulu.zone/firmware/ota-v2/manifest.json)；旧布局设备需通过[官网安装页](https://picopage.wulu.zone/install/)完整重装一次，见[分区迁移方案](planning/ota-partition-migration.md)。
 
 ## 已知限制
 

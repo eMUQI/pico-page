@@ -607,18 +607,27 @@ void ContentJob::run() {
         }
     } measurement{*this};
 #endif
+    const auto& chapter_session = request.chapter_session;
+    const bool borrowed_epub = request.kind == Kind::Chapter && request.chapter_prefetch && chapter_session &&
+        chapter_session->path == request.path && chapter_session->document.has_open_epub() &&
+        chapter_session->document.metadata().book_id == request.identity.book_id &&
+        chapter_session->document.metadata().partial_md5 == request.identity.partial_md5;
     struct FinishChapterSession {
         ContentJob& job;
+        bool borrowed_epub;
         ~FinishChapterSession() {
             if (!job.request.chapter_session) return;
             const bool cancelled = job.cancelled_.load(std::memory_order_relaxed);
             if (cancelled && job.request.chapter_prefetch && job.result.error.empty())
                 job.result.error = kChapterCancelled;
             auto& document = job.request.chapter_session->document;
-            if (!job.result.error.empty() || cancelled) document.close();
+            if (borrowed_epub && cancelled && job.result.error == kChapterCancelled)
+                document.discard_cancelled_chapter();
+            else if (!job.result.error.empty() || cancelled)
+                document.close();
             job.result.chapter_stream_bytes = document.metadata().book_id.empty() ? 0 : document.retained_bytes();
         }
-    } finish{*this};
+    } finish{*this, borrowed_epub};
     result.offset = request.offset;
     const auto stop = [this] { return checkpoint(); };
     if (request.kind == Kind::LibraryScan) {
