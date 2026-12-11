@@ -532,6 +532,8 @@ int main(int argc, char** argv) {
             assert(!long_book.load_chapter(0, interrupted, error, ChapterLoad::Reading, 2,
                                           [&] { return ++checks == 8; }));
             assert(checks >= 8 && error == kChapterCancelled && interrupted.text.empty() && interrupted.runs.empty());
+            long_book.discard_cancelled_chapter();
+            assert(long_book.has_open_epub());
             assert(long_book.load_chapter(0, retried, error, ChapterLoad::Reading, 2, [] { return false; }));
             assert(long_book.load_chapter(0, baseline, error, ChapterLoad::Reading, 2));
             assert(retried.text == baseline.text && retried.part == 2);
@@ -1013,9 +1015,12 @@ int main(int argc, char** argv) {
         const auto base_zip = sequential.read_stats().zip_allocated_bytes;
         Chapter part;
         assert(sequential.read_next_chapter_part(0, part, error) && !part.last_part);
+        const auto before_cancel = sequential.read_stats().xml_feed_bytes;
         unsigned checks = 0;
         assert(!sequential.read_next_chapter_part(0, part, error, [&] { return ++checks == 4; }));
         assert(error == kChapterCancelled && part.text.empty() && !sequential.read_stats().stream_active);
+        assert(sequential.read_stats().xml_feed_bytes > before_cancel);
+        sequential.discard_cancelled_chapter();
         assert(sequential.read_stats().zip_allocated_bytes == base_zip);
         assert(sequential.read_next_chapter_part(0, part, error) && part.part == 0);
         set_chapter_memory_probe([](std::size_t) { return false; });
@@ -1051,6 +1056,10 @@ int main(int argc, char** argv) {
                 assert(!part.last_part);
             }
             assert(failed && !error.empty() && part.text.empty() && !interrupted.read_stats().stream_active);
+            if (std::string(name) == "stream-events.epub") {
+                interrupted.discard_cancelled_chapter();
+                assert(!interrupted.has_open_epub() && interrupted.read_stats().zip_allocated_bytes == 0);
+            }
             interrupted.close();
             std::filesystem::remove(temporary);
         }
@@ -1112,6 +1121,9 @@ int main(int argc, char** argv) {
         }
         assert(rejected && error == "Invalid EPUB stream length or CRC" && part.text.empty());
         assert(!corrupt.read_stats().stream_active);
+        assert(corrupt.load_chapter(1, part, error, ChapterLoad::Original));
+        corrupt.discard_cancelled_chapter();
+        assert(!corrupt.has_open_epub());
     }
     {
         const auto directory = std::filesystem::path(argv[1]).parent_path();
@@ -1146,6 +1158,8 @@ int main(int argc, char** argv) {
         assert(!reader->load_chapter(0, actual, error, ChapterLoad::Original, next + 1,
                                      [&] { return ++checks >= 4; }, {}, true));
         assert(error == kChapterCancelled && actual.text.empty() && !reader->read_stats().stream_active);
+        reader->discard_cancelled_chapter();
+        assert(reader->has_open_epub());
         assert(reader->load_chapter(0, actual, error, ChapterLoad::Original, next + 1, {}, {}, true));
         assert(reference.load_chapter(0, expected, error, ChapterLoad::Original, next + 1));
         same_reading_part(expected, actual);

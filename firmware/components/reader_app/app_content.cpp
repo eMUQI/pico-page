@@ -661,11 +661,11 @@ void ReaderApp::Impl::poll_counting_job() {
         return;
     }
     if (request.kind == ContentJob::Kind::Chapter) {
+        const bool shares_reading_session = chapter_session && request.chapter_session == chapter_session;
+        if (shares_reading_session) chapter_stream_bytes = result.chapter_stream_bytes;
         if (std::exchange(chapter_prefetch_cancelled_for_pressure, false)) return;
         if (view == View::Library || request.generation != foreground_generation ||
             request.identity.book_id != document.metadata().book_id) return;
-        const bool shares_reading_session = request.chapter_session == chapter_session;
-        if (shares_reading_session) chapter_stream_bytes = result.chapter_stream_bytes;
         if (result.error == kChapterCancelled) chapter_prefetch_attempted = false;
         if (result.error.empty() && result.author_fonts_stable && !result.chapter.text.empty()) {
             prepared_chapter_size_bytes = chapter_result_bytes(*job) +

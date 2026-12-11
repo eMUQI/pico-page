@@ -1763,6 +1763,7 @@ struct EpubDocument::Impl {
     std::unique_ptr<ChapterStream> chapter_stream;
     std::uint64_t source_read_bytes = 0, xml_feed_bytes = 0;
     bool txt = false;
+    bool zip_read_failed = false;
     std::uint32_t txt_bytes = 0;
     mz_zip_archive zip{};
     std::size_t zip_allocated = 0;
@@ -1822,8 +1823,9 @@ struct EpubDocument::Impl {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const auto started = ZipTiming::Clock::now();
 #endif
-        const auto count = offset <= kMaxBook && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0
-            ? std::fread(buffer, 1, size, self->file) : 0;
+        const bool positioned = offset <= kMaxBook && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0;
+        const auto count = positioned ? std::fread(buffer, 1, size, self->file) : 0;
+        if (!positioned || count != size) self->zip_read_failed = true;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         if (self->read_timing) {
             const auto us = ZipTiming::elapsed(started);
@@ -1920,6 +1922,7 @@ struct EpubDocument::Impl {
             TickType_t yielded_at = xTaskGetTickCount();
 #endif
         } feed{xml, *this, timing, stop};
+        const auto previous_zip_error = mz_zip_peek_last_error(&zip);
         const bool extracted = mz_zip_reader_extract_to_callback(&zip, entry->member, [](void* opaque, mz_uint64, const void* data, std::size_t count) -> std::size_t {
             auto& feed = *static_cast<Feed*>(opaque);
             for (std::size_t offset = 0; offset < count;) {
@@ -1951,6 +1954,9 @@ struct EpubDocument::Impl {
             }
             return count;
         }, &feed, 0);
+        if (!extracted && (feed.cancelled || xml.error == kPartComplete) &&
+            mz_zip_peek_last_error(&zip) == MZ_ZIP_WRITE_CALLBACK_FAILED)
+            mz_zip_set_last_error(&zip, previous_zip_error);
         timing.checkpoint();
         if (feed.cancelled || (stop && stop())) {
             xml.error = kChapterCancelled;
@@ -2813,6 +2819,15 @@ std::unique_ptr<EpubDocument> EpubDocument::detach_reader() {
     return reader;
 }
 void EpubDocument::reset_chapter_stream() { impl_->chapter_stream.reset(); }
+bool EpubDocument::has_open_epub() const {
+    return impl_->file && impl_->zip.m_pState && !metadata().book_id.empty();
+}
+void EpubDocument::discard_cancelled_chapter() {
+    reset_chapter_stream();
+    impl_->cached_author_styles.reset();
+    if (!has_open_epub() || impl_->zip_read_failed || mz_zip_peek_last_error(&impl_->zip) != MZ_ZIP_NO_ERROR)
+        close();
+}
 void EpubDocument::enable_pagination_style_cache() { impl_->cache_pagination_author_styles = true; }
 bool EpubDocument::has_chapter_stream(std::size_t index, ChapterLoad detail, std::uint32_t next_part) const {
     const auto& stream = impl_->chapter_stream;

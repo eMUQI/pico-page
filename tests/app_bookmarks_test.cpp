@@ -227,11 +227,20 @@ void run_stream_and_count_checks(const Context& ctx) {
             assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        const auto opens = epub_open_count();
         driver.refresh();
-        ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
         assert(app.saved_record() == saved && !app.cache_usage().next_chapter);
+        while (!app.reading_prefetch_due()) {
+            app.poll_background();
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        app.reading_prefetch_step();
+        assert(std::string_view(app.background_state()) == "chapter-prefetch");
+        ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
         driver.key(Input::K3); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor.resource != saved->anchor.resource);
+        assert(epub_open_count() == opens && app.cache_usage().chapter_prefetch_hits == 0);
         driver.key(Input::K1); driver.present(); driver.complete_content();
         set_chapter_memory_probe([](std::size_t) { return false; });
         for (unsigned i = 0; i < 10; ++i) { app.background_step(); app.poll_background(); }

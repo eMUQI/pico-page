@@ -320,6 +320,9 @@ public:
     bool has_chapter_stream(std::size_t index, ChapterLoad detail, std::uint32_t next_part) const;
     /** Discards the sequential cursor without closing the verified document. No parsing or I/O. */
     void reset_chapter_stream();
+    bool has_open_epub() const;
+    /** After a cancelled load returns, discard parser state and close any reader with file or ZIP errors. */
+    void discard_cancelled_chapter();
     DocumentReadStats read_stats() const;
     /** Estimate of owned memory, excluding Expat pools and allocator overhead. Call between loads. */
     std::size_t retained_bytes() const;
