@@ -21,9 +21,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 #include "cst836u.h"
 #include "driver/gpio.h"
@@ -216,19 +218,28 @@ bool suspend_sleep_io_locked(bool host_off, std::string& error) {
     constexpr int source_stride = width / 2;
     constexpr int native_stride = height / 2;
     constexpr int band = 64;
-    static_assert(width % 2 == 0 && height % 2 == 0 && band % 2 == 0);
+    constexpr int rows = 4;
+    constexpr std::uint32_t high_nibbles = 0xf0f0u;
+    static_assert(std::endian::native == std::endian::little);
+    static_assert(width % 2 == 0 && height % rows == 0 && band % 2 == 0);
     auto* const output = display.front_fb;
     for (int first = 0; first < width; first += band) {
         const int last = std::min(first + band, width);
-        for (int y = 0; y < height; y += 2) {
-            const auto* low_row = packed + y * source_stride;
-            const auto* high_row = low_row + source_stride;
+        for (int y = 0; y < height; y += rows) {
+            const auto* row0 = packed + y * source_stride;
+            const auto* row1 = row0 + source_stride;
+            const auto* row2 = row1 + source_stride;
+            const auto* row3 = row2 + source_stride;
             for (int column = first / 2; column < last / 2; ++column) {
-                const auto low = low_row[column];
-                const auto high = high_row[column];
-                auto* target = output + (width - 1 - 2 * column) * native_stride + y / 2;
-                target[0] = static_cast<std::uint8_t>((low & 0x0f) | (high << 4));
-                target[-native_stride] = static_cast<std::uint8_t>((low >> 4) | (high & 0xf0));
+                const auto even = row0[column] | (std::uint32_t{row2[column]} << 8);
+                const auto odd = row1[column] | (std::uint32_t{row3[column]} << 8);
+                const auto exchange = (even ^ (odd << 4)) & high_nibbles;
+                const std::uint16_t left = even ^ exchange;
+                const std::uint16_t right = odd ^ (exchange >> 4);
+                auto* target = std::assume_aligned<alignof(std::uint16_t)>(
+                    output + (width - 1 - 2 * column) * native_stride + y / 2);
+                __builtin_memcpy(target, &left, sizeof(left));
+                __builtin_memcpy(target - native_stride, &right, sizeof(right));
             }
         }
     }
