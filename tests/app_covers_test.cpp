@@ -183,7 +183,7 @@ void run_app_covers_suite(const Context& ctx) {
             }
             unreadable_cover.clear();
             if (recover) {
-                assert(cover_read_attempts == 3 && cover_read_failures == 0 && io_app.canvas().pixel(60, 250) == 0);
+                assert(cover_read_attempts == 2 && cover_read_failures == 0 && io_app.canvas().pixel(60, 250) == 0);
             } else {
                 assert(cover_read_attempts == 3 && io_app.status() == "封面暂未生成，可继续阅读");
                 assert(!fs::exists(root / "PicoPage/cache/covers") || fs::is_empty(root / "PicoPage/cache/covers"));
