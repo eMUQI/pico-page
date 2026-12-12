@@ -186,7 +186,9 @@ int main(int argc, char** argv) {
         const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         Font memory;
         assert(font.open(argv[1]) && memory.open_memory(bytes.data(), bytes.size()));
+        assert(!font.cache_reading_tables([](std::size_t) { return false; }));
         for (const int pixels : {28, 38, 28}) {
+            if (pixels == 38) assert(font.cache_reading_tables([](std::size_t) { return true; }));
             assert(font.set_pixel_size(pixels) && memory.set_pixel_size(pixels));
             Canvas from_file(600, 100), from_memory(600, 100);
             int x = 8;

@@ -63,7 +63,7 @@ public:
     bool open_fallback();
     /** Cache validated raw SFNT metrics from a file-backed face if memory permits. Failure preserves normal streaming. */
     bool cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop);
-    /** Cache validated raw SFNT hmtx, loca and cmap tables for a long-lived reading font if memory permits. */
+    /** Cache validated SFNT hmtx and vmtx tables for a long-lived reading font if memory permits. */
     bool cache_reading_tables(bool (*memory_available)(std::size_t), const std::function<bool()>& stop = {});
     void close();
     /** SHA-256 of the compiled fallback font bytes. */
