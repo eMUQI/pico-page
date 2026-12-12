@@ -8,6 +8,7 @@
 #endif
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,7 @@ namespace pico_page::document::css {
 namespace {
 constexpr size_t max_token_bytes = 256, max_tokens = 128, max_nesting = 32;
 constexpr size_t max_selector_steps = 8, max_compound_atoms = 16, max_ancestors = 64;
+constexpr size_t max_element_id_bytes = 256;
 struct PhaseScope {
     Checkpoint checkpoint;
     explicit PhaseScope(Checkpoint value, Phase phase) : checkpoint(value) { change(phase); }
@@ -726,6 +728,7 @@ private:
 }
 
 struct StyleSheet::Impl {
+    std::bitset<256> subject_id_hashes;
     Limits limits;
     Report report;
     Result ready = Result::Complete;
@@ -799,6 +802,7 @@ struct StyleSheet::Impl {
         const auto& last_step = steps[selector.first + selector.count - 1];
         for (size_t i = 0; i < last_step.count; ++i) {
             const auto& a = atoms[last_step.first + i];
+            if (a.kind == '#') subject_id_hashes[selector_key_hash(name(a)) % subject_id_hashes.size()] = true;
             const int rank = a.kind == '#' ? 3 : a.kind == '.' ? 2 : a.kind == 't' ? 1 : 0;
             const int current_rank = out_key_kind == '#' ? 3 : out_key_kind == '.' ? 2 : out_key_kind == 't' ? 1 : 0;
             if (rank > current_rank) {
@@ -864,6 +868,10 @@ bool ComputedStyle::operator==(const ComputedStyle& other) const {
 
 StyleSheet::StyleSheet(Limits limits) : impl_(new(std::nothrow) Impl(limits)) {}
 StyleSheet::~StyleSheet() = default;
+bool StyleSheet::can_share_style_for_id(std::string_view id) const {
+    return id.empty() || (impl_ && id.size() <= max_element_id_bytes &&
+        !impl_->subject_id_hashes[selector_key_hash(id) % impl_->subject_id_hashes.size()]);
+}
 Report StyleSheet::report() const {
     if (!impl_) return {};
     auto result = impl_->report;
@@ -1014,7 +1022,8 @@ Result StyleSheet::compute(const Element& element, const ComputedStyle* parent, 
     std::array<const Element*, max_ancestors> ancestry{};
     size_t depth = 0;
     for (const Element* current = &element; current; current = current->parent) {
-        if (depth == ancestry.size() || current->tag.size() > 256 || current->id.size() > 256 || current->classes.size() > 4096)
+        if (depth == ancestry.size() || current->tag.size() > 256 ||
+            current->id.size() > max_element_id_bytes || current->classes.size() > 4096)
             return Result::InvalidInput;
         if (!matching.take()) return matching.result;
         ancestry[depth++] = current;

@@ -60,6 +60,7 @@ public:
                    std::string_view inline_style, WorkBudget& budget, ComputedStyle& output,
                    Checkpoint checkpoint = {}, const ComputedStyle* defaults = nullptr,
                    const FontFamilies* families = nullptr) const;
+    bool can_share_style_for_id(std::string_view id) const;
     Report report() const;
 private:
     struct Impl;

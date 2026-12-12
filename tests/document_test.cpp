@@ -743,6 +743,7 @@ int main(int argc, char** argv) {
         assert(style_at(U"左一") == style_at(U"左二") && style_at(U"左二").font_px == 20);
         assert(style_at(U"左二").language == document::css::TextLanguage::EnglishUS);
         assert(style_at(U"左英").language == document::css::TextLanguage::EnglishGB);
+        assert(style_at(U"普通编号").font_px == 20 && style_at(U"分组编号").font_px == 23);
         assert(style_at(U"行内").font_px == 29 && style_at(U"有编号").font_px == 31);
         assert(style_at(U"异类").font_px == 23 && style_at(U"左末").font_px == 20);
         assert(style_at(U"右一") == style_at(U"右二") && style_at(U"右一").font_px == 34);

@@ -789,7 +789,7 @@ struct AuthorLayoutState {
         std::array<char, 64> names{};
         std::size_t tag_bytes = 0, class_bytes = 0;
         css::TextLanguage language{};
-        bool block = false, heading = false;
+        bool block = false, heading = false, has_id = false;
         std::uint32_t work = 0;
         css::ComputedStyle computed;
     };
@@ -889,12 +889,13 @@ struct AuthorLayoutState {
         if (tag == "em" || tag == "i") defaults.italic = true;
         if (tag == "u") defaults.underline = true;
         const auto inline_style = attr_view(attrs, "style");
-        const bool cacheable = parent && id.empty() && inline_style.empty() &&
-            tag.size() + classes.size() <= sibling_styles[0].names.size();
+        const bool has_id = !id.empty();
+        const bool cacheable = parent && inline_style.empty() &&
+            tag.size() + classes.size() <= sibling_styles[0].names.size() && sheet.can_share_style_for_id(id);
         const SiblingStyle* matched_sibling = nullptr;
         if (cacheable && work.styles < work.maximum_styles && work.work <= work.maximum_work) {
             for (const auto& entry : sibling_styles) {
-                if (entry.parent == parent && entry.language == defaults.language &&
+                if (entry.parent == parent && entry.has_id == has_id && entry.language == defaults.language &&
                     entry.block == block && entry.heading == heading &&
                     entry.tag_bytes == tag.size() && entry.class_bytes == classes.size() &&
                     entry.work <= work.maximum_work - work.work &&
@@ -917,6 +918,7 @@ struct AuthorLayoutState {
             if (cacheable) {
                 auto& slot = sibling_styles[sibling_next++ & (sibling_styles.size() - 1)];
                 slot.parent = parent;
+                slot.has_id = has_id;
                 slot.tag_bytes = tag.size();
                 slot.class_bytes = classes.size();
                 if (!tag.empty()) std::memcpy(slot.names.data(), tag.data(), tag.size());
