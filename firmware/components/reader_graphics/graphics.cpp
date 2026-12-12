@@ -404,7 +404,9 @@ Font::~Font() {
 #endif
 }
 
-bool Font::valid() const { return face_ && (!file_stream_ || !file_stream_->io_failed); }
+bool Font::has_io_error() const { return file_stream_ && file_stream_->io_failed; }
+
+bool Font::valid() const { return face_ && !has_io_error(); }
 
 void Font::close() {
     advances_.clear();

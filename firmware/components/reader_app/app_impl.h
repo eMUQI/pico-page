@@ -1677,7 +1677,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void load_fonts(const ReaderSettings *preview = nullptr);
     void load_library_font(const std::string& path);
-    graphics::Font& library_text_font() { return library_uses_body ? body : library_font.valid() ? library_font : ui; }
+    graphics::Font& library_text_font() {
+        auto& font = library_uses_body ? body : library_font;
+        return font.valid() ? font : ui;
+    }
     void scan_fonts() {
         fonts.clear();
         DIR *dir = opendir((root + "/Fonts").c_str());

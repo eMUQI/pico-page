@@ -9,7 +9,8 @@ void ReaderApp::Impl::load_library_font(const std::string& path) {
         library_font_path = path; library_uses_body = true; library_font_reload = false;
         return;
     }
-    if (library_font_path == path && controlled_storage && !library_font_reload && !library_uses_body) return;
+    if (library_font_path == path && controlled_storage && !library_font_reload && !library_uses_body &&
+        !library_font.has_io_error()) return;
     library_uses_body = false; library_font_reload = false;
     library_font_path = path;
     if (!library_font.open(root + "/" + path)) library_font.close();
