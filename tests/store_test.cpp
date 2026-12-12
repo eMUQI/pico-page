@@ -663,6 +663,7 @@ int main() {
     put(book_settings, "schema_version=1\n");
     put(global, "schema_version=1\n# user comment\n[power]\nauto_sleep_minutes=10 # idle\n");
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
+    assert(preview.balanced_full_refresh_pages == 70 && preview.fast_full_refresh_pages == 70);
     preview.sleep_screen = "reading"; preview.auto_sleep_minutes = 15;
     preview.fast_full_refresh_pages = 3;
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
@@ -683,7 +684,7 @@ int main() {
     snapshot = store.settings_snapshot(book); preview = snapshot.config.settings;
     preview.sleep_screen = "simple";
     assert(store.apply_settings(snapshot, preview, true, error) == StoreStatus::Invalid);
-    preview = snapshot.config.settings; preview.fast_full_refresh_pages = 31;
+    preview = snapshot.config.settings; preview.fast_full_refresh_pages = 101;
     assert(store.apply_settings(snapshot, preview, true, error) == StoreStatus::Invalid);
     preview = snapshot.config.settings;
     preview.fast_full_refresh_pages = -1;

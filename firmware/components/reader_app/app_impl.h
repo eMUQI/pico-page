@@ -137,6 +137,8 @@ enum Control {
     PageEffects, EffectOff, EffectRipple, EffectDiagonal, EffectTouchPosition,
     IntervalLess,
     IntervalMore,
+    IntervalLessTen,
+    IntervalMoreTen,
     IntervalSave,
     PowerSettings,
     StorageSettings,
@@ -2591,11 +2593,17 @@ struct ReaderApp::Impl final : DisplayBackend {
         hits.clear(); canvas.clear(); header(tr("自动全刷间隔"), Back, refresh_from_settings ? tr("阅读") : tr("刷新"));
         text(trf("{mode}模式", {{"mode", refresh_name(draft)}}), 36, 170, 32, 612, 1, true);
         wrapped(tr("间隔越短，清理残影越频繁。此设置不影响 K2 手动全刷。"), 36, 246, 612, 26);
-        constexpr int stepper_top = 440, stepper_height = 96, value_size = 34;
+        constexpr int stepper_top = 440, ten_step_top = 560, stepper_height = 96, value_size = 34;
+        constexpr int value_middle = (stepper_top + ten_step_top + stepper_height) / 2;
+        const int pages = refresh_interval(draft);
         button(IntervalLess, "−", 36, stepper_top, 120, stepper_height);
-        center(refresh_interval_label(draft), 168, top_for_middle(ui, value_size, stepper_top + stepper_height / 2), 348, value_size);
+        center(refresh_interval_label(draft), 168, top_for_middle(ui, value_size, value_middle), 348, value_size);
         button(IntervalMore, "+", 528, stepper_top, 120, stepper_height);
-        note(tr("可设为 0 至 30 页，0 表示不自动全刷。"), 582);
+        if (pages > 0) button(IntervalLessTen, "−10", 36, ten_step_top, 120, stepper_height);
+        else disabled_button("−10", 36, ten_step_top, 120, stepper_height);
+        if (pages < ReaderSettings::max_full_refresh_pages) button(IntervalMoreTen, "+10", 528, ten_step_top, 120, stepper_height);
+        else disabled_button("+10", 528, ten_step_top, 120, stepper_height);
+        note(trf("可设为 0 至 {max} 页，0 表示不自动全刷。", {{"max", std::to_string(ReaderSettings::max_full_refresh_pages)}}), 702);
         button(Back, tr("取消"), 24, 1080, 306, 96);
         button(IntervalSave, tr("保存间隔"), 354, 1080, 306, 96, true);
     }

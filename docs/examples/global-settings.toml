@@ -30,9 +30,9 @@ justify = false
 [display]
 # Refresh presets: clear / balanced / fast.
 refresh_preset = "balanced"
-# Body updates between full refreshes in each mode; valid range 0..30; zero disables automatic full refresh.
-balanced_full_refresh_pages = 25
-fast_full_refresh_pages = 30
+# Set the interval to 1–100 page updates or 0 to disable automatic full refresh.
+balanced_full_refresh_pages = 70
+fast_full_refresh_pages = 70
 
 [network]
 # Disables sync, phone setup and both Wi-Fi upload paths; retains saved networks/accounts.

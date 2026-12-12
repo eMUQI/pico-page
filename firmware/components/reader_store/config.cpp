@@ -195,9 +195,11 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
     for (const char* field : {"display.balanced_full_refresh_pages", "display.fast_full_refresh_pages"}) {
         value = toml_seek(table, field);
         if (value.type == TOML_UNKNOWN) continue;
-        diagnostic.field = field;
-        diagnostic.detail = "expected integer in range 0..30";
-        if (value.type != TOML_INT64 || value.u.int64 < 0 || value.u.int64 > 30) return false;
+        if (value.type != TOML_INT64 || value.u.int64 < 0 || value.u.int64 > ReaderSettings::max_full_refresh_pages) {
+            diagnostic.field = field;
+            diagnostic.detail = "expected integer in range 0.." + std::to_string(ReaderSettings::max_full_refresh_pages);
+            return false;
+        }
         (std::strcmp(field, "display.fast_full_refresh_pages") == 0 ? settings.fast_full_refresh_pages
                                                                  : settings.balanced_full_refresh_pages) = static_cast<int>(value.u.int64);
     }

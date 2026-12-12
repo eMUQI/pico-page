@@ -963,11 +963,17 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         draw_interval();
         break;
     case IntervalLess:
-    case IntervalMore: {
+    case IntervalMore:
+    case IntervalLessTen:
+    case IntervalMoreTen: {
         auto &interval = draft.refresh_preset == "fast" ? draft.fast_full_refresh_pages : draft.balanced_full_refresh_pages;
-        constexpr int interval_count = 31;
-        const int step = id == IntervalMore ? 1 : -1;
-        interval = (interval + step + interval_count) % interval_count;
+        if (id == IntervalLessTen || id == IntervalMoreTen) {
+            interval = std::clamp(interval + (id == IntervalMoreTen ? 10 : -10), 0, ReaderSettings::max_full_refresh_pages);
+        } else {
+            constexpr int interval_count = ReaderSettings::max_full_refresh_pages + 1;
+            const int step = id == IntervalMore ? 1 : -1;
+            interval = (interval + step + interval_count) % interval_count;
+        }
         draw_interval();
         break;
     }
