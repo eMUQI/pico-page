@@ -1048,7 +1048,8 @@ struct ChapterParser {
     std::uint64_t next_node_id = 1, last_run_node_id = 0, pending_node_id = 0;
     std::uint32_t room_check_budget = 0;
     std::u32string decoded_scratch;
-    Anchor pending_anchor;
+    std::string pending_node_path;
+    std::uint32_t pending_source_offset = 0;
     BlockKind block_kind = BlockKind::Paragraph;
     AuthorLayoutState* author = nullptr;
     css::ComputedStyle block_style, pending_space_style;
@@ -1134,7 +1135,8 @@ struct ChapterParser {
         std::uint16_t* position = nullptr;
         bool duplicate;
         if (fragment_ordinals) {
-            position = lower_fragment_ordinal(id);
+            position = fragments.empty() || fragments[*(ordinal_end - 1)].id < id ?
+                ordinal_end : lower_fragment_ordinal(id);
             duplicate = position != ordinal_end && fragments[*position].id == id;
         } else {
             duplicate = std::any_of(fragments.begin(), fragments.end(), [&](const auto& fragment) { return fragment.id == id; });
@@ -1632,24 +1634,38 @@ struct ChapterParser {
         const auto pending_style_id = [&]() -> std::uint16_t {
             return style ? retain_style(pending_space_style) : 0;
         };
-        for (auto cp : scalars) {
+        for (auto it = scalars.begin(); it != scalars.end();) {
+            const auto cp = *it++;
             const auto cp_offset = frame.source_offset++;
             if (!frame.pre && space(cp)) {
                 if (!pending_space && chapter.text.size() > block_start && chapter.text.back() != U'\n') {
                     pending_space = true;
-                    pending_anchor = {chapter.resource, frame.node, cp_offset};
-                    pending_node_id = frame.node_id;
+                    if (pending_node_id != frame.node_id) {
+                        pending_node_id = frame.node_id;
+                        pending_node_path = frame.node;
+                    }
+                    pending_source_offset = cp_offset;
                     if (style) pending_space_style = *style;
                 }
                 continue;
             }
             if (pending_space) {
-                append_node_scalar(U' ', pending_anchor.node, pending_node_id, pending_anchor.offset, pending_style_id);
+                append_node_scalar(U' ', pending_node_path, pending_node_id, pending_source_offset, pending_style_id);
                 pending_space = false;
                 if (!xml.error.empty()) return;
             }
             append_node_scalar(cp, frame.node, frame.node_id, cp_offset, current_style_id);
             if (!xml.error.empty()) return;
+            if (it == scalars.end() || hard_full()) continue;
+            const auto available = std::min<std::size_t>(kMaxText, chapter.text.capacity()) - chapter.text.size();
+            const auto limit = it + std::min<std::size_t>(available, scalars.end() - it);
+            const auto end = frame.pre ? limit : std::find_if(it, limit, space);
+            if (it == end) continue;
+            const auto count = static_cast<std::uint32_t>(end - it);
+            chapter.text.append(&*it, count);
+            chapter.runs.back().end += count;
+            frame.source_offset += count;
+            it = end;
         }
     }
 };
