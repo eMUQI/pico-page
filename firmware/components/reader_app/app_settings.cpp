@@ -32,6 +32,7 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
         if (!library_font_path.empty()) load_library_font(library_font_path);
         return;
     }
+    const bool replacing_failed_font = !preview && has_book() && !effective_font.empty() && !body.valid();
     clear_body_cache();
     clear_prefetch();
     font_identity.clear();
@@ -59,6 +60,10 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
     }
     effective_font = resolved;
     effective_weight = weight;
+    if (replacing_failed_font) {
+        clear_page_history();
+        reset_pages();
+    }
     if (!library_font_path.empty()) load_library_font(library_font_path);
 }
 

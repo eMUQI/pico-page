@@ -89,6 +89,7 @@ struct Font::FileStream {
     FT_StreamRec record{};
     int fd = -1;
     off_t file_offset = 0;
+    bool io_failed = false;
     std::array<CachedTable, max_cached_tables> cached_tables;
     std::size_t cached_table_count = 0;
     std::array<Window, window_count> windows{};
@@ -124,9 +125,11 @@ struct Font::FileStream {
     }
 
     unsigned long read_file(unsigned long offset, unsigned char* buffer, unsigned long count) {
+        if (io_failed) return 0;
         const auto position = static_cast<off_t>(offset);
         if (position != file_offset) {
             file_offset = lseek(fd, position, SEEK_SET);
+            if (file_offset < 0 && errno == EIO) io_failed = true;
             if (file_offset != position) return 0;
         }
         unsigned long filled = 0;
@@ -134,7 +137,10 @@ struct Font::FileStream {
             const auto size = std::min<unsigned long>(count - filled, std::numeric_limits<ssize_t>::max());
             const auto received = ::read(fd, buffer + filled, size);
             if (received < 0 && errno == EINTR) continue;
-            if (received < 0) file_offset = -1;
+            if (received < 0) {
+                if (errno == EIO) io_failed = true;
+                file_offset = -1;
+            }
             if (received <= 0) break;
             file_offset += received;
             filled += static_cast<unsigned long>(received);
@@ -398,6 +404,8 @@ Font::~Font() {
 #endif
 }
 
+bool Font::valid() const { return face_ && (!file_stream_ || !file_stream_->io_failed); }
+
 void Font::close() {
     advances_.clear();
     advance_order_.clear();
@@ -611,7 +619,7 @@ bool Font::cache_reading_tables(bool (*memory_available)(std::size_t), const std
 }
 
 bool Font::set_pixel_size(int pixels) {
-    if (!face_) return fail("Font face unavailable");
+    if (!valid()) return fail("Font face unavailable");
     if (pixels < 8 || pixels > 256) return fail("Invalid font size");
     if (pixels == pixel_size_ && error_.empty()) return true;
     const auto sized = FT_Set_Pixel_Sizes(static_cast<FT_Face>(face_), 0, pixels);
@@ -699,6 +707,7 @@ int Font::advance(char32_t scalar) {
             width = static_cast<int>((face->glyph->advance.x + 32) >> 6);
         }
     }
+    if (!valid()) { fail("Font glyph metrics failed", 0, scalar); return -1; }
     if (advances_.size() >= advance_cache_limit_) {
         advances_.erase(advance_order_.front());
         advance_order_.pop_front();
@@ -774,7 +783,7 @@ bool Font::Glyph::pack_coverage(const std::uint8_t* pixels) {
 
 bool Font::rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic, int weight_adjustment, Glyph& glyph) {
     const auto loaded = FT_Load_Glyph(static_cast<FT_Face>(face_), glyph_index, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL);
-    if (loaded) return fail("Font glyph load failed", loaded, scalar);
+    if (loaded || !valid()) return fail("Font glyph load failed", loaded, scalar);
     const auto slot = static_cast<FT_Face>(face_)->glyph;
     const int adjustment = weight_adjustment < 0 ? -pixel_size_ / 2 : weight_adjustment > 0 ? pixel_size_ : 0;
     const int strength = pixel_size_ * static_cast<int>(weight_) + adjustment;

@@ -760,6 +760,7 @@ void ContentJob::run() {
         session->metrics_cached = session->allow_metric_cache && font.cache_horizontal_metrics(chapter_memory_available, stop);
     }
     if (stop()) return;
+    if (!font.valid()) { result.error = "Font glyph metrics failed"; return; }
     const auto retry_font_read = [&] {
         const auto part = std::make_pair(request.chapter, request.part);
         const bool retried = session->font_cache.retried_part == part;
