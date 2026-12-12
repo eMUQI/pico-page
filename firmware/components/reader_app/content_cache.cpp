@@ -340,6 +340,12 @@ void save_missing(const FileStore& store, const EpubDocument& doc, std::size_t i
     save(store, doc, index, chapter, stop);
 }
 }
+ContentCacheEntry prepare_counted_chapter_cache(const EpubDocument& document, std::size_t index,
+                                                const Chapter& chapter, const std::function<bool()>& stop) {
+    if (chapter.part != 0 || !chapter.last_part || chapter.text.empty() || chapter.author_body_hidden ||
+        chapter.author_style_fallback || !chapter.author_fonts.empty()) return {};
+    return prepare(document, index, chapter, stop, true);
+}
 bool content_cache_matches(const ContentCacheEntry& entry, const std::string& book_id,
                            std::size_t index, std::uint32_t part, bool original) {
     const auto name = key(book_id, index, part, original);

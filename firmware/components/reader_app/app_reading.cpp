@@ -374,6 +374,9 @@ void ReaderApp::Impl::count_pages(const std::function<bool()>& stop) {
         request.book_index = verified_reader_index();
         request.generation = counting_generation; request.chapter = counting_index;
         request.part = counting_part; request.offset = counting_offset;
+        request.cache_counted_chapter = !recent_chapter_cache && request.layout.original_epub &&
+            chapter.last_part && counting_part == 0 && counting_index == chapter_index + 1 &&
+            spine[counting_index].linear && !prepared_chapter;
         if (!counting_session) {
             counting_session = std::make_shared<PaginationSession>();
             counting_session->allow_metric_cache = allow_pagination_metric_cache;

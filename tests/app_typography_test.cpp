@@ -233,6 +233,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         request.root = root.string(); request.path = (fixtures / "font-reuse.epub").string();
         request.font = font.string(); request.identity = repeated.metadata(); request.layout = spec;
         request.book_index = repeated.verified_epub_index(); request.session = std::make_shared<PaginationSession>();
+        request.cache_counted_chapter = true;
         request.offset = 1;
         const auto count_part = [&] {
             ContentJob job(request);
@@ -241,6 +242,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         };
         const auto first = count_part();
         assert(first.error.empty() && first.part_done && !first.starts.empty());
+        assert(first.content_cache.bytes.empty());
         const auto name = "epub-fonts-v1/" + request.identity.book_id + "-" + md5_hex(chapter.author_fonts.front().resource);
         const auto payload_path = root / "PicoPage/cache" / name;
         const auto payload = read(payload_path);
@@ -252,6 +254,22 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         const auto repaired = count_part();
         assert(repaired.error.empty() && repaired.part_done && repaired.starts == first.starts && repaired.offset == first.offset);
         assert(read(payload_path) == payload);
+
+        request.path = (fixtures / "sibling-styles.epub").string();
+        EpubDocument siblings;
+        assert(siblings.open(request.path, error));
+        request.identity = siblings.metadata();
+        request.book_index = siblings.verified_epub_index();
+        request.chapter = request.offset = 0;
+        const auto counted = count_part();
+        assert(counted.error.empty() && counted.part_done && !counted.content_cache.bytes.empty());
+        ContentCacheEntry rendered;
+        assert(load_content(store, siblings, 0, restored, error, ChapterLoad::Original, 0, {}, &rendered));
+        assert(!rendered.from_disk && rendered.bytes == counted.content_cache.bytes);
+        assert(save_content_cache(store, rendered));
+        request.session = std::make_shared<PaginationSession>();
+        const auto reused = count_part();
+        assert(reused.error.empty() && reused.starts == counted.starts && reused.content_cache.bytes.empty());
     }
     use_unified_footer_layout(root);
     ReaderApp app(root.string(), "original-epub", true, true);

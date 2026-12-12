@@ -762,6 +762,14 @@ void ReaderApp::Impl::poll_counting_job() {
     }
     auto& starts = chapter_pages[counting_index][counting_part];
     if (!reserve_page_starts(starts, result.starts.size())) return;
+    if (request.cache_counted_chapter && !result.content_cache.bytes.empty() && result.part_done &&
+        !job->cancellation_requested() && !recent_chapter_cache && !prepared_chapter &&
+        view == View::Reading && request.pagination_identity &&
+        request.pagination_identity->book_id == document.metadata().book_id &&
+        cache_usage().retained + result.content_cache.bytes.capacity() <= cache_target) {
+        recent_cache_write_needed = true;
+        recent_chapter_cache = std::make_shared<ContentCacheEntry>(std::move(job->result.content_cache));
+    }
     starts.insert(starts.end(), result.starts.begin(), result.starts.end());
     if (result.part_done || !result.starts.empty()) completed_font_scan_slices = 0;
     counting_offset = result.offset;

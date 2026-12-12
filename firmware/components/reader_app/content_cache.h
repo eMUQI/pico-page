@@ -7,6 +7,8 @@ struct ContentCacheEntry {
     std::string name, last_name, bytes;
     bool from_disk = false;
 };
+ContentCacheEntry prepare_counted_chapter_cache(const EpubDocument& document, std::size_t index,
+                                                const Chapter& chapter, const std::function<bool()>& stop);
 bool content_cache_matches(const ContentCacheEntry& entry, const std::string& book_id,
                            std::size_t index, std::uint32_t part, bool original = false);
 bool load_content_cache(const FileStore& store, const std::string& book_id, const std::string& resource,
