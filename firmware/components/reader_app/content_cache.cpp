@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #if defined(ESP_PLATFORM) && defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -30,6 +31,10 @@ struct Writer {
     std::string bytes;
     std::size_t size = 0;
     bool measuring = true, okay = true;
+    bool aborted(const std::function<bool()>& stop) {
+        if (okay && stop && stop()) okay = false;
+        return !okay;
+    }
     void word(std::uint32_t n) {
         if (!okay || size > limit - 4) { okay = false; return; }
         size += 4;
@@ -40,6 +45,27 @@ struct Writer {
         if (!okay || s.size() > limit - size || limit - size - s.size() < 4) { okay = false; return; }
         word(static_cast<std::uint32_t>(s.size())); size += s.size();
         if (!measuring) bytes += s;
+    }
+    void text(std::u32string_view value, const std::function<bool()>& stop) {
+        if (!okay || size > limit - 4 || value.size() > (limit - size - 4) / 4) { okay = false; return; }
+        word(static_cast<std::uint32_t>(value.size()));
+        if (measuring) { size += value.size() * 4; return; }
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        constexpr bool native_encoding = sizeof(char32_t) == 4;
+#else
+        constexpr bool native_encoding = false;
+#endif
+        while (!value.empty()) {
+            if (aborted(stop)) return;
+            const auto chunk = value.substr(0, 256);
+            if constexpr (native_encoding) {
+                bytes.append(reinterpret_cast<const char*>(chunk.data()), chunk.size() * 4);
+                size += chunk.size() * 4;
+            } else {
+                for (auto scalar : chunk) word(static_cast<std::uint32_t>(scalar));
+            }
+            value.remove_prefix(chunk.size());
+        }
     }
     void anchor(const Anchor& a) { str(a.resource); str(a.node); word(a.offset); }
     void real(float value) {
@@ -102,7 +128,7 @@ void encode_author(Writer& w, const Chapter& chapter, const std::function<bool()
     }
     w.word(chapter.author_styles.size());
     for (const auto& style : chapter.author_styles) {
-        if (stop && stop()) return;
+        if (w.aborted(stop)) return;
         for (float value : {style.font_px, style.line_height_px, style.line_height_factor, style.indent_px,
                             style.width_px, style.max_width_px}) w.real(value);
         for (auto value : style.margin_px) w.real(value);
@@ -158,31 +184,31 @@ void encode(Writer& w, const EpubDocument& doc, const Chapter& c, bool original,
     w.word(c.part); w.word(c.last_part); w.word(c.split_node); w.word(c.plain_dom);
     if (original) encode_author(w, c, stop);
     else w.word(c.starts_in_paragraph);
-    w.word(static_cast<std::uint32_t>(c.text.size()));
-    for (auto cp : c.text) { if (stop && stop()) return; w.word(cp); }
+    w.text(c.text, stop);
+    if (!w.okay) return;
     w.word(static_cast<std::uint32_t>(c.txt_soft_breaks.size()));
-    for (auto offset : c.txt_soft_breaks) { if (stop && stop()) return; w.word(offset); }
+    for (auto offset : c.txt_soft_breaks) { if (w.aborted(stop)) return; w.word(offset); }
     w.word(static_cast<std::uint32_t>(c.blocks.size()));
     for (const auto& b : c.blocks) {
-        if (stop && stop()) return;
+        if (w.aborted(stop)) return;
         w.word(b.begin); w.word(b.end); w.word(static_cast<unsigned>(b.kind));
         if (original) w.word(b.style);
     }
     w.word(static_cast<std::uint32_t>(c.runs.size()));
     for (const auto& r : c.runs) {
-        if (stop && stop()) return;
+        if (w.aborted(stop)) return;
         w.word(r.begin); w.word(r.end); w.anchor(r.source); w.word(r.element_reference);
         if (original) w.word(r.style);
     }
     w.word(static_cast<std::uint32_t>(c.fragments.size()));
-    for (const auto& f : c.fragments) { if (stop && stop()) return; w.str(f.id); w.word(f.offset); }
+    for (const auto& f : c.fragments) { if (w.aborted(stop)) return; w.str(f.id); w.word(f.offset); }
     w.word(static_cast<std::uint32_t>(c.links.size()));
-    for (const auto& l : c.links) { if (stop && stop()) return; w.word(l.begin); w.word(l.end); w.str(l.resource); w.str(l.fragment); w.word(l.external); }
+    for (const auto& l : c.links) { if (w.aborted(stop)) return; w.word(l.begin); w.word(l.end); w.str(l.resource); w.str(l.fragment); w.word(l.external); }
     w.word(static_cast<std::uint32_t>(c.images.size()));
-    for (const auto& i : c.images) { if (stop && stop()) return; w.word(i.begin); w.word(i.end); w.str(i.resource); w.str(i.alt); w.anchor(i.source);
+    for (const auto& i : c.images) { if (w.aborted(stop)) return; w.word(i.begin); w.word(i.end); w.str(i.resource); w.str(i.alt); w.anchor(i.source);
         if (original) { w.word(i.width); w.word(i.height); } }
     w.word(static_cast<std::uint32_t>(c.warnings.size()));
-    for (const auto& warning : c.warnings) { if (stop && stop()) return; w.str(warning); }
+    for (const auto& warning : c.warnings) { if (w.aborted(stop)) return; w.str(warning); }
     if (c.part) w.word(c.preceding_toc_entry ? *c.preceding_toc_entry + 1 : 0);
 }
 ContentCacheEntry prepare(const EpubDocument& doc, std::size_t index, const Chapter& c,
@@ -191,11 +217,11 @@ ContentCacheEntry prepare(const EpubDocument& doc, std::size_t index, const Chap
     const StageTimer timer{"content_cache_prepare", 0};
     Writer w;
     encode(w, doc, c, original, stop);
-    if ((stop && stop()) || !w.okay || w.size > limit - 32 || !room(w.size + 33)) return {};
+    if (w.aborted(stop) || w.size > limit - 32 || !room(w.size + 33)) return {};
     w.bytes.reserve(w.size + 32);
     w.size = 0; w.measuring = false;
     encode(w, doc, c, original, stop);
-    if ((stop && stop()) || !w.okay) return {};
+    if (w.aborted(stop)) return {};
     w.bytes += md5_hex(w.bytes);
     if (stop && stop()) return {};
     return {key(doc.metadata().book_id, index, c.part, original),
