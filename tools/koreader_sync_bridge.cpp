@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
         require(request.uploaded_record && request.uploaded_record->local_revision == 7, "Upload revision changed");
     } else {
         const std::string body{std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>()};
-        const auto remote = pico_page::sync::parse_remote(200, body);
+        const auto remote = pico_page::sync::parse_remote(200, body, document.metadata().partial_md5);
         require(remote.status == pico_page::sync::RemoteStatus::Found, remote.error);
         require(pico_page::sync::from_xpointer(document, remote.progress, 20260812, anchor, error), error);
         std::size_t index = 0;

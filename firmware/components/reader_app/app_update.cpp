@@ -234,6 +234,10 @@ void ReaderApp::Impl::draw_update() {
         case UpdateFailure::Mismatch: title = tr("校验没有通过"); body = tr("下载的文件与服务器公布的不一致，已丢弃。"); break;
         case UpdateFailure::TooLarge: title = tr("固件超出容量"); body = trf("新固件 {size}，超过固件分区容量 {capacity}，无法安装。", {{"size", file_size(manifest->size)}, {"capacity", file_size(update::slot_bytes)}}); break;
         case UpdateFailure::WrongImage: title = tr("固件不兼容"); body = tr("下载的固件与设备或更新信息不匹配。"); break;
+        case UpdateFailure::Activation:
+            title = tr("无法切换启动分区");
+            body = tr("未能启动安装，请重新下载后再试。");
+            break;
         default: break;
         }
         const bool repeatable = update_failure != UpdateFailure::TooLarge && update_failure != UpdateFailure::WrongImage;

@@ -8,6 +8,7 @@
 #include <memory>
 #include <functional>
 #include <atomic>
+#include <chrono>
 #include <string>
 
 namespace pico_page {
@@ -110,7 +111,7 @@ struct NetworkOperation {
     network::Hold session = {};
     WifiTargets targets = {};
 };
-/** Why a firmware update check or download ended without a result. */
+/** Why a firmware update check, download or activation failed. */
 enum class UpdateFailure {
     None,
     Cancelled,
@@ -123,6 +124,7 @@ enum class UpdateFailure {
     WrongImage,  // Invalid image header or mismatched chip, project or version.
     WrongLayout,
     Flash,       // The update slot could not be written.
+    Activation,
 };
 /** One update request for the network worker. Check fetches url as text; Download streams the image at url into the inactive slot. */
 struct UpdateOperation {
@@ -199,13 +201,16 @@ class ReaderApp {
     bool can_long_press_at(int x, int y) const;
     /** True only for visible selection handles; no file or font access is performed. */
     bool can_drag_selection_at(int x, int y) const;
-    bool is_tools_library_tap(const AppInput::TouchBounds& bounds) const;
+    /** Checks whether a released input can chain the current reading page turn. The runtime validates its frame timing. */
+    bool accepts_queued_page_turn(const AppInput& input) const;
+    /** Checks the presented control and contact bounds after the runtime validates the tap timing. */
+    bool accepts_tap_during_refresh(const AppInput::TouchBounds& bounds) const;
     /** The canvas must remain immutable until complete_frame is called. */
     const graphics::Canvas &canvas() const;
     const std::optional<Frame> &pending_frame() const;
     /** Poll before panel scanning; false defers the frame until parsing acknowledges its pause. */
     bool prepare_frame();
-    void complete_frame(bool success);
+    void complete_frame(bool success, bool full_clean = false);
     View view() const;
     const std::string &status() const;
     const std::optional<ReadingRecord> &saved_record() const;
@@ -229,8 +234,10 @@ class ReaderApp {
                        LinkFailure failure = LinkFailure::None, bool clock_calibrated = false);
     /** Accepts a validated SNTP timestamp from the runtime on the application task. */
     void record_clock_sync(std::int64_t utc_seconds);
-    /** Attempts a pending record write at an idle boundary or before releasing the card. */
-    void save_clock_sync();
+    enum class ClockSave { Idle, BeforeHandoff };
+    /** Attempts a pending record write. Idle retries observe a delay after failure. */
+    void save_clock_sync(ClockSave when = ClockSave::Idle,
+                         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     void show_wifi(const WifiStatus& status);
     bool portal_visible() const;
     /** Consumes one explicit UI request; the main loop arbitrates device ownership. */
@@ -384,12 +391,9 @@ class ReaderApp {
                          const std::string& detail, LinkFailure link = LinkFailure::None, const std::string& ssid = "");
     /** True from a check or download request until its completion; the device stays awake meanwhile. */
     bool update_busy() const;
-    /**
-     * Best-effort record of an installation request, after switching the boot slot and before
-     * releasing the card. The next startup uses it for the result report; it does not confirm
-     * that a restart or boot into the new image occurred.
-     */
-    void record_install();
+    /** After the platform attempts the boot slot switch, restores the update UI on failure.
+     * On success, attempts to save a record for the next startup before releasing the card. */
+    void complete_install_activation(bool success);
     bool keyboard_visible() const;
 
   private:

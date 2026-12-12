@@ -18,6 +18,7 @@ view = "list"
 """
 FIRST_LIST_ROW = "tap 110 252"
 READING_VIEW = 2
+MANUAL_REFRESH_PURPOSE = 2
 
 
 def fail(message):
@@ -72,7 +73,13 @@ def main():
     for name, log in (("read", read_log), ("resume", resume_log)):
         if not re.search(r"^frame 1 full view=0 ", log, re.MULTILINE):
             fail(f"{name} did not start with a full library frame")
-    full_refresh = re.search(rf"^frame \d+ full view={READING_VIEW} saved=\d+$", read_log, re.MULTILINE)
+    press = re.search(r"^key k2 before=(\d+) after=(\d+)$", read_log, re.MULTILINE)
+    if not press:
+        fail("missing K2 input in the reading script")
+    before, after = map(int, press.groups())
+    full_refresh = next((frame for frame in re.finditer(
+        rf"^frame (\d+) full view={READING_VIEW} saved=\d+ purpose={MANUAL_REFRESH_PURPOSE}$",
+        read_log, re.MULTILINE) if before < int(frame.group(1)) <= after), None)
     if not full_refresh:
         fail("K2 did not produce a full frame in the reading view")
 

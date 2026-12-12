@@ -834,7 +834,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (!retry_path.empty()) open(retry_path);
         return;
     case SyncCancel:
-        sync_cancelled(uploading);
+        sync_cancelled();
         draw_sync();
         break;
     case Library:
@@ -1120,7 +1120,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             clear_page_history(); begin_seek(target); return;
         }
         std::uint32_t start;
-        if (!seek(target, start, tr("远端位置无法恢复")))
+        if (!seek(target, start, tr("云端位置无法恢复")))
             return;
         const auto origin = session.visible_record();
         cancel_sync();
@@ -1309,6 +1309,19 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     overlay();
 }
 
+Action ReaderApp::Impl::queued_page_turn(const AppInput& input) const {
+    if (view != View::Reading || !turned || content_loading || image_viewing || display.busy())
+        return Action::None;
+    if (input.touch) {
+        if (input.long_press || input.y >= reading_touch_bottom()) return Action::None;
+        if (input.x < 205) return Action::PreviousPage;
+        if (input.x >= 479) return Action::NextPage;
+        return Action::None;
+    }
+    const auto action = map_input(context(), input.event.input);
+    return action == Action::PreviousPage || action == Action::NextPage ? action : Action::None;
+}
+
 void ReaderApp::Impl::input(const AppInput &input) {
     const bool accepted = router.accept(input.event);
     if (dictionary_contact_input(input, accepted)) return;
@@ -1367,7 +1380,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
             sync_return = confirmed_sync_return;
             if (resume_reading) { recover_body(); return; }
             if (kind == ContentJob::Kind::LockScreenList || kind == ContentJob::Kind::LockScreenPreview) draw_power();
-            else if (mapping) { sync_cancelled(false); draw_sync(); }
+            else if (mapping) { sync_cancelled(); draw_sync(); }
             else if (preview && font_picker_open) cancel_font_picker();
             else if (preview) {
                 typography_preview.reset();
@@ -1404,12 +1417,8 @@ void ReaderApp::Impl::input(const AppInput &input) {
     const bool queued_jump_key = input.queued && input.touch && view == View::Contents &&
         contents_jump_open && contents_jump_accepts_queued_keys;
     if (input.queued && !queued_jump_key) {
-        const bool turn_touch = input.touch && input.y < reading_touch_bottom() && (input.x < 205 || input.x >= 479);
-        const auto action = input.touch ? Action::None : map_input(context(), input.event.input);
-        const bool turn_key = action == Action::PreviousPage || action == Action::NextPage;
-        if (view != View::Reading || !turned || (!turn_touch && !turn_key))
-            return;
-        turn(turn_touch ? input.x >= 479 : action == Action::NextPage, turn_origin());
+        const auto page_turn = queued_page_turn(input);
+        if (page_turn != Action::None) turn(page_turn == Action::NextPage, turn_origin());
         return;
     }
     turned = false;

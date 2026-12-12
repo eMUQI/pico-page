@@ -89,8 +89,8 @@ int main(int argc, char** argv) {
         assert(embedded.faces.front()->open_fallback());
         Page page;
         page.font_px = 38;
-        page.glyphs = {{U'读', 0, 10, 60, 38}, {U'读', 1, 60, 60, 38, true},
-                       {U'读', 2, 110, 60, 38, false, 0, false, false, 1}};
+        page.glyphs = {{U'读', 0, 10, 60, 38}, {U'读', 1, 60, 60, 38, 0, true},
+                       {U'读', 2, 110, 60, 38, 0, false, false, false, 1}};
         const auto draw = [&](int weight_adjustment) {
             Canvas canvas(150, 80);
             page.weight_adjustment = weight_adjustment;
@@ -456,6 +456,50 @@ int main(int argc, char** argv) {
         assert(repaginated.start == 113 && repaginated.glyphs.front().index == 113);
         const auto indented = layout_page(font, U"　　中文段落", 0, spec);
         assert(indented.error.empty() && indented.glyphs.front().x == spec.left);
+    }
+    {
+        LayoutSpec spec;
+        spec.indent_chars = 0;
+        const std::u32string_view nfc = U"Tiếng Việt Tiếng Việt Tiếng Việt";
+        const std::u32string_view nfd = U"Tie\u0302\u0301ng Vie\u0323\u0302t Tie\u0302\u0301ng Vie\u0323\u0302t Tie\u0302\u0301ng Vie\u0323\u0302t";
+        const auto check_equivalent = [&](std::u32string_view composed, std::u32string_view decomposed) {
+            const auto expected = layout_page(font, composed, 0, spec);
+            const auto actual = layout_page(font, decomposed, 0, spec);
+            assert(expected.error.empty() && actual.error.empty());
+            assert(expected.lines.size() == 1 && actual.lines.size() == 1);
+            assert(expected.end == composed.size() && actual.end == decomposed.size());
+            assert(layout_page(font, decomposed, 0, spec, false).end == decomposed.size());
+            Canvas expected_canvas, actual_canvas;
+            assert(render_page(expected_canvas, font, expected) && render_page(actual_canvas, font, actual));
+            assert(expected_canvas.pixels() == actual_canvas.pixels());
+            return actual;
+        };
+        const auto page = check_equivalent(nfc, nfd);
+        const auto& glyph = page.glyphs[2];
+        assert(glyph.scalar == U'ế' && glyph.index == 2 && page.glyphs[3].index == 5);
+        assert(text_hit(page, glyph.x, glyph.baseline) == 2);
+        const auto mark_selection = selection_boxes(page, 3, 4);
+        assert(mark_selection.size() == 1 && mark_selection.front().x == glyph.x &&
+               mark_selection.front().width == glyph.advance);
+        check_equivalent(U"Ấ ệ ợ ứ À", U"Â\u0301 ẹ\u0302 ọ\u031b u\u0301\u031b A\u0340");
+
+        const StyledLayout split_style{0, 0, TextAlign::Start, [&](std::size_t offset) {
+            GlyphStyle style{spec.font_px, spec.line_height};
+            style.bold = offset == 1;
+            return style;
+        }};
+        const auto split = layout_page(font, U"a\u0301", 0, spec, true, {}, &split_style);
+        assert(split.glyphs.size() == 2 && !split.glyphs[0].bold && split.glyphs[1].bold);
+
+        spec.height = spec.line_height;
+        spec.width = font.advance(U'x') + font.advance(U' ') + font.advance(U'ế') - 1;
+        const std::u32string_view wrapping = U"x e\u0302\u0301";
+        const auto first_page = layout_page(font, wrapping, 0, spec);
+        assert(first_page.error.empty() && first_page.end == 2);
+        assert(layout_page(font, wrapping, 0, spec, false).end == first_page.end);
+        const auto second_page = layout_page(font, wrapping, first_page.end, spec);
+        assert(second_page.error.empty() && second_page.end == wrapping.size() && second_page.glyphs.size() == 1);
+        assert(second_page.glyphs.front().index == 2 && second_page.glyphs.front().scalar == U'ế');
     }
     {
         LayoutSpec spec;

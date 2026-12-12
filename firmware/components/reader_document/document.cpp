@@ -691,7 +691,6 @@ struct Xml {
 };
 
 constexpr std::size_t kMaxPackageEntries = 4096;
-constexpr std::size_t kMaxTocEntries = 8192;
 constexpr std::size_t kMaxPackageStrings = 1024 * 1024;
 constexpr std::size_t kMaxNavigationLabel = 32768;
 
@@ -1024,6 +1023,7 @@ struct ChapterParser {
     };
     Chapter chapter;
     Chapter& result;
+    const std::vector<TocEntry>* display_toc;
     std::uint32_t requested_part = 0;
     const std::function<bool(const Chapter&)>* match_part = nullptr;
     ChapterByteTarget* byte_target = nullptr;
@@ -1078,7 +1078,8 @@ struct ChapterParser {
         return last_retained_style_id = static_cast<std::uint16_t>(styles.size());
     }
     void set_block_style(const css::ComputedStyle& style) { if (author) block_style = style; }
-    ChapterParser(Chapter& value, const std::string& resource) : result(value) {
+    ChapterParser(Chapter& value, const std::string& resource, const std::vector<TocEntry>* toc = nullptr)
+        : result(value), display_toc(toc) {
         chapter.resource = resource;
         xml.body_resource = true;
         auto extension = resource.substr(resource.find_last_of('.') == std::string::npos ? resource.size() : resource.find_last_of('.'));
@@ -1113,6 +1114,11 @@ struct ChapterParser {
         chapter.text.push_back(cp);
         return true;
     }
+    std::uint16_t* lower_fragment_ordinal(std::string_view id) const {
+        auto* begin = fragment_ordinals.get();
+        return std::lower_bound(begin, begin + chapter.fragments.size(), id,
+            [&](std::uint16_t ordinal, std::string_view key) { return chapter.fragments[ordinal].id < key; });
+    }
     bool record_fragment(std::string id) {
         auto& fragments = chapter.fragments;
         if (fragments.empty() && !fragment_ordinals && memory_room(kFragmentIndexBytes)) {
@@ -1126,8 +1132,7 @@ struct ChapterParser {
         std::uint16_t* position = nullptr;
         bool duplicate;
         if (fragment_ordinals) {
-            position = std::lower_bound(fragment_ordinals.get(), ordinal_end, id,
-                [&](std::uint16_t ordinal, const std::string& key) { return fragments[ordinal].id < key; });
+            position = lower_fragment_ordinal(id);
             duplicate = position != ordinal_end && fragments[*position].id == id;
         } else {
             duplicate = std::any_of(fragments.begin(), fragments.end(), [&](const auto& fragment) { return fragment.id == id; });
@@ -1146,6 +1151,25 @@ struct ChapterParser {
             *position = static_cast<std::uint16_t>(fragment_count);
         }
         return true;
+    }
+    std::optional<std::uint32_t> toc_at_part_end() const {
+        auto current = chapter.preceding_toc_entry;
+        if (!display_toc || chapter.fragments.empty()) return current;
+        std::uint32_t latest_offset = 0;
+        for (std::uint32_t i = 0; i < display_toc->size(); ++i) {
+            const auto& entry = (*display_toc)[i];
+            if (entry.fragment.empty() || entry.resource != chapter.resource) continue;
+            std::uint32_t offset = 0;
+            if (fragment_ordinals) {
+                const auto* ordinal = lower_fragment_ordinal(entry.fragment);
+                if (ordinal == fragment_ordinals.get() + chapter.fragments.size()) continue;
+                const auto& fragment = chapter.fragments[*ordinal];
+                if (fragment.id != entry.fragment) continue;
+                offset = fragment.offset;
+            } else if (!chapter.fragment_offset(entry.fragment, offset)) continue;
+            if (offset >= latest_offset) { current = i; latest_offset = offset; }
+        }
+        return current;
     }
     bool retain_css(const std::string& css) {
         if (css.size() > kMaxCssBytes - css_bytes || chapter.css_sources.size() >= 256) {
@@ -1229,6 +1253,7 @@ struct ChapterParser {
                 std::any_of(frames.begin(), frames.end(), [&](const Frame& frame) { return frame.path == parent; }))
                 carried.push_back(node);
         }
+        const auto preceding_toc_entry = toc_at_part_end();
         visit_part(false);
         if (!captured && selected()) {
             capture(false);
@@ -1236,6 +1261,7 @@ struct ChapterParser {
             if (resumable) xml.suspend_requested = true;
         }
         chapter.text.clear(); chapter.blocks.clear(); chapter.runs.clear(); chapter.fragments.clear();
+        chapter.preceding_toc_entry = preceding_toc_entry;
         chapter.links.clear(); chapter.images.clear(); chapter.author_styles.clear();
         chapter.source_nodes = std::move(carried);
         chapter.split_node = inside_block;
@@ -1700,8 +1726,8 @@ struct ChapterStream {
     mz_zip_reader_extract_iter_state* iterator = nullptr;
     std::array<char, 4096> input{};
     bool input_finished = false;
-    ChapterStream(std::size_t value, const std::string& resource, ChapterLoad detail)
-        : index(value), detail(detail), parser(ready, resource) {
+    ChapterStream(std::size_t value, const std::string& resource, ChapterLoad detail, const std::vector<TocEntry>& toc)
+        : index(value), detail(detail), parser(ready, resource, detail == ChapterLoad::OriginalLayout ? nullptr : &toc) {
         parser.keep_mapping = false; parser.keep_anchors = true; parser.resumable = true;
     // Expat retains incomplete token bytes while a parser remains open between calls.
         parser.xml.pending_limit = 64U * 1024;
@@ -2548,14 +2574,14 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
         Xml xml;
         auto toc_budget = budget;
         std::vector<TocEntry> toc;
-        toc.reserve(std::min<std::size_t>(parsed->spine.size(), kMaxTocEntries));
+        toc.reserve(std::min<std::size_t>(parsed->spine.size(), kMaxEpubTocEntries));
         struct OpenEntry { std::size_t index; unsigned depth; };
         std::vector<OpenEntry> open, texts;
         std::vector<unsigned> toc_navs;
         unsigned lists = 0;
         const bool is_ncx = source == &ncx;
         auto add_entry = [&]() {
-            if (toc.size() >= kMaxTocEntries) { xml.stop("Navigation entry limit exceeded"); return false; }
+            if (toc.size() >= kMaxEpubTocEntries) { xml.stop("Navigation entry limit exceeded"); return false; }
             toc.push_back({}); return true;
         };
         xml.start = [&](std::string_view name, const char** attrs) {
@@ -2877,7 +2903,7 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
         }
         if (!memory_room(sizeof(ChapterStream) + sizeof(mz_zip_reader_extract_iter_state) + 96U * 1024))
             return abort(kChapterMemoryError);
-        auto stream = std::make_unique<ChapterStream>(index, resource, detail);
+        auto stream = std::make_unique<ChapterStream>(index, resource, detail, book().toc);
         stream->author = std::move(author);
         stream->parser.author = stream->author.get();
         stream->parser.check_empty_body_markup = original;
@@ -3249,7 +3275,8 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
     auto author = original ? prepare_author_styles(index, stop, allow_style_reuse) : nullptr;
     if (stop && stop()) return fail(error, kChapterCancelled);
     for (;;) {
-        ChapterParser parser(chapter, spine[index].resource);
+        const auto* toc = detail == ChapterLoad::Reading || detail == ChapterLoad::Original ? &book().toc : nullptr;
+        ChapterParser parser(chapter, spine[index].resource, toc);
         if (author) author->begin_chapter(stop);
         parser.author = author.get();
         parser.check_empty_body_markup = original || detail == ChapterLoad::Layout;

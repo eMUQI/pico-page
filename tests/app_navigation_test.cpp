@@ -93,13 +93,22 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(join && join->targets.networks[0].password == "qwe12345");
     app.show_wifi({1, WifiPhase::Connected, "Office-2.4", "", false}); app.poll_background();
     assert(!app.pending_frame() && !fs::exists(network_file));
-    app.complete_wifi(join->id, {}, ""); driver.present();
+    const AppInput::TouchBounds done_tap{290, 1130, 310, 1150};
+    const AppInput::TouchBounds cancel_tap{290, 1030, 310, 1050};
+    const AppInput::TouchBounds connect_tap{290, 740, 310, 760};
+    assert(!app.accepts_tap_during_refresh(done_tap));
+    app.complete_wifi(join->id, {}, "");
+    assert(!app.accepts_tap_during_refresh(done_tap));
+    driver.present();
+    assert(app.accepts_tap_during_refresh(done_tap) && !app.accepts_tap_during_refresh(cancel_tap));
+    assert(!app.accepts_tap_during_refresh({290, 1095, 310, 1150}));
     app.show_wifi({2, WifiPhase::Offline, "", "", false}); app.poll_background();
     assert(provision::load_networks(root.string(), saved, error) && saved.size() == 1 &&
            saved[0].ssid == "Office-2.4" && saved[0].password == "qwe12345" && saved[0].last_connected > 0);
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
 
-    driver.tap(300, 1040); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.tap(300, 1140); driver.present(); assert(app.view() == View::WifiSettings);
+    assert(app.accepts_tap_during_refresh(connect_tap) && !app.accepts_tap_during_refresh(done_tap));
     for (int y = 1056; y < 1100; ++y)
         for (int x = 36; x < 648; ++x) assert(app.canvas().pixel(x, y) == 15);
     driver.tap(300, 590); driver.present();
@@ -232,9 +241,12 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.tap(300, 740); driver.present();
     const auto kept = app.take_wifi_request();
     assert(kept && kept->kind == WifiOperation::Kind::Connect && kept->targets.automatic);
-    app.complete_wifi(kept->id, {}, "");
+    app.complete_wifi(kept->id, {}, ""); driver.present();
     app.show_wifi({101, WifiPhase::Connected, "home", "", true}); driver.present();
     app.show_wifi({102, WifiPhase::Offline, "", "手动连接已暂停，点「立即连接」可恢复。", false}); driver.present();
+    assert(!app.accepts_tap_during_refresh(connect_tap));
+    driver.refresh();
+    assert(app.accepts_tap_during_refresh(connect_tap));
     assert(network::live(kept->cancelled));
     driver.tap(300, 740); driver.present();
     const auto resumed = app.take_wifi_request();
@@ -905,7 +917,18 @@ static void library_recent_return_test(const fs::path& root) {
     assert(app.can_long_press_at(100, first_row_y + 110));
     assert(!app.can_long_press_at(100, first_row_y + 220));
     assert(app.prepare_frame()); app.complete_frame(true);
+    ContentJob::fail_starts_for_test(ContentJob::Kind::LibraryScan, 1, ContentJob::StartFailure::TaskCreate);
     app.poll_background();
+    assert(std::string_view(app.background_state()) == "library-scan");
+    assert(app.can_long_press_at(100, first_row_y));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    unsigned spins = 0;
+    while (std::string_view(app.background_state()) == "library-scan") {
+        app.poll_background();
+        if (app.pending_frame()) driver.present();
+        assert(std::chrono::steady_clock::now() < deadline);
+        poll_pause(spins);
+    }
 #ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
     assert(library_read_entries == 0);
     library_fault_inode = 0;

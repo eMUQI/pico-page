@@ -38,7 +38,7 @@ bool discard = false;
 std::uint64_t frame_number = 0;
 bool frame_success = false;
 FramePurpose frame_purpose = FramePurpose::Overlay;
-RefreshIntent frame_refresh = RefreshIntent::Content;
+bool frame_full_clean = false;
 std::unique_ptr<FileImport> transfer;
 std::int64_t transfer_activity = 0;
 std::uint32_t reply_failures = 0;
@@ -207,7 +207,7 @@ void status(std::uint32_t id, const ReaderApp &app, bool card_available) {
           app.content_busy(), app.save_busy(), app.save_due(),
           static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
           static_cast<unsigned long long>(frame_number), frame_success,
-          static_cast<int>(frame_purpose), frame_refresh == RefreshIntent::FullClean,
+          static_cast<int>(frame_purpose), frame_full_clean,
           static_cast<unsigned>(pixels.size()), static_cast<unsigned long>(crc),
           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_8BIT)),
           static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT)),
@@ -673,16 +673,16 @@ bool transfer_active() {
     return !!transfer;
 }
 
-void frame_completed(const Frame &frame, bool success) {
+void frame_completed(const Frame &frame, bool success, bool full_clean) {
     if (!owner || owner != xTaskGetCurrentTaskHandle())
         return;
     ++frame_number;
     frame_success = success;
     frame_purpose = frame.purpose;
-    frame_refresh = frame.refresh;
+    frame_full_clean = full_clean;
     notify("PP 0 FRAME number=%llu success=%d purpose=%d clean=%d origin=%s reverse=%d\n",
           static_cast<unsigned long long>(frame_number), success, static_cast<int>(frame.purpose),
-          frame.refresh == RefreshIntent::FullClean, frame.page_turn_origin == PageTurnOrigin::Top ? "top" :
+          frame_full_clean, frame.page_turn_origin == PageTurnOrigin::Top ? "top" :
               frame.page_turn_origin == PageTurnOrigin::Bottom ? "bottom" : "middle", frame.reverse_page_effect);
 }
 }
@@ -696,7 +696,7 @@ bool shutdown(std::string &error) { error.clear(); return true; }
 bool poll(ReaderApp &, const char *, std::uint64_t &, bool, bool) {
     return false;
 }
-void frame_completed(const Frame &, bool) {}
+void frame_completed(const Frame &, bool, bool) {}
 bool transfer_active() {
     return false;
 }

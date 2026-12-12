@@ -26,7 +26,7 @@ bool poll(ReaderApp &app, const char *card_root, std::uint64_t &input_sequence,
           bool actions_allowed = true, bool input_allowed = false);
 
 /** Records an actual platform result before ReaderApp::complete_frame mutates its canvas. */
-void frame_completed(const Frame &frame, bool success);
+void frame_completed(const Frame &frame, bool success, bool full_clean);
 
 /** True while a staged import owns card writes; the main loop must defer new input and sleep. */
 bool transfer_active();

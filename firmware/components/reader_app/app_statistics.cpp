@@ -564,8 +564,10 @@ void ReaderApp::Impl::draw_statistics() {
         const int title_top = top_for_middle(ui, 28, 214, true);
         center("!", 60, title_top, 40, 28, 15, true);
         text(tr("统计操作未完成"), 118, title_top, 28, 500, 1, true);
-        wrapped(tr("请检查 TF 卡，再重新读取统计。"), 60, 268, 560, 24, true, 3);
-        button(StatisticsRetry, tr("重新读取"), 36, 428, 612, 96, true);
+        const bool cleanup_incomplete = statistics_status == StoreStatus::StatisticsCleanupIncomplete;
+        wrapped(cleanup_incomplete ? tr("统计已清空，旧统计文件仍留在 TF 卡上。请检查 TF 卡后重试。")
+                                   : tr("请检查 TF 卡，再重新读取统计。"), 60, 268, 560, 24, true, 3);
+        button(StatisticsRetry, cleanup_incomplete ? tr("重试") : tr("重新读取"), 36, 428, 612, 96, true);
         if (statistics_page == StatisticsPage::Overview)
             value_row(StatisticsSettings, tr("统计设置"), "", "", 552);
         return;
@@ -637,7 +639,17 @@ void ReaderApp::Impl::statistics_control(int id) {
         statistics_page = StatisticsPage::Settings;
         load_statistics_page(); return;
     }
-    if (id == StatisticsRetry) { statistics_browse = {}; load_statistics_page(); return; }
+    if (id == StatisticsRetry) {
+        if (statistics_status == StoreStatus::StatisticsCleanupIncomplete) {
+            clear_statistics(statistics_resolved_id);
+            statistics_pending->finish_cleanup = true;
+            draw_statistics(); overlay();
+        } else {
+            statistics_browse = {};
+            load_statistics_page();
+        }
+        return;
+    }
     if (statistics_status != StoreStatus::Ok && statistics_status != StoreStatus::Missing && statistics_status != StoreStatus::Cleared) return;
     if (id == Prev || id == Next) {
         const int delta = id == Prev ? -1 : 1;

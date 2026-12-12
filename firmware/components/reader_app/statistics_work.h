@@ -15,6 +15,7 @@ struct StatisticsWork {
     std::vector<StatisticsWrite> records;
     std::vector<std::pair<std::uint64_t, StatisticsBookSource>> bindings;
     std::vector<std::uint64_t> cleared_tokens;
+    bool finish_cleanup = false;
     StoreStatus status = StoreStatus::IoError;
     StatisticsReport report;
     std::uint64_t detail_total_ms = 0;

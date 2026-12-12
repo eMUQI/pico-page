@@ -182,14 +182,19 @@ int main(int argc, char** argv) {
     saved.local_revision = 8;
     assert(request.uploaded_record && request.uploaded_record->local_revision == 7);
     assert(request.body.find("test-key") == std::string::npos);
-    assert(sync::upload_confirmed(200, error));
-    assert(!sync::upload_confirmed(202, error));
-    assert(sync::parse_remote(200, "{}").status == sync::RemoteStatus::NoRecord);
-    assert(sync::parse_remote(401, "private server error").status == sync::RemoteStatus::Unauthorized);
-    assert(sync::parse_remote(200, R"({"progress":"/body/a.1","percentage":0.2})").status == sync::RemoteStatus::Found);
-    assert(sync::parse_remote(200, R"({"progress":"x","percentage":0.1,"percentage":0.2})").status == sync::RemoteStatus::Error);
-    assert(sync::parse_remote(200, R"({"progress":"x","percentage":2})").status == sync::RemoteStatus::Error);
-    assert(sync::parse_remote(200, R"({"error":"server error"})").status == sync::RemoteStatus::Error);
+    for (const int status : {0, 200, 202, 408, 502}) assert(sync::should_read_back_upload(status));
+    for (const int status : {302, 400, 401, 403, 429}) assert(!sync::should_read_back_upload(status));
+    const auto parse = [&](int status, const std::string& body) {
+        return sync::parse_remote(status, body, document.metadata().partial_md5);
+    };
+    assert(parse(200, request.body).status == sync::RemoteStatus::Found);
+    assert(parse(200, R"({"document":"another-book","progress":"x","percentage":0})").status == sync::RemoteStatus::Error);
+    assert(parse(200, "{}").status == sync::RemoteStatus::NoRecord);
+    assert(parse(401, "private server error").status == sync::RemoteStatus::Unauthorized);
+    assert(parse(200, R"({"progress":"/body/a.1","percentage":0.2})").status == sync::RemoteStatus::Found);
+    assert(parse(200, R"({"progress":"x","percentage":0.1,"percentage":0.2})").status == sync::RemoteStatus::Error);
+    assert(parse(200, R"({"progress":"x","percentage":2})").status == sync::RemoteStatus::Error);
+    assert(parse(200, R"({"error":"server error"})").status == sync::RemoteStatus::Error);
     config.endpoint = "http://sync.example.invalid";
     assert(!sync::build_get_request(config, document.metadata().partial_md5, request, error));
     char directory[] = "/tmp/pico-page-sync-XXXXXX";

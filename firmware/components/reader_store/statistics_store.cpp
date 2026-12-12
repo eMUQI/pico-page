@@ -4,7 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <charconv>
+#include <dirent.h>
 #include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace pico_page {
 namespace {
@@ -18,6 +23,7 @@ constexpr std::size_t file_limit = 16384;
 constexpr auto ok = StoreStatus::Ok;
 constexpr auto missing = StoreStatus::Missing;
 constexpr auto invalid = StoreStatus::Invalid;
+constexpr auto cleanup_incomplete = StoreStatus::StatisticsCleanupIncomplete;
 using DayBits = std::array<std::uint64_t, 4>;
 using DayTotals = std::array<std::uint64_t, days_per_segment>;
 using store_internal::FilePathCheck;
@@ -93,6 +99,13 @@ struct Snapshot {
         const auto& bytes = *slots[active];
         return std::string_view(bytes).substr(14, bytes.size() - 22);
     }
+
+    bool mirrored(char kind) const {
+        const auto other = 1 - active;
+        std::uint64_t sequence;
+        std::string_view mirror_body;
+        return slots[other] && payload(*slots[other], kind, sequence, mirror_body) == ok && mirror_body == body();
+    }
 };
 
 StoreStatus load(const std::string& root, const std::string& path, char kind, Snapshot& snapshot,
@@ -142,6 +155,14 @@ StoreStatus publish(const std::string& root, const std::string& path, char kind,
     return ok;
 }
 
+StoreStatus restore_cleared_mirror(const std::string& root, const std::string& path, char kind, Snapshot& snapshot) {
+    if (!snapshot.sequence || (kind == 'B' && (*snapshot.slots[snapshot.active])[4] != '2'))
+        return StoreStatus::ExternalChange;
+    if (snapshot.mirrored(kind)) return ok;
+    return publish(root, path, kind, snapshot, std::string(snapshot.body())) == ok
+        ? ok : StoreStatus::MirrorIncomplete;
+}
+
 struct Catalog {
     Snapshot snapshot;
     std::uint64_t writer = 0, clear_writer = 0;
@@ -177,6 +198,81 @@ struct Catalog {
 
 std::string book_directory(std::uint64_t id) {
     return std::string(directory) + "books/" + std::to_string(static_cast<std::uint32_t>(id)) + "/";
+}
+
+std::optional<unsigned> statistics_file_number(std::string_view name, unsigned limit) {
+    if (name.empty() || (name.size() > 1 && name.front() == '0')) return std::nullopt;
+    unsigned number = 0;
+    const auto end = name.data() + name.size();
+    const auto result = std::from_chars(name.data(), end, number);
+    if (result.ec != std::errc{} || result.ptr != end || number >= limit) return std::nullopt;
+    return number;
+}
+
+bool generated_statistics_file(std::string_view name, bool remove_summary) {
+    const auto separator = name.find('.');
+    if (separator == std::string_view::npos) return false;
+    const auto stem = name.substr(0, separator);
+    const bool summary = stem == "summary";
+    if (!summary && (stem.empty() || stem.front() != 'd' || !statistics_file_number(stem.substr(1), segment_count)))
+        return false;
+    const auto slot = name.substr(separator);
+    if (slot.size() < 2 || (slot[1] != '0' && slot[1] != '1')) return false;
+    const auto suffix = slot.substr(2);
+    return suffix.empty() ? !summary || remove_summary : suffix == ".tmp" || suffix == ".bak" || suffix == ".bak.tmp";
+}
+
+template<typename Visit>
+StoreStatus visit_statistics_directory(const std::string& root, const std::string& path,
+                                      bool sync, const std::function<bool()>& stop, Visit visit) {
+    if (stop && stop()) return cleanup_incomplete;
+    const auto safe = store_internal::safe_path(root, path);
+    if (safe == missing) return ok;
+    if (safe != ok) return cleanup_incomplete;
+    const auto full_path = root + "/" + path;
+    DIR* entries = opendir(full_path.c_str());
+    if (!entries) return cleanup_incomplete;
+    StoreStatus status = ok;
+    for (;;) {
+        if (stop && stop()) { status = cleanup_incomplete; break; }
+        errno = 0;
+        const auto* entry = readdir(entries);
+        if (!entry) {
+            if (errno) status = cleanup_incomplete;
+            break;
+        }
+        status = visit(entry->d_name);
+        if (status != ok) break;
+    }
+    if (closedir(entries) != 0 || (sync && !store_internal::sync_directory(full_path)))
+        return cleanup_incomplete;
+    return status;
+}
+
+StoreStatus remove_statistics_files(const std::string& root, std::uint64_t id, bool remove_summary,
+                                    const std::function<bool()>& stop) {
+    auto path = book_directory(id);
+    path.pop_back();
+    return visit_statistics_directory(root, path, true, stop, [&](std::string_view name) {
+        if (!generated_statistics_file(name, remove_summary)) return ok;
+        const auto file = root + "/" + path + "/" + std::string(name);
+        struct stat info{};
+#ifdef ESP_PLATFORM
+        const auto inspected = stat(file.c_str(), &info);
+#else
+        const auto inspected = lstat(file.c_str(), &info);
+#endif
+        if (inspected != 0) return errno == ENOENT ? ok : cleanup_incomplete;
+        if (!S_ISREG(info.st_mode)) return cleanup_incomplete;
+        return unlink(file.c_str()) == 0 || errno == ENOENT ? ok : cleanup_incomplete;
+    });
+}
+
+StoreStatus remove_all_statistics_files(const std::string& root, const std::function<bool()>& stop) {
+    return visit_statistics_directory(root, std::string(directory) + "books", false, stop, [&](std::string_view name) {
+        const auto index = statistics_file_number(name, book_capacity + 1);
+        return index && *index ? remove_statistics_files(root, *index, true, stop) : ok;
+    });
 }
 
 std::string marker(const std::string& book) { return book + ".picopage/statistics-id"; }
@@ -493,7 +589,8 @@ StoreStatus FileStore::commit_statistics(std::uint64_t writer, const StatisticsB
     return book.save(root_);
 }
 
-StoreStatus FileStore::clear_statistics(std::uint64_t book_id, std::uint64_t discard_through) const {
+StoreStatus FileStore::clear_statistics(std::uint64_t book_id, std::uint64_t discard_through,
+                                       const std::function<bool()>& stop) const {
     Catalog catalog;
     auto status = catalog.read(root_);
     if (status != ok) return status;
@@ -502,10 +599,11 @@ StoreStatus FileStore::clear_statistics(std::uint64_t book_id, std::uint64_t dis
         ++catalog.generation;
         catalog.count = 0;
         catalog.clear_writer = catalog.writer;
-        return catalog.save(root_);
+        status = catalog.save(root_);
+        return status == ok ? remove_all_statistics_files(root_, stop) : status;
     }
-    if ((book_id >> 32) != catalog.generation || static_cast<std::uint32_t>(book_id) > catalog.count)
-        return missing;
+    const auto index = static_cast<std::uint32_t>(book_id);
+    if ((book_id >> 32) != catalog.generation || !index || index > catalog.count) return missing;
     Book book;
     status = book.read(root_, book_id);
     if (status != ok) return status;
@@ -520,7 +618,27 @@ StoreStatus FileStore::clear_statistics(std::uint64_t book_id, std::uint64_t dis
         book.writer = catalog.writer;
     }
     book.segments.clear();
-    return book.save(root_, true);
+    status = book.save(root_, true);
+    return status == ok ? remove_statistics_files(root_, book_id, false, stop) : status;
+}
+
+StoreStatus FileStore::finish_statistics_cleanup(std::uint64_t book_id, const std::function<bool()>& stop) const {
+    Catalog catalog;
+    auto status = catalog.read(root_);
+    if (status != ok) return status;
+    if (!book_id) {
+        if (catalog.generation == 1 || catalog.count != 0) return StoreStatus::ExternalChange;
+        status = restore_cleared_mirror(root_, std::string(directory) + "catalog", 'C', catalog.snapshot);
+        return status == ok ? remove_all_statistics_files(root_, stop) : status;
+    }
+    const auto index = static_cast<std::uint32_t>(book_id);
+    if ((book_id >> 32) != catalog.generation || !index || index > catalog.count) return StoreStatus::ExternalChange;
+    Book book;
+    status = book.read(root_, book_id);
+    if (status != ok) return status;
+    if (book.total) return StoreStatus::ExternalChange;
+    status = restore_cleared_mirror(root_, book_directory(book_id) + "summary", 'B', book.snapshot);
+    return status == ok ? remove_statistics_files(root_, book_id, false, stop) : status;
 }
 
 int FileStore::current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,

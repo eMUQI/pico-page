@@ -309,6 +309,9 @@ void card_errors_and_images(const Context& ctx) {
         assert(!app.pending_frame() && app.canvas().pixels() == first);
         driver.key(Input::K3); driver.present();
         const auto second = app.canvas().pixels();
+        assert(app.accepts_queued_page_turn({{0, Phase::Begin, Input::K3}}));
+        assert(!app.accepts_queued_page_turn({{0, Phase::Begin, Input::K2}}));
+        assert(!app.accepts_queued_page_turn({{0, Phase::Begin, Input::TouchCenter}, true, 342, 600}));
         driver.input_during_refresh(Input::TouchCenter, true, 342, 600);
         driver.input_during_refresh(Input::K2);
         driver.input_during_refresh(Input::TouchCenter, true, 600, 1180);
@@ -320,19 +323,19 @@ void card_errors_and_images(const Context& ctx) {
         driver.input_during_refresh(Input::K1); driver.present();
         assert(app.canvas().pixels() == second);
         const AppInput::TouchBounds library_back{55, 45, 65, 55};
-        assert(!app.is_tools_library_tap(library_back));
+        assert(!app.accepts_tap_during_refresh(library_back));
         driver.tap(342, 500);
-        assert(app.view() == View::Tools && app.pending_frame() && !app.is_tools_library_tap(library_back));
+        assert(app.view() == View::Tools && app.pending_frame() && !app.accepts_tap_during_refresh(library_back));
         assert(app.prepare_frame());
         app.complete_frame(true);
         driver.input_during_refresh(Input::TouchCenter, true, 68, 1140);
         driver.input_during_refresh(Input::K3);
         assert(!app.pending_frame() && app.view() == View::Tools);
-        assert(!app.is_tools_library_tap({55, 45, 65, 104}));
-        assert(app.is_tools_library_tap(library_back));
+        assert(!app.accepts_tap_during_refresh({55, 45, 65, 104}));
+        assert(app.accepts_tap_during_refresh(library_back));
         const auto saved = *app.saved_record();
         driver.tap(60, 50);
-        assert(app.view() == View::Library && !app.is_tools_library_tap(library_back));
+        assert(app.view() == View::Library && !app.accepts_tap_during_refresh(library_back));
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
         driver.present();
         assert(*app.saved_record() == saved);
@@ -501,7 +504,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.complete_content();
         auto upload = app.take_network_request();
         assert(upload && upload->request.method == "PUT");
-        app.complete_network(upload->id, 200, "{}", ""); driver.present();
+        driver.confirm_upload(*upload);
         assert(*app.saved_record() == saved && read(progress_path) == progress_bytes);
     }
     {
@@ -646,7 +649,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.complete_content();
         auto upload = app.take_network_request();
         assert(upload && upload->request.method == "PUT" && *app.saved_record() == saved);
-        app.complete_network(upload->id, 200, "{}", ""); driver.present();
+        driver.confirm_upload(*upload);
         assert(*app.saved_record() == saved);
     }
     {
@@ -716,7 +719,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.tap(60, 50); assert(!app.pending_frame() && app.view() == View::NetworkClosing);
         if (settings_existed) write(settings, original_settings); else fs::remove(settings);
         app.complete_network(upload->id, 200, "{}", ""); driver.present();
-        assert(app.view() == View::Sync && *app.saved_record() == sync_saved);
+        assert(app.view() == View::Sync && !app.take_network_request() && *app.saved_record() == sync_saved);
         driver.close(); driver.present();
         driver.sync_view(); const auto recheck = driver.check_remote();
         app.complete_network(recheck.id, 401, "{}", ""); driver.present(); driver.refresh();
@@ -727,7 +730,7 @@ void card_sync_and_mapping(const Context& ctx) {
         app.complete_network(retry.id, 200, "{}", ""); driver.present();
         driver.tap(180, 1164); driver.present(); driver.tap(500, 1120); driver.present();
         upload = app.take_network_request(); assert(upload && upload->request.method == "PUT");
-        app.complete_network(upload->id, 200, "{}", ""); driver.present(); driver.refresh();
+        driver.confirm_upload(*upload); driver.refresh();
         assert(*app.saved_record() == sync_saved);
     }
     {
@@ -1242,8 +1245,8 @@ void card_cache_and_images(const Context& ctx) {
         assert(cached.text.empty() && read(old_cache) == old_data);
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2));
         assert(cached.text == original.text && read(cache) == data);
-        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v5\n";
-        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v6\n";
+        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v6\n";
+        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v7\n";
         PageIndices page_indices(doc.spine().size());
         std::vector<bool> pages_counted(doc.spine().size(), true);
         for (auto& pages : page_indices) pages = {{0}};

@@ -1378,9 +1378,8 @@ std::string cover_failure_payload(const std::string& identity, ContentFailureKin
     return std::string("NEG3\n") + (kind == ContentFailureKind::NoCover ? "N\n" :
         kind == ContentFailureKind::MissingResource ? "M\n" : "I\n") + identity;
 }
-ContentFailureKind cached_cover_failure(std::string_view payload, const std::string& identity) {
-    if (identity.size() != 64 || payload.size() != kCoverFailureBytes ||
-        payload[6] != '\n' || payload.substr(7) != identity)
+static ContentFailureKind cover_failure_kind(std::string_view payload) {
+    if (payload.size() != kCoverFailureBytes || payload[6] != '\n')
         return ContentFailureKind::None;
     const auto version = payload.substr(0, 5);
     if (version != "NEG2\n" && version != "NEG3\n") return ContentFailureKind::None;
@@ -1388,6 +1387,55 @@ ContentFailureKind cached_cover_failure(std::string_view payload, const std::str
     if (payload[5] == 'N') return ContentFailureKind::NoCover;
     if (payload[5] == 'I' && version == "NEG3\n") return ContentFailureKind::InvalidFormat;
     return ContentFailureKind::None;
+}
+
+ContentFailureKind cached_cover_failure(std::string_view payload, const std::string& identity) {
+    return payload.size() == kCoverFailureBytes && identity.size() == 64 && payload.substr(7) == identity
+        ? cover_failure_kind(payload) : ContentFailureKind::None;
+}
+
+static bool cacheable_cover_error(ContentFailureKind failure) {
+    return failure == ContentFailureKind::MissingResource || failure == ContentFailureKind::InvalidFormat;
+}
+
+static ContentFailureKind verified_cached_cover_error(std::string_view payload, const std::string& path,
+                                                      std::string& identity, const std::function<bool()>& stop) {
+    if (!cacheable_cover_error(cover_failure_kind(payload))) return ContentFailureKind::None;
+    identity = sha256_file(path, stop);
+    if (identity.empty()) return ContentFailureKind::IoError;
+    return cached_cover_failure(payload, identity);
+}
+
+static bool load_cover_image(const std::string& path, graphics::Canvas& canvas, bool crop,
+                            ContentFailureKind& failure, std::string& error, const std::function<bool()>& stop) {
+    std::vector<std::uint8_t> encoded;
+    return EpubDocument::read_cover(path, encoded, error, stop, &failure) &&
+           graphics::render_image(canvas, encoded, 0, 0, canvas.width(), canvas.height(), error, crop, stop, &failure);
+}
+
+static bool confirm_cover_error(const std::string& path, graphics::Canvas& canvas, bool crop,
+                               ContentFailureKind& failure, std::string& error, std::string& identity,
+                               const std::function<bool()>& stop) {
+    const auto failed = [&](ContentFailureKind kind, const char* detail) {
+        failure = kind;
+        error = detail;
+        return false;
+    };
+    if (identity.empty()) {
+        identity = sha256_file(path, stop);
+        if (stop()) return false;
+        if (identity.empty()) return failed(ContentFailureKind::IoError, "Cannot verify book for cover");
+        const auto observed = failure;
+        const bool loaded = load_cover_image(path, canvas, crop, failure, error, stop);
+        if (stop()) return false;
+        if (content_failure_is_retryable(failure)) return false;
+        if (loaded || failure != observed) return failed(ContentFailureKind::SourceChanged, "Cover source changed");
+    }
+    const auto current_identity = sha256_file(path, stop);
+    if (stop()) return false;
+    if (current_identity.empty()) return failed(ContentFailureKind::IoError, "Cannot verify book for cover");
+    if (current_identity != identity) return failed(ContentFailureKind::SourceChanged, "Cover source changed");
+    return true;
 }
 
 void ContentJob::prepare_cover() {
@@ -1409,10 +1457,13 @@ void ContentJob::prepare_cover() {
                 std::array<char, kCoverFailureBytes> payload;
                 if (reader->read(payload.data(), payload.size())) {
                     reader.reset();
-                    identity = sha256_file(request.path, stop);
+                    result.failure_kind = verified_cached_cover_error({payload.data(), payload.size()}, request.path, identity, stop);
                     if (stop()) return;
-                    result.failure_kind = cached_cover_failure({payload.data(), payload.size()}, identity);
                     if (content_failure_is_permanent(result.failure_kind)) { result.cache_finished = true; return; }
+                    if (result.failure_kind == ContentFailureKind::IoError) {
+                        if (request.kind == Kind::SleepCover) result.error = "Cannot verify cached cover";
+                        return;
+                    }
                 }
             }
             if (reader && reader->size() == header.size() + count) {
@@ -1448,36 +1499,25 @@ void ContentJob::prepare_cover() {
         return;
     }
 #endif
-    if (identity.empty()) identity = sha256_file(request.path, stop);
-    if (stop()) return;
-    if (identity.empty()) { result.failure_kind = ContentFailureKind::IoError; result.error = "Cannot read cover source"; return; }
-    std::vector<std::uint8_t> encoded;
     std::string error;
     auto image = std::make_unique<graphics::Canvas>(width, height);
-    const bool read = EpubDocument::read_cover(request.path, encoded, error, stop, &result.failure_kind);
-    const bool loaded = read && graphics::render_image(*image, encoded, 0, 0, width, height, error, request.cover_crop, stop, &result.failure_kind);
+    const bool loaded = load_cover_image(request.path, *image, request.cover_crop, result.failure_kind, error, stop);
     if (stop()) return;
-    if (!loaded && request.kind == Kind::SleepCover && result.failure_kind != ContentFailureKind::NoCover)
-        result.error = error;
-    std::vector<std::uint8_t>().swap(encoded);
     if (loaded) {
         std::string bytes = request.cache_header;
         bytes.append(reinterpret_cast<const char*>(image->data()), image->pixels().size());
         result.cache_finished = store.save_cache(request.cache_name, bytes) == StoreStatus::Ok;
         result.image = std::move(image);
-    } else if (content_failure_is_permanent(result.failure_kind)) {
-        const auto current_identity = sha256_file(request.path, stop);
-        if (stop()) return;
-        if (current_identity != identity) {
-            const bool unreadable = current_identity.empty();
-            result.failure_kind = unreadable ? ContentFailureKind::IoError : ContentFailureKind::SourceChanged;
-            if (request.kind == Kind::SleepCover)
-                result.error = unreadable ? "Cannot verify cover source" : "Cover source changed";
-            return;
-        }
-        result.cache_finished = store.save_cache(request.cache_name,
-            request.cache_header + cover_failure_payload(identity, result.failure_kind)) == StoreStatus::Ok;
+        return;
     }
+    if (result.failure_kind == ContentFailureKind::NoCover) {
+        if (!identity.empty()) store.save_cache(request.cache_name, request.cache_header + cover_failure_payload(identity, result.failure_kind));
+        return;
+    }
+    if (cacheable_cover_error(result.failure_kind) &&
+        confirm_cover_error(request.path, *image, request.cover_crop, result.failure_kind, error, identity, stop))
+        result.cache_finished = store.save_cache(request.cache_name, request.cache_header + cover_failure_payload(identity, result.failure_kind)) == StoreStatus::Ok;
+    if (!stop() && request.kind == Kind::SleepCover) result.error = std::move(error);
 }
 void ContentJob::open_book() {
     const StageTimer timer{"book_open_worker", 0};
@@ -1765,15 +1805,14 @@ void ContentJob::library_covers() {
         const auto& cached = pending.cache;
         const auto path = request.root + "/" + request.covers[pending.index].path;
         std::string identity;
-        if (!pending.negative_payload.empty()) {
-            identity = sha256_file(path, stop);
-            if (stop()) return;
-            if (identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot verify cached cover"); continue; }
-            const auto failure = cached_cover_failure(pending.negative_payload, identity);
-            if (content_failure_is_permanent(failure)) {
-                record_failure(failure, failure == ContentFailureKind::NoCover ? "" : "Cached cover read failure");
-                details.cover.emplace(); continue;
-            }
+        const auto cached_failure = verified_cached_cover_error(pending.negative_payload, path, identity, stop);
+        if (stop()) return;
+        if (cached_failure == ContentFailureKind::IoError) {
+            record_failure(cached_failure, "Cannot verify cached cover"); continue;
+        }
+        if (cacheable_cover_error(cached_failure)) {
+            record_failure(cached_failure, "Cached cover read failure");
+            details.cover.emplace(); continue;
         }
 #ifdef ESP_PLATFORM
         if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 2 * cached.bytes + 768U * 1024 ||
@@ -1781,18 +1820,11 @@ void ContentJob::library_covers() {
             record_failure(ContentFailureKind::OutOfMemory); continue;
         }
 #endif
-        if (identity.empty()) identity = sha256_file(path, stop);
-        if (stop()) return;
-        if (identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot read book for cover"); continue; }
         graphics::Canvas thumbnail(kLibraryCoverWidth, kLibraryCoverHeight);
-        std::vector<std::uint8_t> encoded;
         std::string error;
         ContentFailureKind failure_kind;
-        const bool read = EpubDocument::read_cover(path, encoded, error, stop, &failure_kind);
-        const bool loaded = read &&
-            graphics::render_image(thumbnail, encoded, 0, 0, kLibraryCoverWidth, kLibraryCoverHeight, error, true, stop, &failure_kind);
+        const bool loaded = load_cover_image(path, thumbnail, true, failure_kind, error, stop);
         if (stop()) return;
-        if (!loaded && failure_kind != ContentFailureKind::NoCover) record_failure(failure_kind, std::move(error));
         struct stat info{};
         if (stat(path.c_str(), &info) != 0) {
             record_failure(ContentFailureKind::IoError, "Cannot stat book for cover"); continue;
@@ -1800,24 +1832,24 @@ void ContentJob::library_covers() {
         if (info.st_size != pending.source_size || info.st_mtime != pending.source_modified) {
             record_failure(ContentFailureKind::SourceChanged); continue;
         }
-        if (!loaded && !content_failure_is_permanent(failure_kind)) continue;
-        if (!loaded) {
-            const auto current_identity = sha256_file(path, stop);
-            if (stop()) return;
-            if (current_identity.empty()) { record_failure(ContentFailureKind::IoError, "Cannot verify book for cover"); continue; }
-            if (current_identity != identity) { record_failure(ContentFailureKind::SourceChanged); continue; }
-            if (failure_kind == ContentFailureKind::NoCover) record_failure(failure_kind);
-        }
-        auto& pixels = details.cover.emplace();
-        if (loaded) pixels = thumbnail.pixels();
-        std::vector<std::uint8_t>().swap(encoded);
         if (loaded) {
+            auto& pixels = details.cover.emplace(thumbnail.pixels());
             store.save_cache(cached.name, cached.header, {},
                              {reinterpret_cast<const char*>(pixels.data()), pixels.size()});
             if (std::all_of(pixels.begin(), pixels.end(), [](auto byte) { return byte == 0xff; }))
                 std::vector<std::uint8_t>().swap(pixels);
+        } else if (failure_kind == ContentFailureKind::NoCover) {
+            record_failure(failure_kind);
+            details.cover.emplace();
+            if (!identity.empty()) store.save_cache(cached.name, cover_failure_payload(identity, failure_kind), cached.header);
         } else {
-            store.save_cache(cached.name, cover_failure_payload(identity, failure_kind), cached.header);
+            if (cacheable_cover_error(failure_kind) &&
+                confirm_cover_error(path, thumbnail, true, failure_kind, error, identity, stop)) {
+                details.cover.emplace();
+                store.save_cache(cached.name, cover_failure_payload(identity, failure_kind), cached.header);
+            }
+            if (stop()) return;
+            record_failure(failure_kind, std::move(error));
         }
     }
 }

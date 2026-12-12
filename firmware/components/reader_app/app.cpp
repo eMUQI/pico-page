@@ -201,7 +201,17 @@ void ReaderApp::complete_update(std::uint64_t id, UpdateFailure failure, int sta
     impl_->update_complete(id, failure, status, body, detail, link, ssid);
 }
 bool ReaderApp::update_busy() const { return impl_->update_waiting(); }
-void ReaderApp::record_install() {
+void ReaderApp::complete_install_activation(bool success) {
+    if (!success) {
+        impl_->power_selected = PowerAction::None;
+        impl_->update_ready = false;
+        impl_->update_notice.clear();
+        impl_->update_failure = UpdateFailure::Activation;
+        impl_->update_page = Impl::UpdatePage::Failed;
+        impl_->draw_update();
+        impl_->overlay(true);
+        return;
+    }
     impl_->update_state.pending_from = impl_->running_version;
     impl_->update_state.pending_to = impl_->update_to;
     impl_->save_update_state();
@@ -231,12 +241,17 @@ bool ReaderApp::can_drag_selection_at(int x, int y) const {
         return (hit.id == DictionaryStart || hit.id == DictionaryEnd) && hit.contains(x, y);
     });
 }
-bool ReaderApp::is_tools_library_tap(const AppInput::TouchBounds& bounds) const {
-    return impl_->view == View::Tools && !impl_->pending &&
-        std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
-            return hit.id == Library && hit.contains(bounds.min_x, bounds.min_y) &&
-                hit.contains(bounds.max_x, bounds.max_y);
-        });
+bool ReaderApp::accepts_queued_page_turn(const AppInput& input) const {
+    return impl_->queued_page_turn(input) != Action::None;
+}
+bool ReaderApp::accepts_tap_during_refresh(const AppInput::TouchBounds& bounds) const {
+    if (impl_->pending || (impl_->view != View::Tools && impl_->view != View::WifiSettings)) return false;
+    return std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
+        const bool allowed = impl_->view == View::Tools ? hit.id == Library :
+            hit.id == WifiJoinDone ||
+                (hit.id == WifiConnect && impl_->presented_wifi_action != Impl::PresentedWifiAction::ReplacedDisconnect);
+        return allowed && hit.contains(bounds.min_x, bounds.min_y) && hit.contains(bounds.max_x, bounds.max_y);
+    });
 }
 const graphics::Canvas &ReaderApp::canvas() const {
     return impl_->canvas;
@@ -256,7 +271,7 @@ bool ReaderApp::prepare_frame() {
     const bool background = paused(impl_->counting_job);
     return foreground && background;
 }
-void ReaderApp::complete_frame(bool success) {
+void ReaderApp::complete_frame(bool success, bool full_clean) {
     if (!impl_->pending)
         return;
     const auto frame = *impl_->pending;
@@ -269,6 +284,13 @@ void ReaderApp::complete_frame(bool success) {
         impl_->custom_rotation_name.clear();
     }
     if (success) {
+        const bool wifi_settings = impl_->view == View::WifiSettings;
+        const bool shows_disconnect = wifi_settings &&
+            std::any_of(impl_->hits.begin(), impl_->hits.end(), [](const auto& hit) { return hit.id == WifiDisconnect; });
+        if (shows_disconnect) impl_->presented_wifi_action = Impl::PresentedWifiAction::Disconnect;
+        else if (wifi_settings && impl_->presented_wifi_action == Impl::PresentedWifiAction::Disconnect)
+            impl_->presented_wifi_action = Impl::PresentedWifiAction::ReplacedDisconnect;
+        else impl_->presented_wifi_action = Impl::PresentedWifiAction::Other;
         if (impl_->statistics_collector.pending_count())
             impl_->statistics_commit_after_ms = impl_->statistics_milliseconds() + background_idle_ms;
         if (impl_->view == View::Reading && !impl_->image_viewing && impl_->body_images_pending && !impl_->inline_image_pending) {
@@ -276,7 +298,7 @@ void ReaderApp::complete_frame(bool success) {
                 ? std::chrono::milliseconds(0) : inline_image_delay;
             impl_->inline_image_after = std::chrono::steady_clock::now() + delay;
         }
-        if (frame.refresh == RefreshIntent::FullClean)
+        if (full_clean || frame.refresh == RefreshIntent::FullClean)
             impl_->body_updates = 0;
         else if (frame.purpose == FramePurpose::Body)
             ++impl_->body_updates;
@@ -394,7 +416,7 @@ bool ReaderApp::prepare_usb_transfer(std::string* problem) {
     invalidate_identity_cache();
     if (!impl_->persist()) return refuse(impl_->tr("阅读位置没有保存，没有进入 USB 传输。请稍后重试。"));
     if (!impl_->flush_statistics_for_handoff()) return refuse(impl_->tr("正在结束后台任务，请稍后重试。"));
-    save_clock_sync();
+    save_clock_sync(ClockSave::BeforeHandoff);
     impl_->cancel_sync();
     impl_->save_pages();
     if (!impl_->ui.open_fallback()) return refuse(impl_->tr("准备失败，请稍后重试。"));
@@ -441,16 +463,21 @@ void ReaderApp::record_clock_sync(std::int64_t utc_seconds) {
     if (!clock_time::valid(utc_seconds)) return;
     impl_->last_clock_sync_at = utc_seconds;
     impl_->pending_clock_sync_at = utc_seconds;
+    impl_->clock_sync_retry_at = {};
 }
-void ReaderApp::save_clock_sync() {
-    if (!impl_->pending_clock_sync_at || !impl_->card_available || impl_->usb_prepared || impl_->portal_live ||
+void ReaderApp::save_clock_sync(ClockSave when, std::chrono::steady_clock::time_point now) {
+    if (!impl_->pending_clock_sync_at || (when == ClockSave::Idle && now < impl_->clock_sync_retry_at) ||
+        !impl_->card_available || impl_->usb_prepared || impl_->portal_live ||
         impl_->display.busy() || impl_->save_job || impl_->bookmark_job || impl_->foreground_job ||
         impl_->counting_job || impl_->cover_job) return;
-    const auto utc_seconds = std::exchange(impl_->pending_clock_sync_at, 0);
-    [[maybe_unused]] const auto status = impl_->store.save_clock_sync(utc_seconds);
+    const auto status = impl_->store.save_clock_sync(impl_->pending_clock_sync_at);
+    if (status == StoreStatus::Ok) {
+        impl_->pending_clock_sync_at = 0;
+        return;
+    }
+    impl_->clock_sync_retry_at = now + std::chrono::seconds(30);
 #ifdef ESP_PLATFORM
-    if (status != StoreStatus::Ok)
-        ESP_LOGW("reader_app", "Last clock sync not saved (store status %d)", static_cast<int>(status));
+    ESP_LOGW("reader_app", "Last clock sync not saved (store status %d)", static_cast<int>(status));
 #endif
 }
 void ReaderApp::stop_wifi(bool for_sleep) {
@@ -847,7 +874,6 @@ bool ReaderApp::prepare_sleep() {
     impl_->sync_return = impl_->confirmed_sync_return;
     if (!impl_->persist()) return false;
     if (impl_->has_book() && !impl_->session.visible_record()) return false;
-    save_clock_sync();
     if (!impl_->statistics_sleep_flushed) {
         if (!impl_->flush_statistics_for_handoff()) return false;
         impl_->statistics_sleep_flushed = true;
@@ -887,6 +913,7 @@ bool ReaderApp::prepare_sleep() {
     impl_->release_author_fonts();
     impl_->draw_sleep(sync_state);
     if (impl_->view != View::Sleeping) return false;
+    save_clock_sync(ClockSave::BeforeHandoff);
     impl_->reset_contents_jump();
     impl_->overlay(true);
     return true;
@@ -997,7 +1024,8 @@ bool ReaderApp::background_due() const {
 #if !defined(ESP_PLATFORM) || defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
 const char *ReaderApp::sync_state() const {
     static constexpr const char *names[] = {"unchecked", "no-record", "same", "different", "unmapped", "uploaded",
-                                            "uncertain", "unauthorized", "failed", "link-failed", "config-changed"};
+                                            "uncertain", "unauthorized", "failed", "link-failed", "config-changed",
+                                            "uploading", "confirming", "comparing", "missing-upload"};
     return names[static_cast<unsigned>(impl_->sync_state)];
 }
 int ReaderApp::sync_order() const { return impl_->sync_state == Impl::SyncState::Different ? impl_->further() : 0; }

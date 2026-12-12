@@ -183,6 +183,7 @@ void encode(Writer& w, const EpubDocument& doc, const Chapter& c, bool original,
         if (original) { w.word(i.width); w.word(i.height); } }
     w.word(static_cast<std::uint32_t>(c.warnings.size()));
     for (const auto& warning : c.warnings) { if (stop && stop()) return; w.str(warning); }
+    if (c.part) w.word(c.preceding_toc_entry ? *c.preceding_toc_entry + 1 : 0);
 }
 ContentCacheEntry prepare(const EpubDocument& doc, std::size_t index, const Chapter& c,
                           const std::function<bool()>& stop, bool original = false) {
@@ -292,6 +293,10 @@ bool decode(std::string_view bytes, const std::string& book_id, const std::strin
     if (!r.okay || !room(n * sizeof(std::string))) return false;
     v.warnings.reserve(n);
     for (std::uint32_t j = 0; j < n; ++j) v.warnings.push_back(r.str());
+    if (v.part) {
+        const auto entry = r.bounded(kMaxEpubTocEntries);
+        if (entry) v.preceding_toc_entry = entry - 1;
+    }
     if (!r.okay || r.at != bytes.size() || v.text.empty() || (stop && stop())) return false;
     c = std::move(v);
     return true;

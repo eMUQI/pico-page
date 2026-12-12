@@ -32,6 +32,7 @@ constexpr std::uint64_t import_limit = 64 * 1024 * 1024;
 constexpr std::uint64_t lock_screen_limit = 2 * 1024 * 1024;
 constexpr char clock_sync_path[] = "PicoPage/data/last-clock-sync.txt";
 constexpr std::size_t clock_sync_limit = 64;
+using store_internal::sync_directory;
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 
 std::int64_t parse_clock_sync(std::string_view bytes) {
@@ -57,19 +58,6 @@ int open_no_follow(const std::string& path, int flags) {
     flags |= O_NOFOLLOW;
 #endif
     return open(path.c_str(), flags, 0600);
-}
-
-bool sync_directory(const std::string& directory) {
-#ifdef ESP_PLATFORM
-    // ESP-IDF FAT VFS does not expose directory descriptors for fsync.
-    (void)directory;
-    return true;
-#else
-    const int fd = open_no_follow(directory, O_RDONLY);
-    if (fd < 0) return false;
-    const bool synced = fsync(fd) == 0;
-    return close(fd) == 0 && synced;
-#endif
 }
 
 bool text_value(const std::string& value, std::size_t maximum = 2048) {
@@ -605,6 +593,19 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
 }
 
 namespace store_internal {
+bool sync_directory(const std::string& directory) {
+#ifdef ESP_PLATFORM
+    // ESP-IDF FAT VFS does not expose directory descriptors for fsync.
+    (void)directory;
+    return true;
+#else
+    const int fd = open_no_follow(directory, O_RDONLY);
+    if (fd < 0) return false;
+    const bool synced = fsync(fd) == 0;
+    return close(fd) == 0 && synced;
+#endif
+}
+
 bool relative_path(const std::string& path) {
     if (!text_value(path, 1024) || path.front() == '/' ||
         path.find('\\') != std::string::npos || path.find('\0') != std::string::npos) return false;

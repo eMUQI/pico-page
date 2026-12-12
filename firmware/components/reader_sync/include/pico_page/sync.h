@@ -76,9 +76,9 @@ struct RemoteResult {
     std::string device_id;
     std::string error;
 };
-RemoteResult parse_remote(int http_status, const std::string& body);
-/** A 202 response is accepted for processing, but is not a confirmed write. */
-bool upload_confirmed(int http_status, std::string& error);
+RemoteResult parse_remote(int http_status, const std::string& body, const std::string& partial_md5);
+/** Pass 0 when the HTTP status of an attempted PUT is unavailable. */
+bool should_read_back_upload(int http_status);
 
 /**
  * Error of to_xpointer and from_xpointer for a chapter part outside the verified plain XHTML

@@ -23,15 +23,19 @@ dom_version = 20260812
 - `dom_version` 必须与目标 KOReader 对该书采用的 DOM 版本一致，目前只验证了 20240114 和 20260812；按文件名匹配文档的模式不在范围内。文档身份使用原 EPUB 的部分 MD5。
 - 配置上限 8 KiB；解析失败保留原文件，不写默认值，也不输出含密钥的错误行。
 
-组件只生成请求和候选位置，不改变 session、正文或存储。应用把请求绑定到书籍、会话／排版代次、账户范围和发送时已保存的记录，丢弃旧结果。远端位置经用户确认后才交给正文呈现，呈现并保存成功后才成为本地记录。上传只接受已保存位置，`HttpRequest.uploaded_record` 保存发送时的精确版本。只有手动检查和明确确认的上传路径，没有休眠自动上传或后台 outbox；「留在这里」结束候选处置，之后不能静默覆盖远端。
+组件只生成请求和候选位置，不改变 session、正文或存储。应用把请求绑定到书籍、会话／排版代次、账户范围和发送时已保存的记录，丢弃旧结果。远端位置经用户确认后才交给正文呈现，呈现并保存成功后才成为本地记录。上传只接受已保存位置，`HttpRequest.uploaded_record` 保存发送时的精确版本。用户发起查询，确认上传后设备自动读回，没有休眠自动上传或后台 outbox；「留在这里」结束候选处置，之后不能静默覆盖远端。
 
-CrossPoint 托管服务收到低于现有百分比的上传时，会返回 200 并保留较高的位置（见其[服务端回归用例](https://github.com/crosspoint-reader/crosspoint-sync/blob/452322dd19bd8b9609a807748676a8198d383b6d/test/kosync.compat.test.ts#L181-L211)）；确认回退后的位置是否生效须重新检查远端。
+CrossPoint 托管服务收到低于现有百分比的上传时，会返回 200 并保留较高的位置（见其[服务端回归用例](https://github.com/crosspoint-reader/crosspoint-sync/blob/452322dd19bd8b9609a807748676a8198d383b6d/test/kosync.compat.test.ts#L181-L211)）。设备以读回的位置判断同步结果。
 
 ## 协议
 
 依据固定 KOReader commit `2ce49e115fc1bcc47b473078c549e59b3922105b` 的 [`KOSyncClient.lua`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/KOSyncClient.lua) 和 [`api.json`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/api.json) 独立实现 GET `/syncs/progress/<partial_md5>` 与 PUT `/syncs/progress`；请求头为 `accept: application/vnd.koreader.v1+json`、`x-auth-user`、`x-auth-key`；PUT 正文包含 document、progress、percentage、device、device_id。
 
-percentage 只作为展示数据，不参与位置查找、冲突判定或前后比较，各客户端的算法不同。映射成功后面板显示按本机方法重算的百分比，只有无法映射时才显示服务器记录的值。响应上限 32 KiB，拒绝重复字段、无效 JSON、NUL、无效位置和范围外百分比。200 空对象表示尚无记录；401／403 表示鉴权失败；其他错误保留本地记录。上传只把 200 当作发送版本的确认；202、取消已发请求和连接中断都不能保证远端未变化，再次上传前须重新读取。服务端没有条件写入，确认与实际写入之间存在竞争窗口。
+percentage 只作为展示数据，不参与位置查找、冲突判定或前后比较，各客户端的算法不同。映射成功后面板显示按本机方法重算的百分比，只有无法映射时才显示服务器记录的值。响应上限 32 KiB，拒绝重复字段、无效 JSON、NUL、无效位置和范围外百分比。200 空对象表示尚无记录。401 或 403 表示鉴权失败。其他错误保留本地记录。回包如含 `document`，必须与查询的部分 MD5 一致。
+
+上传返回 2xx、408、5xx 或未取得 HTTP 状态时，应用自动发起一次 GET。发送前的联网、校时或任务启动失败、明确拒绝或用户取消时不发起自动查询。确认期间复用仍有效的无线会话，连接已释放时重新连接。读回失败时「重试」只发起 GET，不重发 PUT。取消不能撤销已发出的上传。服务端没有条件写入，确认与实际写入之间存在竞争窗口。
+
+确认只适用于同一本书、同一账户下发送时的已保存版本。应用保留本次上传的 XPointer（最多 4,096 字节）。读回相同指针时直接确认；写法不同时复用下载映射，按原文锚点比较。位置一致且本机保存版本未变时显示「已同步」。云端保留其他位置时显示两端位置，无记录或无法换算时说明原因，均不自动跳转或覆盖。查询其他书籍不会清除本书的上传状态。
 
 ## 精确映射与明确拒绝
 

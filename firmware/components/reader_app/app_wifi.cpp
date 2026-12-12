@@ -158,7 +158,7 @@ void ReaderApp::Impl::draw_wifi() {
             wrapped(tr("还没有设置 KOReader 同步。"), 36, 336, 612, 24, true, 3);
             button(SyncSettings, tr("设置 KOReader 同步"), 24, 880, 636, 96);
         }
-        button(WifiJoinDone, tr("完成"), 24, 1000, 636, 96, true);
+        button(WifiJoinDone, tr("完成"), 24, 1104, 636, 88, true);
         break;
     }
 }

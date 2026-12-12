@@ -118,6 +118,7 @@ struct Driver {
     void portal(PortalStatus status);
     void sync_view_at(int line);
     NetworkOperation check_remote_at(int line);
+    void confirm_upload(const NetworkOperation& upload);
     void typography();
 };
 

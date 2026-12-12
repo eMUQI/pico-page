@@ -195,7 +195,7 @@ void ReaderApp::Impl::draw_sleep(const std::string &sync_state) {
                 text(body, toc[chapter_entry].label, 364, top + 24, 22, 284, 15);
             text(pages_complete ? position : trf("已读 {percent}", {{"percent", position}}),
                  364, top + 72, 22, 284, 15);
-            if (sync_state == tr("已上传")) text(tr("已同步到云端"), 364, top_for_middle(ui, 22, top + 126), 22, 284, 15);
+            if (sync_state == tr("已同步")) text(tr("已同步到云端"), 364, top_for_middle(ui, 22, top + 126), 22, 284, 15);
         }
     } else {
         text(resume_hint, 36, top + 72, 22, 290, 15);

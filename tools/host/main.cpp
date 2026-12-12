@@ -157,6 +157,7 @@ struct Host {
                       << (frame.refresh == RefreshIntent::FullClean ? "full" : "content")
                       << " view=" << static_cast<int>(app.view())
                       << " saved=" << (app.saved_record() ? app.saved_record()->local_revision : 0)
+                      << " purpose=" << static_cast<int>(frame.purpose)
                       << "\n";
             if (!okay)
                 return false;
@@ -270,8 +271,12 @@ struct Host {
             return true;
         if (command == "k1")
             return scripted_gesture(Input::K1);
-        if (command == "k2")
-            return scripted_gesture(Input::K2);
+        if (command == "k2") {
+            const auto before = frames;
+            const bool okay = scripted_gesture(Input::K2);
+            std::cout << "key k2 before=" << before << " after=" << frames << "\n";
+            return okay;
+        }
         if (command == "k3")
             return scripted_gesture(Input::K3);
         if (command == "tap" || command == "hold") {
