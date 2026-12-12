@@ -249,11 +249,15 @@ void run_stream_and_count_checks(const Context& ctx) {
         driver.key(Input::K3); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor.resource != saved->anchor.resource);
         driver.key(Input::K1); driver.present(); driver.complete_content();
+        host_work::reset();
+        host_work::enabled = true;
         while (!app.cache_usage().next_chapter) {
-            app.background_step(); app.poll_background();
+            app.reading_prefetch_step(); app.poll_background();
             assert(!app.pending_frame() && std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        host_work::enabled = false;
+        assert(host_work::counters[0][host_work::SourceBytes] == 0);
         fs::copy_file(fixtures / "long-chapter.epub", root / "Books/other.epub");
         opened(app, "Books/other.epub"); driver.present();
         assert(!app.cache_usage().next_chapter && app.saved_record()->book_id != saved->book_id);

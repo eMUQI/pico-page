@@ -33,6 +33,11 @@ void ReaderApp::Impl::prepare_chapter() {
     request.root = root; request.path = root + "/" + book_path; request.identity = document.metadata();
     request.book_index = verified_reader_index();
     request.chapter = index; request.part = part; request.chapter_resource = document.spine()[index].resource;
+    if (recent_chapter_cache && content_cache_matches(*recent_chapter_cache, request.identity.book_id, index, part,
+                                                      request.layout.original_epub)) {
+        request.content_cache = recent_chapter_cache;
+        request.content_cache_write_needed = recent_cache_write_needed;
+    }
     request.generation = foreground_generation;
     if (has_original_next_part()) request.chapter_session = std::make_shared<ChapterSession>();
     else {
