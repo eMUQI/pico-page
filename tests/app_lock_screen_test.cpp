@@ -4,6 +4,54 @@ namespace pico_page::app_test {
 
 namespace {
 
+static void lock_screen_toc_continuation_test(const fs::path& root, const fs::path& fixtures) {
+    constexpr auto book = "Books/split.epub";
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "toc-continuation.epub", root / book);
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[power]\nsleep_screen='cover'\n");
+    use_unified_footer_layout(root);
+
+    const auto sleep_title = [&] {
+        ReaderApp app(root.string(), "toc-sleep", true, true);
+        Driver driver{app};
+        assert(app.initialize());
+        driver.present();
+        opened(app, book);
+        driver.present();
+        driver.complete_content();
+        assert(sleep_frame(app) && app.view() == View::Sleeping);
+        driver.present();
+        const auto& canvas = app.canvas();
+        std::vector<std::uint8_t> pixels;
+        for (int y = 1060; y < 1106; ++y)
+            for (int x = 360; x < 652; ++x) pixels.push_back(canvas.pixel(x, y));
+        return pixels;
+    };
+    const auto first_title = sleep_title();
+    assert(std::any_of(first_title.begin(), first_title.end(), [](auto pixel) { return pixel == 15; }));
+    EpubDocument document;
+    std::string error;
+    assert(document.open((root / book).string(), error));
+    Chapter part;
+    assert(document.load_chapter(0, part, error, ChapterLoad::Reading, 1));
+    std::uint32_t offset = 0;
+    Anchor start;
+    assert(part.anchor_at(0, start) && !part.fragment_offset("child", offset));
+    const FileStore store(root.string());
+    assert(store.save_progress(book, {document.metadata().book_id, "epub-native-v1", "fixture", 1, start}).status == StoreStatus::Ok);
+    assert(store.clear_cache() == StoreStatus::Ok);
+    assert(sleep_title() == first_title);
+
+    ContentCacheEntry cached;
+    assert(load_content(store, document, 0, part, error, ChapterLoad::Reading, 1, {}, &cached));
+    assert(save_content_cache(store, cached));
+    assert(sleep_title() == first_title);
+
+    const auto without_context = cached.bytes.substr(0, cached.bytes.size() - 36);
+    assert(store.save_cache(cached.name, without_context + md5_hex(without_context)) == StoreStatus::Ok);
+    assert(sleep_title() == first_title);
+}
+
 static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
     std::vector<std::uint8_t> encoded;
     std::string detail;
@@ -801,6 +849,7 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
 }
 
 void run_app_lock_screen_suite(const Context& ctx) {
+    lock_screen_toc_continuation_test(ctx.card / "TocContinuation", ctx.fixtures);
     lock_screen_test(ctx.card / "CustomLocks", ctx.fixtures);
 }
 

@@ -15,13 +15,14 @@ void run_app_covers_suite(const Context& ctx) {
             ReaderApp app(home.string()); Driver driver{app};
             assert(app.initialize()); driver.present();
         }
-        const auto covers = home / "PicoPage/cache/covers";
-        const auto cache = fs::directory_iterator(covers)->path();
-        constexpr std::size_t thumbnail_bytes = 92 * 250;
+        struct stat info{};
+        assert(stat((home / "Books/book.epub").c_str(), &info) == 0);
+        const auto entry = cover_entry("Books/book.epub", info, kLibraryCoverWidth, kLibraryCoverHeight, true);
+        const auto cache = home / "PicoPage/cache" / entry.name;
         const bool has_cover = std::string_view(fixture) != "valid";
-        const auto previous = read(cache);
-        const auto header_bytes = previous.size() - (has_cover ? thumbnail_bytes : kCoverFailureBytes);
-        auto obsolete = previous.substr(0, header_bytes);
+        if (has_cover) assert(read(cache).size() == entry.header.size() + entry.bytes);
+        else assert(!fs::exists(cache));
+        auto obsolete = entry.header;
         obsolete[7] = '3';
         write(cache, obsolete);
         const auto decodes = graphics::image_decode_count();
@@ -42,8 +43,10 @@ void run_app_covers_suite(const Context& ctx) {
         }
         assert(graphics::image_decode_count() == decodes + (has_cover ? 1 : 0));
         const auto recovered = read(cache);
-        assert(recovered.find("PPCOVER4\n") == 0);
-        assert(recovered.size() == header_bytes + (has_cover ? thumbnail_bytes : kCoverFailureBytes));
+        if (has_cover) {
+            assert(recovered.find(entry.header) == 0);
+            assert(recovered.size() == entry.header.size() + entry.bytes);
+        } else assert(recovered == obsolete);
         {
             use_unified_footer_layout(home);
             ReaderApp app(home.string()); Driver driver{app};

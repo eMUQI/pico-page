@@ -33,7 +33,7 @@
 
 `status`、`ls`、`screen`、`file`、`file_head` 和指标类命令是观察命令，不重置空闲计时，不影响停留保存、页数统计和休眠。网络工作、休眠请求或物理触摸未结束时，开书和导入被拒绝；有待呈现帧时输入返回 `ERROR busy`。
 
-每次真实显示提交另发 `PP 0 FRAME number=… success=… purpose=… clean=… origin=… reverse=…`。`origin` 为该帧的翻页起点分区（`top`、`middle`、`bottom`），`reverse` 表示回翻。实际扫描还取决于所选效果和清屏状态。输入命令的 `accepted` 只表示已交给应用；`FRAME success=1` 是驱动结果，不证明物理成像。
+每次真实显示提交另发 `PP 0 FRAME number=… success=… purpose=… clean=… origin=… reverse=…`。`clean=1` 表示驱动完成了全屏清刷，包括欠载后的恢复。`origin` 为翻页起点分区（`top`、`middle`、`bottom`），`reverse` 表示回翻。输入命令的 `accepted` 只表示已交给应用。`FRAME success=1` 报告驱动结果，物理成像以屏幕观察为准。
 
 **屏幕导出**：画布 684 × 1216，每行 342 字节，偶数 x 在低半字节，灰度 0 黑、15 白。先读 `status` 确认 `pending=0`、`frame_ok=1`，再按帧号分段导出并核对长度与 CRC32；帧号变化时拒绝导出。
 

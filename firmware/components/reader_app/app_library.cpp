@@ -92,6 +92,7 @@ void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
         (library_listing.status == LibraryScan::Complete || library_listing.status == LibraryScan::Limited);
     library_listing_refresh = !reuse_entries ? LibraryListingRefresh::Scan :
         returning ? LibraryListingRefresh::ReorderVisible : LibraryListingRefresh::Reorder;
+    library_reorder_retried = false;
     if (reuse_entries && library_listing.history_error && library_sort == "recent")
         message = tr("最近阅读记录无法读取，暂按书名排序");
     if (reuse_entries || (mode == LibraryScanMode::Navigate && async_content && controlled_storage && card_available)) {
@@ -172,6 +173,7 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
         const auto failure = cover_job->start_failure();
         cover_job.reset();
         if (library_listing_refresh == LibraryListingRefresh::ReorderVisible) {
+            if (!std::exchange(library_reorder_retried, true)) return true;
             library_listing_dirty = false;
             library_listing_refresh = LibraryListingRefresh::Scan;
             return true;

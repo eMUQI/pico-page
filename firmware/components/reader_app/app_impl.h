@@ -490,12 +490,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::vector<provision::NearbyWifi> wifi_nearby;
     std::string pinned_wifi_ssid, wifi_notice, wifi_choice, pending_wifi_record;
     std::int64_t last_clock_sync_at = 0, pending_clock_sync_at = 0;
+    std::chrono::steady_clock::time_point clock_sync_retry_at{};
     enum class ClockFeedback { Idle, Success, Cancelled, Failed };
     ClockFeedback clock_feedback = ClockFeedback::Idle;
     std::string clock_notice;
     bool clock_from_sync = false;
     enum class WifiPage { Home, Mode, Saved, Detail, Forget, Add, Joining, JoinFailed, Joined };
     WifiPage wifi_page = WifiPage::Home, wifi_entry_page = WifiPage::Home;
+    enum class PresentedWifiAction { Other, Disconnect, ReplacedDisconnect };
+    PresentedWifiAction presented_wifi_action = PresentedWifiAction::Other;
     bool wifi_from_sync = false, wifi_from_transfer = false, wifi_scanned = false, account_from_sync = false;
     std::size_t wifi_add_page = 0;
     provision::WifiCredentials join_draft;
@@ -566,6 +569,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     enum class LibraryListingRefresh { Scan, Reorder, ReorderVisible };
     bool library_listing_dirty = false;
     LibraryListingRefresh library_listing_refresh = LibraryListingRefresh::Scan;
+    bool library_reorder_retried = false;
     struct CoverThumbnail {
         std::string path;
         off_t size;
@@ -1775,20 +1779,21 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     std::optional<std::vector<std::uint8_t>> decode_cover(const std::string &relative, const CoverEntry &entry,
                                            int width, int height, bool crop) {
-        const auto identity = sha256_file(root + "/" + relative);
-        if (identity.empty()) return std::nullopt;
-        graphics::Canvas thumbnail(width, height);
         std::vector<std::uint8_t> encoded;
         std::string detail;
         ContentFailureKind failure_kind;
-        const bool read = EpubDocument::read_cover(root + "/" + relative, encoded, detail, {}, &failure_kind);
-        const bool loaded = read &&
-            graphics::render_image(thumbnail, encoded, 0, 0, width, height, detail, crop, {}, &failure_kind);
-        if (!loaded && !content_failure_is_permanent(failure_kind)) return std::nullopt;
-        if (!loaded && sha256_file(root + "/" + relative) != identity) return std::nullopt;
-        store.save_cache(entry.name, loaded ? entry.header + std::string(thumbnail.pixels().begin(), thumbnail.pixels().end())
-                                           : entry.header + cover_failure_payload(identity, failure_kind));
-        return loaded ? thumbnail.pixels() : std::vector<std::uint8_t>{};
+        if (!EpubDocument::read_cover(root + "/" + relative, encoded, detail, {}, &failure_kind)) {
+            if (content_failure_is_permanent(failure_kind)) return std::vector<std::uint8_t>{};
+            return std::nullopt;
+        }
+        graphics::Canvas thumbnail(width, height);
+        if (!graphics::render_image(thumbnail, encoded, 0, 0, width, height, detail, crop, {}, &failure_kind)) {
+            if (content_failure_is_permanent(failure_kind)) return std::vector<std::uint8_t>{};
+            return std::nullopt;
+        }
+        store.save_cache(entry.name, entry.header, {},
+                         {reinterpret_cast<const char*>(thumbnail.data()), thumbnail.pixels().size()});
+        return thumbnail.pixels();
     }
     std::vector<std::uint8_t> cover_pixels(const std::string &relative, const struct stat &info,
                                            int width, int height, bool crop) {
@@ -2018,8 +2023,8 @@ struct ReaderApp::Impl final : DisplayBackend {
                       spec.left, spec.top, spec.width, spec.height, spec.font_px, spec.line_height,
                       spec.indent_chars, spec.paragraph_gap, spec.bleed_to_screen_top, spec.txt_reflow, spine.size());
         pages_name = page_index_cache_name();
-        const auto revision = spec.original_epub ? ":original-pagination-v6\n" :
-            txt_name(book_path) ? ":txt-pagination-v7\n" : ":pagination-v6\n";
+        const auto revision = spec.original_epub ? ":original-pagination-v7\n" :
+            txt_name(book_path) ? ":txt-pagination-v8\n" : ":pagination-v7\n";
         pages_header = std::string(kPageIndexSignature) + revision_for(book_path, document.metadata()) + revision + book_path + "\n" + font_file + "\n" + geometry +
             document.metadata().book_id + "\n" + font_identity + "\n";
         if (spec.justify) pages_header += "justify\n";
@@ -2266,6 +2271,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (document.spine()[index].bytes > announced_bytes) defer(tr("正在排版…"), std::move(work));
         else work();
     }
+    Action queued_page_turn(const AppInput& input) const;
     void turn(bool forward, PageTurnOrigin origin);
     void expire_sync_return() {
         if (!sync_return) return;
@@ -2288,14 +2294,20 @@ struct ReaderApp::Impl final : DisplayBackend {
                 });
             return next == txt_headings.begin() ? toc.size() : static_cast<std::size_t>(next - txt_headings.begin() - 1);
         }
+        std::size_t resource_entry = toc.size();
         std::uint32_t best = 0;
         for (std::size_t i = 0; i < toc.size(); ++i) {
             if (toc[i].resource != chapter.resource) continue;
+            if (toc[i].fragment.empty()) { resource_entry = i; continue; }
             std::uint32_t target = 0;
-            if (!toc[i].fragment.empty() && !chapter.fragment_offset(toc[i].fragment, target)) continue;
+            if (!chapter.fragment_offset(toc[i].fragment, target)) continue;
             if (target <= offset && (current == toc.size() || target >= best)) { current = i; best = target; }
         }
-        return current;
+        if (current < toc.size()) return current;
+        const auto preceding = chapter.preceding_toc_entry.value_or(toc.size());
+        if (preceding < toc.size() && toc[preceding].resource == chapter.resource && !toc[preceding].fragment.empty())
+            return preceding;
+        return resource_entry;
     }
     bool toc_parent(std::size_t index) const {
         const auto &toc = document.toc();
@@ -3475,7 +3487,6 @@ struct ReaderApp::Impl final : DisplayBackend {
         const bool replaces = sync_state == SyncState::Different || sync_state == SyncState::Unmapped;
         const auto local = local_position();
         const auto remote = remote_position();
-        const auto device = remote_device.empty() ? std::string(tr("其他设备")) : remote_device + " ";
         if (!panel_background(752, false)) return;
         view = View::Confirmation;
         canvas.line(0, 752, 683, 752, 1, 3);
@@ -3483,12 +3494,12 @@ struct ReaderApp::Impl final : DisplayBackend {
             text(tr("用本机位置替换远端？"), 36, 786, 32, 612, 1, true);
             text(tr("本机　") + local, 36, 852, 26, 612);
             text(tr("远端　") + remote + (remote_device.empty() ? "" : "（" + remote_device + "）"), 36, 896, 26, 612);
-            wrapped(trf("替换后，{device}下次同步会回到 {position}。", {{"device", device}, {"position", book_percent()}}), 36, 952, 612, 24, true, 3);
+            wrapped(tr("将请求用本机位置替换服务器记录。"), 36, 952, 612, 24, true, 3);
             button(Back, tr("取消"), 24, 1080, 306, 96, true);
             button(SyncConfirm, tr("替换"), 354, 1080, 306, 96);
         } else {
             text(tr("上传本机位置？"), 36, 786, 32, 612, 1, true);
-            wrapped(trf("{position} 将保存到服务器。其他设备下次同步会收到这个位置。", {{"position", local}}), 36, 852, 612, 26);
+            wrapped(trf("将向服务器上传 {position}。", {{"position", local}}), 36, 852, 612, 26);
             button(Back, tr("取消"), 24, 1080, 306, 96);
             button(SyncConfirm, tr("上传"), 354, 1080, 306, 96, true);
         }

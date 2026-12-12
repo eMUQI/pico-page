@@ -41,6 +41,7 @@ struct SpineItem {
     std::uint32_t bytes = 0;  // Uncompressed size of the XHTML resource; a weight for position estimates.
 };
 struct TocEntry { std::string label; std::string resource; std::string fragment; unsigned depth = 0; };
+inline constexpr std::uint32_t kMaxEpubTocEntries = 8192;
 enum class BlockKind { Paragraph, Heading, ListItem, Preformatted, Image };
 struct TextBlock { std::uint32_t begin = 0; std::uint32_t end = 0; BlockKind kind = BlockKind::Paragraph; std::uint16_t style = 0; };
 struct TextRun {
@@ -120,6 +121,7 @@ struct Chapter {
     bool plain_dom = true;  // False when constructs require a separately verified external DOM mapping profile.
     std::vector<std::string> css_sources;  // Inline and local linked CSS, bounded to 256 KiB per chapter.
     std::vector<FragmentTarget> fragments;
+    std::optional<std::uint32_t> preceding_toc_entry;
     std::vector<DocumentLink> links;
     std::vector<DocumentImage> images;
     std::vector<std::string> warnings;

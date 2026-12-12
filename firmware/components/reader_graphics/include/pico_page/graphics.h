@@ -183,11 +183,11 @@ struct PositionedGlyph {
     int x;
     int baseline;
     int font_px;
-    bool bold = false;
     int advance = 0;
-    bool italic = false, underline = false;
+    bool bold = false, italic = false, underline = false;
     std::uint8_t font_slot = 0;
     bool generated = false;  // The glyph shares a source index and cannot be selected independently.
+    std::uint8_t source_scalars = 1;
 };
 
 struct ImageBox {
@@ -217,7 +217,7 @@ struct Page {
 };
 
 struct SelectionBox { int x, y, width, height; };
-/** Returns the Unicode scalar index under a visible glyph cell. Whitespace,
+/** Returns the first source Unicode scalar index of the visible glyph cell. Whitespace,
  * images and margins have no hit. With nearest=true, whitespace and margins
  * snap to the nearest text line and glyph for dragging an existing selection.
  * Geometry is from the already laid-out page; images still have no hit.
@@ -246,9 +246,11 @@ struct StyledLayout {
 
 /**
  * Layout only the page at a Unicode scalar offset. [start,end) includes consumed
- * paragraph separators. A nonempty error leaves end equal to start.
+ * paragraph separators. One glyph may represent several consecutive source scalars.
+ * A nonempty error leaves end equal to start.
  * collect=false uses identical line breaking without retaining drawing commands. stop is
- * checked between lines and every 64 measured scalars; cancellation returns "Layout cancelled".
+ * checked between lines and when measurement reaches or crosses each 64-scalar boundary.
+ * Cancellation returns "Layout cancelled".
  * soft_line_breaks contains sorted source offsets of TXT line breaks to lay out as spaces.
  * CRLF entries point to the CR. The returned offsets still index the original text.
  */

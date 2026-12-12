@@ -31,7 +31,7 @@ CrossPoint 托管服务收到低于现有百分比的上传时，会返回 200 �
 
 依据固定 KOReader commit `2ce49e115fc1bcc47b473078c549e59b3922105b` 的 [`KOSyncClient.lua`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/KOSyncClient.lua) 和 [`api.json`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/api.json) 独立实现 GET `/syncs/progress/<partial_md5>` 与 PUT `/syncs/progress`；请求头为 `accept: application/vnd.koreader.v1+json`、`x-auth-user`、`x-auth-key`；PUT 正文包含 document、progress、percentage、device、device_id。
 
-percentage 只作为展示数据，不参与位置查找、冲突判定或前后比较，各客户端的算法不同。映射成功后面板显示按本机方法重算的百分比，只有无法映射时才显示服务器记录的值。响应上限 32 KiB，拒绝重复字段、无效 JSON、NUL、无效位置和范围外百分比。200 空对象表示尚无记录；401／403 表示鉴权失败；其他错误保留本地记录。上传只把 200 当作发送版本的确认；202、取消已发请求和连接中断都不能保证远端未变化，再次上传前须重新读取。服务端没有条件写入，确认与实际写入之间存在竞争窗口。
+percentage 只作为展示数据，不参与位置查找、冲突判定或前后比较，各客户端的算法不同。映射成功后面板显示按本机方法重算的百分比，只有无法映射时才显示服务器记录的值。响应上限 32 KiB，拒绝重复字段、无效 JSON、NUL、无效位置和范围外百分比。200 空对象表示尚无记录。401 或 403 表示鉴权失败。其他错误保留本地记录。上传返回 200 时，面板显示服务器已接收上传。再次检查可查看服务器实际保留的位置。若已发请求返回 202、被取消或连接中断，再次上传前须重新查询。查到位置或确认无记录，仅清除所查书籍和账户的上传状态。服务端没有条件写入，确认与实际写入之间存在竞争窗口。
 
 ## 精确映射与明确拒绝
 

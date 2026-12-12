@@ -12,6 +12,11 @@ struct DisplayInfo { int width = 0, height = 0; };
 /** Available before initialize(), without powering the display or allocating buffers. */
 DisplayInfo display_info();
 
+struct PresentResult {
+    bool success = false;
+    bool full_clean = false;
+};
+
 /**
  * Presents a frame in the configured portrait geometry synchronously. Packed grayscale uses
  * even x in the low nibble, odd x in the high nibble, 0 black and 15 white.
@@ -26,12 +31,13 @@ DisplayInfo display_info();
  * hold_unchanged_footer holds equal nonwhite pixels in the display profile's reading-footer region during
  * body updates, including directional effects; white-to-white retains the source
  * waveform maintenance drive. Clearing and recovery ignore it.
- * Recovery may clear and redraw the whole frame. Early argument or owner rejection
- * preserves the previous baseline. A failure after validation invalidates it.
+ * The result reports whether a full clean completed, including baseline recovery.
+ * Early argument or owner rejection preserves the previous baseline. A failure
+ * after validation invalidates it.
  */
-bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
-             std::string& error, std::optional<RefreshRegion> region = std::nullopt,
-             bool changed_pixels_only = false, bool hold_unchanged_footer = false);
+PresentResult present(const std::uint8_t* packed, std::size_t size, bool full_clean,
+                      std::string& error, std::optional<RefreshRegion> region = std::nullopt,
+                      bool changed_pixels_only = false, bool hold_unchanged_footer = false);
 
 /**
  * Confirms panel shutdown on the application task, including after partial initialization.

@@ -7,8 +7,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <iterator>
 #include <limits>
 #include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
 
 #include <ft2build.h>
@@ -834,7 +836,8 @@ bool closing(char32_t c) { return std::u32string_view(U"，。！？、：；）
 bool opening(char32_t c) { return std::u32string_view(U"（【《「『〈‘“﹙﹛﹝｢([{").find(c) != std::u32string_view::npos; }
 bool latin_letter(char32_t scalar) {
     return (scalar >= U'A' && scalar <= U'Z') || (scalar >= U'a' && scalar <= U'z') ||
-           (scalar >= 0xc0 && scalar <= 0x24f && scalar != 0xd7 && scalar != 0xf7);
+           (scalar >= 0xc0 && scalar <= 0x24f && scalar != 0xd7 && scalar != 0xf7) ||
+           (scalar >= 0x1ea0 && scalar <= 0x1ef9);
 }
 
 bool pattern_letter(char32_t scalar) {
@@ -881,6 +884,87 @@ bool extends_pattern_word(char32_t scalar) {
     return latin_letter(scalar) || (scalar >= U'0' && scalar <= U'9') ||
         scalar == U'\'' || scalar == 0x2019 || scalar == 0xad || scalar == 0x2060 ||
         continues_grapheme(0, scalar);
+}
+
+struct LayoutGlyph {
+    char32_t scalar;
+    std::uint8_t source_scalars = 1;
+};
+
+struct VietnameseVowels {
+    char32_t base;
+    char32_t shape;
+    std::u32string_view forms;
+};
+
+constexpr std::u32string_view vietnamese_tone_marks = U"\u0300\u0301\u0309\u0303\u0323";
+constexpr bool possible_vietnamese_mark(char32_t scalar) { return scalar >= 0x0300 && scalar <= 0x0341; }
+
+constexpr VietnameseVowels vietnamese_vowels[] = {
+    {U'A', 0, U"AÀÁẢÃẠ"},
+    {U'E', 0, U"EÈÉẺẼẸ"},
+    {U'I', 0, U"IÌÍỈĨỊ"},
+    {U'O', 0, U"OÒÓỎÕỌ"},
+    {U'U', 0, U"UÙÚỦŨỤ"},
+    {U'Y', 0, U"YỲÝỶỸỴ"},
+    {U'A', 0x0306, U"ĂẰẮẲẴẶ"},
+    {U'A', 0x0302, U"ÂẦẤẨẪẬ"},
+    {U'E', 0x0302, U"ÊỀẾỂỄỆ"},
+    {U'O', 0x0302, U"ÔỒỐỔỖỘ"},
+    {U'O', 0x031b, U"ƠỜỚỞỠỢ"},
+    {U'U', 0x031b, U"ƯỪỨỬỮỰ"},
+    {U'a', 0, U"aàáảãạ"},
+    {U'e', 0, U"eèéẻẽẹ"},
+    {U'i', 0, U"iìíỉĩị"},
+    {U'o', 0, U"oòóỏõọ"},
+    {U'u', 0, U"uùúủũụ"},
+    {U'y', 0, U"yỳýỷỹỵ"},
+    {U'a', 0x0306, U"ăằắẳẵặ"},
+    {U'a', 0x0302, U"âầấẩẫậ"},
+    {U'e', 0x0302, U"êềếểễệ"},
+    {U'o', 0x0302, U"ôồốổỗộ"},
+    {U'o', 0x031b, U"ơờớởỡợ"},
+    {U'u', 0x031b, U"ưừứửữự"},
+};
+
+bool has_same_glyph_style(const GlyphStyle& first, const GlyphStyle& next) {
+    const auto fields = [](const GlyphStyle& style) {
+        return std::tie(style.font_px, style.line_height, style.bold, style.italic,
+                        style.underline, style.hidden, style.omitted, style.font_families,
+                        style.hyphenation, style.english);
+    };
+    return fields(first) == fields(next);
+}
+
+LayoutGlyph compose_vietnamese_vowel(std::u32string_view text) {
+    const auto* const last = std::end(vietnamese_vowels);
+    auto* vowel = std::find_if(std::begin(vietnamese_vowels), last, [&](const auto& row) {
+        return row.forms.find(text.front()) != std::u32string_view::npos;
+    });
+    if (vowel == last) return {text.front()};
+
+    constexpr char32_t horn = 0x031b, dot_below = 0x0323;
+    auto tone = vowel->forms.find(text.front());
+    std::uint8_t source_scalars = 1;
+    while (source_scalars < text.size()) {
+        auto mark = text[source_scalars];
+        if (mark == 0x0340 || mark == 0x0341) mark -= 0x0040;
+        const auto tone_index = vietnamese_tone_marks.find(mark);
+        if (tone_index != std::u32string_view::npos) {
+            if (tone) break;
+            tone = tone_index + 1;
+        } else {
+            const bool tone_above = tone && vietnamese_tone_marks[tone - 1] != dot_below;
+            if (vowel->shape || (tone_above && mark != horn)) break;
+            const auto* shaped = std::find_if(std::begin(vietnamese_vowels), last, [&](const auto& row) {
+                return row.base == vowel->base && row.shape == mark;
+            });
+            if (shaped == last) break;
+            vowel = shaped;
+        }
+        ++source_scalars;
+    }
+    return {vowel->forms[tone], source_scalars};
 }
 
 class LayoutText {
@@ -1020,6 +1104,20 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
         style.english = spec.english;
         return style;
     };
+    const auto has_vietnamese_mark = [&](std::size_t index, std::size_t limit, char32_t scalar) {
+        return scalar >= U'A' && scalar <= 0x1ef9 && index + 1 < limit && possible_vietnamese_mark(text[index + 1]);
+    };
+    const auto composed_glyph = [&](std::size_t index, std::size_t limit, char32_t scalar, const GlyphStyle& style) {
+        auto end = index + 1;
+        while (end < limit && end - index < 3 && possible_vietnamese_mark(text[end]) &&
+               (!styles || has_same_glyph_style(style, glyph_style(end)))) ++end;
+        const auto composed = compose_vietnamese_vowel(text.substr(index, end - index));
+        if (composed.source_scalars > 1 &&
+            (select_slot(style.font_families, composed.scalar) || font.contains(composed.scalar))) {
+            return composed;
+        }
+        return LayoutGlyph{scalar};
+    };
     const LayoutText layout_text(text, spec.txt_reflow ? soft_line_breaks : nullptr, spec.starts_in_paragraph);
     const auto alignment = styles ? styles->align : spec.justify ? TextAlign::Justify : TextAlign::Start;
     const bool inspect_script = spec.limit_english_justification && alignment == TextAlign::Justify;
@@ -1038,7 +1136,7 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
         const int compression = english_justification(candidate.line) ? candidate.line.compression_budget(false, 0) : 0;
         if (candidate.line.width + advance - spec.width > compression) return false;
         candidate.line.include(scalar, source, advance, face, style, false, 0, inspect_script);
-        candidate.hyphen = PositionedGlyph{scalar, source, 0, 0, style.font_px, style.bold, advance,
+        candidate.hyphen = PositionedGlyph{scalar, source, 0, 0, style.font_px, advance, style.bold,
                                          style.italic, style.underline, slot, true};
         return true;
     };
@@ -1110,20 +1208,31 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
         while (paragraph_start && indent_end < text.size() && (text[indent_end] == U'\u3000' || text[indent_end] == U'\t'))
             ++indent_end;
         std::size_t end = cursor, previous = none;
+        std::size_t next_cancel_check = cursor;
         char32_t prior = 0;
         int prior_width = 0;
-        bool newline = false;
+        bool newline = false, line_has_composed_vowel = false;
         while (end < text.size()) {
-            if ((end - cursor) % 64 == 0 && stop && stop()) { page.error = "Layout cancelled"; break; }
+            if (end >= next_cancel_check) {
+                if (stop && stop()) { page.error = "Layout cancelled"; break; }
+                next_cancel_check += 64;
+            }
             const auto format = glyph_style(end);
             if (format.omitted || layout_text.suppressed(end)) { ++end; continue; }
-            const auto scalar = layout_text.at(end);
-            if (scalar == U'\n' || scalar == U'\r') {
+            const auto source_scalar = layout_text.at(end);
+            if (source_scalar == U'\n' || source_scalar == U'\r') {
                 ++end;
-                if (scalar == U'\r' && end < text.size() && layout_text.at(end) == U'\n') ++end;
+                if (source_scalar == U'\r' && end < text.size() && layout_text.at(end) == U'\n') ++end;
                 newline = true;
                 break;
             }
+            LayoutGlyph glyph{source_scalar};
+            if (has_vietnamese_mark(end, text.size(), source_scalar)) {
+                glyph = composed_glyph(end, text.size(), source_scalar, format);
+                line_has_composed_vowel = line_has_composed_vowel || glyph.source_scalars > 1;
+            }
+            const auto scalar = glyph.scalar;
+            const auto next = end + glyph.source_scalars;
             const bool legal_break = previous != none && break_after(prior, scalar);
             if (legal_break) {
                 last_break = {end, line, std::nullopt};
@@ -1147,12 +1256,10 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
                 preceding_word_space = space_width;
             }
 
-            if (end + 1 < text.size() && (continues_grapheme(scalar, text[end + 1]) || text[end + 1] == 0xad) &&
+            if (next < text.size() && (continues_grapheme(scalar, text[next]) || text[next] == 0xad) &&
                 (previous == none || !continues_grapheme(prior, scalar)))
                 before_cluster = {end, line, std::nullopt};
             if (line_control(scalar)) {
-                previous = end++;
-                prior = scalar;
                 prior_width = 0;
             } else {
                 auto& face = font_for_slot(font, fonts, select_slot(format.font_families, scalar));
@@ -1177,11 +1284,12 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
                     if (last_break.offset > cursor) { end = last_break.offset; line = last_break.line; }
                     break;
                 }
-                line.include(scalar, end, width, face, format, gap, space_width, inspect_script);
-                previous = end++;
-                prior = scalar;
+                line.include(scalar, next - 1, width, face, format, gap, space_width, inspect_script);
                 prior_width = width;
             }
+            previous = end;
+            end = next;
+            prior = scalar;
             if (end - cursor > 65536) { page.error = "Too many scalars in one text line"; break; }
         }
         if ((newline || end == text.size()) && line.remaining_width(spec.width) < 0 && last_break.offset > cursor) {
@@ -1216,11 +1324,14 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
         prior = 0;
         for (std::size_t i = cursor; collect && i < end; ++i) {
             if (layout_text.suppressed(i)) continue;
-            const auto scalar = layout_text.at(i);
-            if (scalar == U'\n' || scalar == U'\r') continue;
+            const auto source_scalar = layout_text.at(i);
+            if (source_scalar == U'\n' || source_scalar == U'\r') continue;
             const auto format = glyph_style(i);
             if (format.omitted) continue;
-            if (line_control(scalar)) { previous = i; prior = scalar; continue; }
+            if (line_control(source_scalar)) { previous = i; prior = source_scalar; continue; }
+            const auto glyph = line_has_composed_vowel && has_vietnamese_mark(i, end, source_scalar) ?
+                composed_glyph(i, end, source_scalar, format) : LayoutGlyph{source_scalar};
+            const auto scalar = glyph.scalar;
             const auto slot = select_slot(format.font_families, scalar);
             auto& face = font_for_slot(font, fonts, slot);
             if (!prepare_size(face, format.font_px)) break;
@@ -1239,9 +1350,10 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
             previous = i;
             prior = scalar;
             if (!format.hidden)
-                page.glyphs.push_back({scalar, i, x, baseline, format.font_px, format.bold, advance,
-                                      format.italic, format.underline, slot});
+                page.glyphs.push_back({scalar, i, x, baseline, format.font_px, advance, format.bold,
+                                      format.italic, format.underline, slot, false, glyph.source_scalars});
             x += advance;
+            i += glyph.source_scalars - 1;
         }
         if (!page.error.empty()) break;
         if (collect) {
@@ -1296,10 +1408,11 @@ std::vector<SelectionBox> selection_boxes(const Page& page, std::size_t begin, s
     begin = std::max(begin, page.start); end = std::min(end, page.end);
     for (const auto& line : page.lines) {
         if (line.end <= begin || line.start >= end) continue;
+        const auto selection_start = std::max(begin, line.start), selection_end = std::min(end, line.end);
         int left = 0, right = 0;
         bool present = false;
         for (const auto& glyph : page.glyphs) {
-            if (glyph.generated || glyph.index < std::max(begin, line.start) || glyph.index >= std::min(end, line.end) ||
+            if (glyph.generated || glyph.index + glyph.source_scalars <= selection_start || glyph.index >= selection_end ||
                 glyph.advance <= 0 || invisible_without_glyph(glyph.scalar) || glyph.scalar == U'\ufffc') continue;
             left = present ? std::min(left, glyph.x) : glyph.x;
             right = std::max(right, glyph.x + glyph.advance);

@@ -558,6 +558,13 @@ def generate(directory: Path) -> None:
     entries["EPUB/nav.xhtml"] = entries["EPUB/nav.xhtml"].replace(
         '<li><a href="chapter2.xhtml">', '<li><a href="chapter1.xhtml#late">后段</a></li><li><a href="chapter2.xhtml">')
     write_fixture(directory / "multi-part.epub", entries)
+    toc_continuation = dict(entries)
+    toc_continuation["EPUB/chapter1.xhtml"] = entries["EPUB/chapter1.xhtml"].replace(
+        "<p>第0段", '<p id="child">第0段', 1)
+    toc_continuation["EPUB/nav.xhtml"] = entries["EPUB/nav.xhtml"].replace(
+        '<li><a href="chapter1.xhtml">第一章</a></li>',
+        '<li><a href="chapter1.xhtml">第一章</a><ol><li><a href="chapter1.xhtml#child">子节</a></li></ol></li>', 1)
+    write_fixture(directory / "toc-continuation.epub", toc_continuation)
     percent_jump = dict(entries)
     text = "树林宁静阅读" * 180
     paragraphs = [f"<p>第{number}段：{text}</p>" for number in range(700)]

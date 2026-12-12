@@ -134,7 +134,7 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
                   <span class="number mono" aria-hidden="true">03</span>
                   <h2>{page.addBooks}</h2>
                 </div>
-                <span class="font-essential-tag mono">{page.fontEssentialTag}</span>
+                {page.fontEssentialTag && <span class="font-essential-tag mono">{page.fontEssentialTag}</span>}
               </div>
               <p class="step-desc">{page.copyFiles}</p>
               <div class="tree">
@@ -156,6 +156,7 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
                 </div>
               </div>
               <p class="step-desc">{page.openInstructions}</p>
+              {page.interfaceLanguage && <p class="step-desc">{page.interfaceLanguage}</p>}
             </article>
           </div>
           <aside>

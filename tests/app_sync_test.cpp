@@ -67,13 +67,19 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     app.record_clock_sync(last);
     app.complete_wifi(request.id, {}, "", LinkFailure::None, true); driver.present();
     const auto successful = app.canvas().pixels();
-    app.save_clock_sync();
+    const auto first_write = std::chrono::steady_clock::now();
+    app.save_clock_sync(ReaderApp::ClockSave::Idle, first_write);
     assert(!fs::exists(history) && app.canvas().pixels() == successful);
     fs::remove(history.string() + ".tmp");
-    app.record_clock_sync(last + 1);
+    app.save_clock_sync(ReaderApp::ClockSave::Idle, first_write + std::chrono::seconds(1));
     assert(!fs::exists(history));
-    app.save_clock_sync();
-    assert(store.last_clock_sync() == last + 1);
+    app.save_clock_sync(ReaderApp::ClockSave::Idle, first_write + std::chrono::seconds(30));
+    assert(store.last_clock_sync() == last);
+    app.record_clock_sync(last + 1);
+    fs::create_directory(history.string() + ".tmp");
+    app.save_clock_sync(ReaderApp::ClockSave::Idle, first_write + std::chrono::seconds(31));
+    assert(store.last_clock_sync() == last);
+    fs::remove(history.string() + ".tmp");
 
     driver.tap(300, 1008); driver.present(); assert(app.view() == View::WifiSettings);
     driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
@@ -97,7 +103,7 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     assert(!network::live(request.cancelled));
     app.complete_wifi(request.id, {}, "");
     if (app.pending_frame()) driver.present();
-    assert(sleep_frame(app)); driver.present();
+    assert(sleep_frame(app) && store.last_clock_sync() == last + 1); driver.present();
     app.wake(); driver.present(); driver.complete_content();
 
     opened(app, "Books/note.txt"); driver.present();
@@ -110,6 +116,74 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     driver.tap(180, 764); driver.present();
     driver.tap(504, 1164); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.last_clock_sync() == last + 1);
+}
+
+static void sync_other_book_check_test(const fs::path& root, const fs::path& fixtures) {
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "valid.epub", root / "Books/first.epub");
+    fs::copy_file(fixtures / "image-cover.epub", root / "Books/second.epub");
+    write(root / "PicoPage/sync.toml", kSyncConfig);
+    write(root / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid='home'\npassword='password'\n");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "sync-book-scope", true, true);
+    Driver driver{app};
+    assert(app.initialize());
+    driver.present();
+
+    const auto open_sync = [&](const char* book) {
+        opened(app, book);
+        driver.present();
+        driver.complete_content();
+        driver.sync_view();
+    };
+    const auto hint_pixels = [&] {
+        const auto& canvas = app.canvas();
+        const auto* row = canvas.data() + 1060 * canvas.stride();
+        return std::vector<std::uint8_t>(row, row + 68 * canvas.stride());
+    };
+    const auto close_sync = [&] {
+        driver.close();
+        driver.present();
+        driver.complete_content();
+    };
+    const auto check = [&](const char* response) {
+        const auto request = driver.check_remote();
+        app.complete_network(request.id, 200, response, "");
+        driver.present();
+        driver.complete_content();
+        return request.request.url;
+    };
+
+    open_sync("Books/first.epub");
+    const auto ordinary_hint = hint_pixels();
+    const auto first_url = check("{}");
+    driver.tap(180, 1164);
+    driver.present();
+    driver.tap(500, 1120);
+    driver.present();
+    driver.complete_content();
+    const auto upload = app.take_network_request();
+    assert(upload && upload->request.method == "PUT");
+    app.complete_network(upload->id, 202, "{}", "");
+    driver.present();
+    assert(std::string_view(app.sync_state()) == "uncertain");
+    close_sync();
+    driver.sync_view();
+    const auto readback_hint = hint_pixels();
+    assert(readback_hint != ordinary_hint);
+
+    for (const char* response : {"{}", R"({"progress":"/body[1]/DocFragment[1]/body[1]/img[1].0","percentage":0})"}) {
+        close_sync();
+        open_sync("Books/second.epub");
+        assert(check(response) != first_url);
+        close_sync();
+        open_sync("Books/first.epub");
+        assert(hint_pixels() == readback_hint);
+    }
+    assert(check("{}") == first_url);
+    close_sync();
+    driver.sync_view();
+    assert(hint_pixels() == ordinary_hint);
 }
 
 static void sync_panel_localization_test(const fs::path& root, const fs::path& fixtures, const std::string& sync_config) {
@@ -471,6 +545,7 @@ void run_app_sync_suite(const Context& ctx) {
     run_font_and_image_checks(ctx);
     sync_clock_format_test();
     sync_clock_panel_test(card / "SyncClock", fixtures);
+    sync_other_book_check_test(card / "SyncBookScope", fixtures);
     sync_panel_localization_test(card / "SyncLocalization", fixtures, sync_config);
     for (const bool async : {false, true}) {
         const auto root = card / (async ? "SyncReturnAsync" : "SyncReturnSync");

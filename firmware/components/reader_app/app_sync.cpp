@@ -292,8 +292,8 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
         sync_actions({SyncUpload, tr("上传本机位置…")}, {Back, tr("继续阅读"), true});
         break;
     case SyncState::Uploaded:
-        remote(local_position(), tr("刚刚上传"), true);
-        status(tr("已上传。其他设备下次同步会收到这个位置。"));
+        remote(tr("未检查"), "");
+        status(tr("服务器已接收上传。可再次检查远端位置。"));
         sync_actions(account_action, {SyncCheck, tr("再次检查")});
         break;
     case SyncState::Uncertain:
@@ -475,11 +475,17 @@ void ReaderApp::Impl::network_complete(std::uint64_t id, int status, const std::
             remote.status == sync::RemoteStatus::Unauthorized ? "Unauthorized" : "Error";
         ESP_LOGI("reader_sync", "http_status=%d remote_status=%s", status, remote_status);
 #endif
+        if (remote.status == sync::RemoteStatus::NoRecord || remote.status == sync::RemoteStatus::Found) {
+            const auto& book_id = document.metadata().book_id;
+            const auto matches_check = [&](const std::optional<ReadingRecord>& record, const sync::Config& account) {
+                return record && record->book_id == book_id && same_account(account, sync_config);
+            };
+            if (matches_check(uncertain_record, uncertain_config)) uncertain_record.reset();
+            if (matches_check(acknowledged_record, acknowledged_config)) acknowledged_record.reset();
+        }
         if (remote.status == sync::RemoteStatus::NoRecord) {
-            uncertain_record.reset(); acknowledged_record.reset();
             sync_checked = true; sync_state = SyncState::NoRecord;
         } else if (remote.status == sync::RemoteStatus::Found) {
-            uncertain_record.reset(); acknowledged_record.reset();
             Anchor candidate;
             sync::PartPosition place;
             sync_checked = true;

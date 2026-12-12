@@ -167,11 +167,23 @@ static void update_test(const fs::path& root) {
         assert(!fs::exists(root / "PicoPage/cache" / update::state_cache) || state().pending_to.empty());
         app.set_battery(std::nullopt, true);
         driver.tap(300, 1020);
+        const auto failed_install = app.take_power_request();
+        assert(failed_install.install && app.prepare_power(failed_install)); driver.present();
+        app.complete_install_activation(false); driver.present();
+        assert(app.view() == View::Update && state().pending_to.empty());
+        assert(app.take_power_request().action == PowerAction::None);
+        step(app, driver, 300, 1020);
+        const auto retry = app.take_update_request();
+        assert(retry && retry->kind == UpdateOperation::Kind::Download);
+        app.complete_update(retry->id, UpdateFailure::None, 0, "", ""); driver.present();
+
+        driver.tap(300, 1020);
         const auto power = app.take_power_request();
         assert(power.action == PowerAction::Restart && power.install && !power.without_save);
         assert(app.prepare_power(power) && app.view() == View::PowerOff); driver.present();
-        assert(app.close_power_files() && state().pending_to.empty() && state().pending_from.empty());
-        app.record_install();
+        assert(state().pending_to.empty() && state().pending_from.empty());
+        app.complete_install_activation(true);
+        assert(app.close_power_files());
         cached = state();
         assert(cached.pending_from == "0.2.0-beta.1" && cached.pending_to == "0.2.0-beta.2" &&
                cached.manifest && cached.manifest->version == "0.2.0-beta.2");

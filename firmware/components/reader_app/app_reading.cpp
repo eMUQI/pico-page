@@ -562,8 +562,8 @@ bool ReaderApp::Impl::render_body(std::size_t start) {
         for (const auto &line : page.lines) {
             int left = 684, right = 0;
             for (const auto &glyph : page.glyphs)
-                if (glyph.baseline == line.baseline && glyph.index >= link.begin &&
-                    glyph.index < link.end) {
+                if (glyph.baseline == line.baseline && glyph.index < link.end &&
+                    link.begin < glyph.index + glyph.source_scalars) {
                     left = std::min(left, glyph.x);
                     right = std::max(right, glyph.x + glyph.advance);
                 }

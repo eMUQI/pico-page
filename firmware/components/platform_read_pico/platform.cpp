@@ -688,20 +688,21 @@ bool release_card_for_usb(std::string& error) {
     return true;
 }
 
-bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
-             std::string& error, std::optional<RefreshRegion> region, bool changed_pixels_only,
-             bool hold_unchanged_footer) {
+PresentResult present(const std::uint8_t* packed, std::size_t size, bool full_clean,
+                      std::string& error, std::optional<RefreshRegion> region, bool changed_pixels_only,
+                      bool hold_unchanged_footer) {
     error.clear();
-    if (!on_owner(error)) return false;
+    if (!on_owner(error)) return {};
     if (!display_ready || packed == nullptr || size != framebuffer_bytes ||
         (region && !region->fits(width, height))) {
-        return failure(error, "Panel frame", ESP_ERR_INVALID_ARG);
+        failure(error, "Panel frame", ESP_ERR_INVALID_ARG);
+        return {};
     }
     if (!restore_sleep_io(error)) {
         baseline_valid = false;
-        return false;
+        return {};
     }
-    if (panel_power.shutdown_unconfirmed() && !finish_panel_shutdown(error)) return false;
+    if (panel_power.shutdown_unconfirmed() && !finish_panel_shutdown(error)) return {};
     const bool clear = full_clean || !baseline_valid;
     set_performance(true);
     const auto started = esp_timer_get_time();
@@ -709,14 +710,15 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
     const bool unchanged = !clear && std::memcmp(display.front_fb, display.back_fb, framebuffer_bytes) == 0;
     const auto copied = esp_timer_get_time();
     timing = {copied - started, 0, 0};
-    if (unchanged) return true;
+    if (unchanged) return {true, false};
     const EpdWaveform* pixel_table = nullptr;
     if (changed_pixels_only && !clear) {
         pixel_table = page_waveform == PageWaveform::Gray8 ? changed_gray8.prepare(E0470_GRAY8_WAVEFORM)
                                                          : changed_gray16.prepare(E0470_WAVEFORM);
         if (!pixel_table) {
             baseline_valid = false;
-            return failure(error, "Changed-pixel GL16 unavailable", ESP_ERR_INVALID_STATE);
+            failure(error, "Changed-pixel GL16 unavailable", ESP_ERR_INVALID_STATE);
+            return {};
         }
     }
     read_pico_epd_use_scan(READ_PICO_EPD_SCAN_FULL);
@@ -731,7 +733,7 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
         baseline_valid = false;
         std::string shutdown_error;
         finish_panel_shutdown(shutdown_error);
-        return false;
+        return {};
     }
     baseline_valid = false;
     epd_set_leading_skip(!clear && (page_waveform == PageWaveform::Gray16 ||
@@ -764,7 +766,8 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
     }
     epd_set_unchanged_pixel_hold(-1);
     bool power_good = panel_status(status, error);
-    if (draw_result == EPD_DRAW_EMPTY_LINE_QUEUE && power_good) {
+    const bool recover = draw_result == EPD_DRAW_EMPTY_LINE_QUEUE && power_good;
+    if (recover) {
         // The driver joins its producers and detaches scan callbacks before returning.
         ESP_LOGW(tag, "display_recovery attempt=1 error=%u", static_cast<unsigned>(draw_result));
         read_pico_epd_set_pclk(12);
@@ -783,11 +786,11 @@ bool present(const std::uint8_t* packed, std::size_t size, bool full_clean,
         if (draw_result & EPD_DRAW_EMPTY_LINE_QUEUE) read_pico_epd_set_pclk(12);
         std::string shutdown_error;
         finish_panel_shutdown(shutdown_error);
-        return false;
+        return {};
     }
     baseline_valid = true;
     panel_power.frame_presented(esp_timer_get_time());
-    return true;
+    return {true, clear || recover};
 }
 
 void guard_flash_io(bool begin) {

@@ -191,6 +191,7 @@ void file_identity_and_clear() {
     fs::remove(card.root / "PicoPage/data/statistics/books/1/summary.0");
     assert(card.report().total_ms == 14000);
     assert(card.store.clear_statistics(0) == ok);
+    assert(!fs::exists(card.root / "PicoPage/data/statistics/books/1/summary.1"));
     fs::remove(card.root / "PicoPage/data/statistics/catalog.0");
     assert(card.report().total_ms == 0);
     assert(card.store.statistics_total_ms(replacement, total_ms) == ok && total_ms == 0);
@@ -363,10 +364,59 @@ void legacy_and_active_day() {
     assert((report.day_ms == std::vector<std::uint64_t>{19000, 52000, 7000, 15000, 3000}));
     assert(report.books[0].selected_day_ms == 12000 && report.books[1].selected_day_ms == 2000);
     assert(card.store.clear_statistics(id) == ok);
+    assert(day_segment_files(directory).empty());
     report = card.report({254, 258, 254, 0, 0, 7});
     assert(report.total_ms == 22000 && report.book_count == 1 && report.days == 3 && report.unknown_ms == 2000);
     assert(report.matching_books == 0 && report.books.empty());
     assert((report.day_ms == std::vector<std::uint64_t>{0, 11000, 0, 6000, 3000}));
+}
+
+void interrupted_cleanup() {
+    Card card;
+    load_ppst1_card(card);
+    const auto directory = card.root / "PicoPage/data/statistics/books/1";
+    const auto id = card.id(card.original);
+    const auto blocked_mirror = directory / "summary.0.tmp";
+    assert(fs::create_directory(blocked_mirror));
+    assert(card.store.clear_statistics(id) == StoreStatus::MirrorIncomplete);
+    assert(card.report().total_ms == 0 && fs::exists(directory / "d0.1"));
+    assert(card.store.finish_statistics_cleanup(id) == StoreStatus::MirrorIncomplete);
+    assert(fs::exists(directory / "d0.1"));
+    fs::remove(blocked_mirror);
+    assert(FileStore(card.root.string()).finish_statistics_cleanup(id) == ok);
+    assert(!fs::exists(directory / "d0.1"));
+    fs::remove(directory / "summary.0");
+    assert(card.report().total_ms == 0);
+    load_ppst1_card(card);
+
+    const auto blocked_day = directory / "d1.1.tmp";
+    const auto link_day = directory / "d2.0";
+    assert(fs::create_directory(blocked_day));
+    fs::create_symlink(card.root / card.original.path, link_day);
+    std::ofstream(directory / "notes.txt") << "keep";
+    assert(card.store.clear_statistics(id, UINT64_MAX, [] { return true; }) == StoreStatus::StatisticsCleanupIncomplete);
+    assert(card.report().total_ms == 0 && fs::exists(directory / "d0.1"));
+    assert(card.store.finish_statistics_cleanup(id) == StoreStatus::StatisticsCleanupIncomplete);
+    assert(fs::is_directory(blocked_day) && fs::is_symlink(link_day));
+    assert(fs::exists(card.root / card.original.path));
+    fs::remove(blocked_day);
+    fs::remove(link_day);
+    assert(FileStore(card.root.string()).finish_statistics_cleanup(id) == ok);
+    assert(day_segment_files(directory).empty() && fs::exists(directory / "notes.txt"));
+    assert(fs::exists(directory / "summary.0") && fs::exists(directory / "summary.1"));
+    assert(card.store.begin_statistics_writer(card.writer) == ok);
+    assert(card.store.commit_statistics(card.writer, card.original, {{1, 10, 6000}}) == ok);
+    assert(card.store.finish_statistics_cleanup(id) == StoreStatus::ExternalChange);
+    assert(card.report().total_ms == 6000);
+
+    assert(card.store.clear_statistics(0, UINT64_MAX, [] { return true; }) == StoreStatus::StatisticsCleanupIncomplete);
+    assert(card.report().total_ms == 0 && fs::exists(directory / "summary.1"));
+    assert(card.store.begin_statistics_writer(card.writer) == ok);
+    assert(card.store.commit_statistics(card.writer, card.original, {{1, 10, 7000}}) == ok);
+    assert(card.store.finish_statistics_cleanup(0) == StoreStatus::ExternalChange);
+    assert(card.report().total_ms == 7000);
+    assert(card.store.clear_statistics(0) == ok);
+    assert(card.report().total_ms == 0 && !fs::exists(directory / "summary.1") && fs::exists(directory / "notes.txt"));
 }
 
 void interrupted_batch() {
@@ -411,4 +461,5 @@ int main() {
     interrupted_registration();
     interrupted_batch();
     legacy_and_active_day();
+    interrupted_cleanup();
 }

@@ -28,13 +28,17 @@ void StatisticsWork::run(const FileStore& store, const std::function<bool()>& st
         if (stop()) status = StoreStatus::Cancelled;
         return;
     case Kind::Clear:
+        if (finish_cleanup) {
+            status = store.finish_statistics_cleanup(book_id, stop);
+            return;
+        }
         for (const auto& binding : bindings) {
             std::uint64_t id = 0;
             status = store.statistics_book_id(binding.second, id, false);
             if (status != StoreStatus::Ok && status != StoreStatus::Missing) return;
             if (id == book_id) cleared_tokens.push_back(binding.first);
         }
-        status = store.clear_statistics(book_id, discard_through);
+        status = store.clear_statistics(book_id, discard_through, stop);
         return;
     case Kind::Query:
         if (source) {
@@ -291,7 +295,8 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         adopt_statistics_options(work.options);
         if (current) statistics_draft = work.options;
     }
-    if (work.kind == StatisticsWork::Kind::Clear && (okay || work.status == StoreStatus::MirrorIncomplete)) {
+    if (work.kind == StatisticsWork::Kind::Clear && !work.finish_cleanup &&
+        (okay || work.status == StoreStatus::MirrorIncomplete || work.status == StoreStatus::StatisticsCleanupIncomplete)) {
         if (!work.book_id) {
             statistics_writer = 0;
             statistics_collector.discard(0);
@@ -313,7 +318,8 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
             detail_statistics_due = false;
         } else if (work.kind == StatisticsWork::Kind::Clear && okay) detail_statistics_ms = 0;
     }
-    statistics_status = work.status;
+    statistics_status = work.kind == StatisticsWork::Kind::Clear && work.status == StoreStatus::MirrorIncomplete
+        ? StoreStatus::StatisticsCleanupIncomplete : work.status;
     statistics_loading = false;
     if (okay && statistics_page != StatisticsPage::Settings &&
         (work.kind == StatisticsWork::Kind::Options || work.kind == StatisticsWork::Kind::Clear))
@@ -396,7 +402,8 @@ bool ReaderApp::Impl::statistics_worker_idle() {
     statistics_browse = {};
     detail_statistics_due = detail_statistics_redraw = false;
     if (!counting_job || !counting_job->request.statistics) return true;
-    if (counting_job->request.statistics->is_cancellable_read()) counting_job->cancel();
+    if (counting_job->request.statistics->is_cancellable_read() ||
+        counting_job->request.statistics->kind == StatisticsWork::Kind::Clear) counting_job->cancel();
     poll_counting_job();
     return !counting_job;
 }

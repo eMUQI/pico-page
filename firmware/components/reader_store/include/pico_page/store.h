@@ -17,7 +17,8 @@ namespace pico_page {
 
 enum class StoreStatus {
     Ok, Missing, Invalid, UnsupportedVersion, IdentityMismatch, IoError, UnsafePath, ExternalChange,
-    Cleared, Cancelled, StatisticsCatalogFull, MirrorIncomplete, StatisticsBindingInvalid
+    Cleared, Cancelled, StatisticsCatalogFull, MirrorIncomplete, StatisticsBindingInvalid,
+    StatisticsCleanupIncomplete
 };
 
 struct ProgressResult {
@@ -290,9 +291,14 @@ public:
                                   const std::vector<StatisticsWrite>& records) const;
     StoreStatus query_statistics(const StatisticsQuery& query, StatisticsReport& report,
                                  const std::function<bool()>& stop = {}) const;
-    /** A single-book clear fences IDs through discard_through. MirrorIncomplete means the clear is visible
-     * but its redundant copy was not confirmed. Both outcomes require retiring the cleared records. */
-    StoreStatus clear_statistics(std::uint64_t book_id, std::uint64_t discard_through = UINT64_MAX) const;
+    /** A single-book clear fences IDs through discard_through. MirrorIncomplete and
+     * StatisticsCleanupIncomplete report an effective clear with unfinished card work.
+     * stop is checked between deletions after both copies of the clear are committed. */
+    StoreStatus clear_statistics(std::uint64_t book_id, std::uint64_t discard_through = UINT64_MAX,
+                                 const std::function<bool()>& stop = {}) const;
+    /** Resumes an effective clear while the scope is still empty. Repairs the redundant copy
+     * before removing old files. */
+    StoreStatus finish_statistics_cleanup(std::uint64_t book_id, const std::function<bool()>& stop = {}) const;
 
     /**
      * Read a committed position matching the caller-verified original content.
