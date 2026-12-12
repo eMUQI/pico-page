@@ -226,12 +226,12 @@ void Canvas::pixel(int x, int y, std::uint8_t gray) {
 }
 
 void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, unsigned glyph_height,
-                         const std::vector<std::uint8_t>& mask, std::uint8_t gray) {
+                         const std::vector<std::uint8_t>& mask, std::uint8_t gray, bool sparse) {
     const auto left = std::max<std::int64_t>(0, x);
     const auto top = std::max<std::int64_t>(0, y);
     const auto right = std::min<std::int64_t>(width_, x + glyph_width);
     const auto bottom = std::min<std::int64_t>(height_, y + glyph_height);
-    if (left >= right || top >= bottom || !glyph_width || glyph_height > mask.size() / glyph_width)
+    if (left >= right || top >= bottom || !glyph_width || (!sparse && glyph_height > mask.size() / glyph_width))
         return;
 
     const int clipped_width = static_cast<int>(right - left);
@@ -252,6 +252,28 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
         return (v + (v >> 8)) >> 8;
     };
 
+    if (sparse) {
+        const auto* source = mask.data();
+        const int start_x = static_cast<int>(x);
+        for (int row = static_cast<int>(y); row < bottom; ++row) {
+            auto* pixels = row < 0 ? nullptr : pixels_.data() + static_cast<std::size_t>(row) * row_stride;
+            for (unsigned col = 0; col < glyph_width; col += 8) {
+                unsigned bits = *source++;
+                while (bits) {
+                    const int at = start_x + static_cast<int>(col) + __builtin_ctz(bits);
+                    bits &= bits - 1;
+                    const unsigned alpha = *source++;
+                    if (!pixels || static_cast<unsigned>(at) >= static_cast<unsigned>(width_)) continue;
+                    auto& pixel = pixels[at / 2];
+                    const auto shift = (at & 1) * 4;
+                    const unsigned old = (pixel >> shift) & 15U;
+                    const unsigned out = old == 15U && ink == 1U ? kWhiteToInk1[alpha] : blend(old, alpha);
+                    pixel = static_cast<std::uint8_t>((pixel & ~(15U << shift)) | (out << shift));
+                }
+            }
+        }
+        return;
+    }
     if (ink == 1U) {
         for (int row = 0; row < clipped_height; ++row) {
             auto* pixels = pixels_.data() + first_byte + static_cast<std::size_t>(row) * row_stride;
@@ -602,7 +624,7 @@ bool Font::set_pixel_size(int pixels) {
 void Font::trim_glyph_cache(std::size_t target_bytes, std::size_t max_entries) {
     while (max_entries-- && glyph_bytes_ > target_bytes && !glyph_order_.empty()) {
         const auto oldest = glyph_order_.front();
-        glyph_bytes_ -= glyphs_.at(oldest).coverage.size();
+        glyph_bytes_ -= glyphs_.at(oldest).cache_bytes();
         glyphs_.erase(oldest); glyph_order_.pop_front();
     }
 }
@@ -724,6 +746,32 @@ bool Font::placeholder(char32_t scalar, Glyph& glyph) {
     return true;
 }
 
+bool Font::Glyph::pack_coverage(const std::uint8_t* pixels) {
+    if (width > 64 || rows > 64 || width * rows < 512) return false;
+    const auto area = width * rows;
+    const auto occupied = std::count_if(pixels, pixels + area, [](auto value) { return value != 0; });
+    const std::size_t packed_bytes = ((width + 7) / 8) * rows + occupied;
+    if (packed_bytes + sparse_entry_allowance >= area) return false;
+    coverage.resize(packed_bytes);
+    auto* out = coverage.data();
+    for (unsigned row = 0; row < rows; ++row) {
+        for (unsigned col = 0; col < width; col += 8) {
+            auto* flags = out++;
+            const auto count = std::min(8U, width - col);
+            unsigned bits = 0;
+            for (unsigned i = 0; i < count; ++i) {
+                const auto value = *pixels++;
+                if (!value) continue;
+                bits |= 1U << i;
+                *out++ = value;
+            }
+            *flags = static_cast<std::uint8_t>(bits);
+        }
+    }
+    sparse = true;
+    return true;
+}
+
 bool Font::rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic, int weight_adjustment, Glyph& glyph) {
     const auto loaded = FT_Load_Glyph(static_cast<FT_Face>(face_), glyph_index, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL);
     if (loaded) return fail("Font glyph load failed", loaded, scalar);
@@ -743,9 +791,13 @@ bool Font::rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool
         bitmap.rows) return fail("Unsupported glyph pixel format", 0, scalar);
     glyph.left = slot->bitmap_left; glyph.top = slot->bitmap_top;
     glyph.width = bitmap.width; glyph.rows = bitmap.rows;
+    const bool contiguous = bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && bitmap.pitch >= 0 &&
+        static_cast<unsigned>(bitmap.pitch) == bitmap.width;
+    if (bitmap.width && bitmap.rows > glyph_cache_limit_bytes_ / bitmap.width)
+        return fail("Font glyph exceeds cache budget", 0, scalar);
+    if (file_stream_ && contiguous && glyph.pack_coverage(bitmap.buffer)) return true;
     glyph.coverage.resize(static_cast<std::size_t>(bitmap.width) * bitmap.rows);
-    if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && bitmap.pitch >= 0 &&
-        static_cast<unsigned>(bitmap.pitch) == bitmap.width) {
+    if (contiguous) {
         if (!glyph.coverage.empty()) std::memcpy(glyph.coverage.data(), bitmap.buffer, glyph.coverage.size());
     } else {
         for (unsigned row = 0; row < bitmap.rows; ++row) {
@@ -771,19 +823,15 @@ const Font::Glyph* Font::warm_glyph(char32_t scalar, bool bold, bool italic, int
     if (cached == glyphs_.end()) {
         Glyph glyph;
         if (!(index ? rasterize(scalar, index, bold, italic, weight_adjustment, glyph) : placeholder(scalar, glyph))) return nullptr;
-        if (glyph.coverage.size() > glyph_cache_limit_bytes_) {
+        const auto bytes = glyph.cache_bytes();
+        if (bytes > glyph_cache_limit_bytes_) {
             fail("Font glyph exceeds cache budget", 0, scalar);
             return nullptr;
         }
-        while (!glyph_order_.empty() && glyph_bytes_ + glyph.coverage.size() > glyph_cache_limit_bytes_) {
-            const auto oldest = glyph_order_.front();
-            glyph_bytes_ -= glyphs_.at(oldest).coverage.size();
-            glyphs_.erase(oldest);
-            glyph_order_.pop_front();
-        }
+        trim_glyph_cache(glyph_cache_limit_bytes_ - bytes, glyph_order_.size());
         glyph_order_.push_back(key);
         glyph.age = std::prev(glyph_order_.end());
-        glyph_bytes_ += glyph.coverage.size();
+        glyph_bytes_ += bytes;
         cached = glyphs_.emplace(key, std::move(glyph)).first;
     }
     glyph_order_.splice(glyph_order_.end(), glyph_order_, cached->second.age);
@@ -814,7 +862,7 @@ bool Font::draw(Canvas& canvas, char32_t scalar, int x, int baseline, std::uint8
     const auto blend_start_us = timing ? esp_timer_get_time() : 0;
 #endif
     canvas.blend_glyph(static_cast<std::int64_t>(x) + glyph->left, static_cast<std::int64_t>(baseline) - glyph->top,
-                       glyph->width, glyph->rows, glyph->coverage, gray);
+                       glyph->width, glyph->rows, glyph->coverage, gray, glyph->sparse);
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
     if (timing) timing->glyph_blend_us += esp_timer_get_time() - blend_start_us;
 #endif
