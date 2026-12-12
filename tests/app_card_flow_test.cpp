@@ -504,7 +504,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.complete_content();
         auto upload = app.take_network_request();
         assert(upload && upload->request.method == "PUT");
-        app.complete_network(upload->id, 200, "{}", ""); driver.present();
+        driver.confirm_upload(*upload);
         assert(*app.saved_record() == saved && read(progress_path) == progress_bytes);
     }
     {
@@ -649,7 +649,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.complete_content();
         auto upload = app.take_network_request();
         assert(upload && upload->request.method == "PUT" && *app.saved_record() == saved);
-        app.complete_network(upload->id, 200, "{}", ""); driver.present();
+        driver.confirm_upload(*upload);
         assert(*app.saved_record() == saved);
     }
     {
@@ -719,7 +719,7 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.tap(60, 50); assert(!app.pending_frame() && app.view() == View::NetworkClosing);
         if (settings_existed) write(settings, original_settings); else fs::remove(settings);
         app.complete_network(upload->id, 200, "{}", ""); driver.present();
-        assert(app.view() == View::Sync && *app.saved_record() == sync_saved);
+        assert(app.view() == View::Sync && !app.take_network_request() && *app.saved_record() == sync_saved);
         driver.close(); driver.present();
         driver.sync_view(); const auto recheck = driver.check_remote();
         app.complete_network(recheck.id, 401, "{}", ""); driver.present(); driver.refresh();
@@ -730,7 +730,7 @@ void card_sync_and_mapping(const Context& ctx) {
         app.complete_network(retry.id, 200, "{}", ""); driver.present();
         driver.tap(180, 1164); driver.present(); driver.tap(500, 1120); driver.present();
         upload = app.take_network_request(); assert(upload && upload->request.method == "PUT");
-        app.complete_network(upload->id, 200, "{}", ""); driver.present(); driver.refresh();
+        driver.confirm_upload(*upload); driver.refresh();
         assert(*app.saved_record() == sync_saved);
     }
     {

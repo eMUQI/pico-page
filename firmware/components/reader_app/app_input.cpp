@@ -834,7 +834,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (!retry_path.empty()) open(retry_path);
         return;
     case SyncCancel:
-        sync_cancelled(uploading);
+        sync_cancelled();
         draw_sync();
         break;
     case Library:
@@ -1120,7 +1120,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             clear_page_history(); begin_seek(target); return;
         }
         std::uint32_t start;
-        if (!seek(target, start, tr("远端位置无法恢复")))
+        if (!seek(target, start, tr("云端位置无法恢复")))
             return;
         const auto origin = session.visible_record();
         cancel_sync();
@@ -1380,7 +1380,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
             sync_return = confirmed_sync_return;
             if (resume_reading) { recover_body(); return; }
             if (kind == ContentJob::Kind::LockScreenList || kind == ContentJob::Kind::LockScreenPreview) draw_power();
-            else if (mapping) { sync_cancelled(false); draw_sync(); }
+            else if (mapping) { sync_cancelled(); draw_sync(); }
             else if (preview && font_picker_open) cancel_font_picker();
             else if (preview) {
                 typography_preview.reset();

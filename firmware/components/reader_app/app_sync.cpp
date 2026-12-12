@@ -58,7 +58,6 @@ void ReaderApp::Impl::verify_account() {
             account_check = next;
             account_hold = std::make_shared<std::atomic_bool>(false);
             active_network = ++network_sequence;
-            uploading = false;
             network_cancel = std::make_shared<std::atomic_bool>(false);
             network_request = NetworkOperation{active_network, std::move(request), network_cancel, account_hold, std::move(targets)};
             account_page = AccountPage::Verifying;
@@ -72,7 +71,7 @@ void ReaderApp::Impl::draw_sync_comparison() {
     if (!panel_background(508, false)) return;
     canvas.line(0, 508, 683, 508, 1, 3);
     text(tr("两端位置不同"), 36, 550, 32, 612, 1, true);
-    note(tr("点选要继续的位置。不会自动改动远端。"), 612);
+    note(tr("点选要继续的位置。不会自动改动云端。"), 612);
     const int order = further();
     outline(36, 674, 297, 250, order < 0 ? 3 : 2); outline(351, 674, 297, 250, order < 0 ? 2 : 3);
     text(tr("本机"), 56, 694, 24, 258, 3);
@@ -82,7 +81,7 @@ void ReaderApp::Impl::draw_sync_comparison() {
     canvas.line(36, 872, 332, 872, 12, 2);
     center(tr("留在这里"), 36, 882, 297, 24);
     hits.push_back({36, 674, 297, 250, SyncStay});
-    text(tr("远端"), 371, 694, 24, 256, 3);
+    text(tr("云端"), 371, 694, 24, 256, 3);
     title_lines(body, anchor_label(*remote_anchor), 371, 738, 256, 28, true, 2);
     text(remote_book_percent(), 371, 806, 24, 256);
     const auto device = remote_device.empty() ? std::string(tr("其他设备")) : remote_device;
@@ -158,12 +157,13 @@ void ReaderApp::Impl::draw_sync() {
             : clock_time::valid(now) ? trf("设备时钟 · {tz}", {{"tz", tz}}) : tr("设备时钟")
         : txt_name(book_path) ? tr("TXT · 仅本机保存")
         : !badge_configured ? tr("阅读进度 · 未设置账户")
-        : uploading ? tr("阅读进度 · 正在上传")
+        : sync_state == SyncState::Uploading || sync_state == SyncState::Confirming ? tr("阅读进度 · 正在同步")
         : content_loading ? tr("阅读进度 · 正在准备")
         : active_network ? tr("阅读进度 · 正在检查")
-        : sync_state == SyncState::NoRecord ? tr("阅读进度 · 远端无记录")
+        : sync_state == SyncState::NoRecord || sync_state == SyncState::MissingUpload ? tr("阅读进度 · 云端无记录")
         : sync_state == SyncState::Same ? tr("阅读进度 · 两端一致")
-        : sync_state == SyncState::Uploaded ? tr("阅读进度 · 已上传")
+        : sync_state == SyncState::Uploaded ? tr("阅读进度 · 已同步")
+        : needs_confirmation(badge_config) ? tr("阅读进度 · 同步未完成")
         : tr("阅读进度 · 未检查");
     text(summary, 36, top_for_middle(ui, 24, strip_top + panel_strip / 2), 24, 470, 3);
 
@@ -248,19 +248,20 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
     sync_information_card(tr("本机"), local_position(), tr("这台设备") + std::string(" · ") + saved,
                           panel_card_left, panel_card_width, body);
     const auto remote = [&](const std::string& value, const std::string& detail, bool position = false) {
-        sync_information_card(tr("远端"), value, detail, panel_card_right, panel_card_width, position ? body : ui);
+        sync_information_card(tr("云端"), value, detail, panel_card_right, panel_card_width, position ? body : ui);
     };
     if (active_network || content_loading) {
-        remote(uploading ? tr("上传中…") : content_loading ? tr("准备中…") : tr("检查中…"), "");
-        sync_hint(uploading ? tr("已发出的上传在取消后仍可能生效。") : tr("取消后保留本机位置。"), 1);
-        sync_actions({0, account_action.label}, {SyncCancel, uploading ? tr("取消上传") : tr("取消同步")});
+        const bool syncing = sync_state == SyncState::Uploading || sync_state == SyncState::Confirming;
+        remote(syncing ? tr("正在同步…") : content_loading ? tr("准备中…") : tr("检查中…"), "");
+        sync_hint(syncing ? tr("已发出的上传在取消后仍可能生效。") : tr("取消后保留本机位置。"), 1);
+        sync_actions({0, account_action.label}, {SyncCancel, tr("取消同步")});
         if (content_loading) loading_cancel = hits.back();
         return;
     }
     if (wifi_worker || network_worker_id) {
         remote(tr("未检查"), "");
         status(tr("请先结束当前任务。"));
-        sync_actions({0, account_action.label}, {0, tr("检查远端位置")});
+        sync_actions({0, account_action.label}, {0, tr("检查云端进度")});
         return;
     }
     if (!saved_network) {
@@ -271,15 +272,21 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
     }
     if (!enabled) {
         remote(tr("未检查"), "");
-        status(tr("Wi-Fi 已关闭。可打开无线并检查远端位置。"));
+        status(tr("Wi-Fi 已关闭。可打开无线并检查云端进度。"));
         sync_actions(account_action, {SyncEnable, tr("打开 Wi-Fi 并检查"), true});
         return;
     }
-    switch (sync_state) {
+    const bool retry = sync_state == SyncState::Unchecked && needs_confirmation(badge_config);
+    switch (retry ? SyncState::Uncertain : sync_state) {
     case SyncState::NoRecord:
         remote(tr("无记录"), tr("没有阅读位置"));
-        status(tr("远端无记录。可上传本机位置供其他设备接续。"));
+        status(tr("云端无记录。可上传本机位置供其他设备接续。"));
         sync_actions({SyncUpload, tr("上传本机位置…"), true}, {SyncCheck, tr("再次检查")});
+        break;
+    case SyncState::MissingUpload:
+        remote(tr("无记录"), tr("没有阅读位置"));
+        status(tr("云端尚无这本书的阅读进度，本机位置未改变。"));
+        sync_actions({SyncUpload, tr("上传本机位置…")}, {Back, tr("继续阅读"), true});
         break;
     case SyncState::Same:
         remote(local_position(), tr("与本机相同"), true);
@@ -288,18 +295,18 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
         break;
     case SyncState::Unmapped:
         remote(remote_position(), remote_device, remote_anchor.has_value());
-        status(tr("找不到远端位置对应的段落，未跳转。两端的书可能是不同版本。"));
+        status(tr("找不到云端位置对应的段落，未跳转。两端的书可能是不同版本。"));
         sync_actions({SyncUpload, tr("上传本机位置…")}, {Back, tr("继续阅读"), true});
         break;
     case SyncState::Uploaded:
-        remote(tr("未检查"), "");
-        status(tr("服务器已接收上传。可再次检查远端位置。"));
-        sync_actions(account_action, {SyncCheck, tr("再次检查")});
+        remote(local_position(), tr("与本机相同"), true);
+        status(tr("已同步"));
+        sync_actions(account_action, {Back, tr("继续阅读"), true});
         break;
     case SyncState::Uncertain:
-        remote(tr("未确认"), "");
-        status(tr("上传结果未确认。请重新检查远端。"));
-        sync_actions(account_action, {SyncCheck, tr("重新检查"), true});
+        remote(tr("同步未完成"), "");
+        status(tr("暂时无法确认同步结果，请稍后重试。"));
+        sync_actions(account_action, {SyncCheck, tr("重试"), true});
         break;
     case SyncState::Unauthorized:
         remote(tr("未检查"), "");
@@ -308,7 +315,7 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
         break;
     case SyncState::Failed:
         remote(tr("未检查"), "");
-        status(tr("没有取得远端位置。"));
+        status(tr("没有取得云端位置。"));
         sync_actions(account_action, {SyncCheck, tr("重试"), true});
         break;
     case SyncState::LinkFailed:
@@ -320,13 +327,12 @@ void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const
     case SyncState::ConfigChanged:
         remote(tr("未检查"), "");
         status(tr("同步账户已更改，请重新检查。"));
-        sync_actions(account_action, {SyncCheck, tr("检查远端位置"), true});
+        sync_actions(account_action, {SyncCheck, tr("检查云端进度"), true});
         break;
     default:
         remote(tr("未检查"), "");
-        status(sync_badge() == tr("待核实") ? tr("上次上传结果未确认，请重新检查远端。")
-                                          : tr("先读取远端位置，再决定是否上传。"));
-        sync_actions(account_action, {SyncCheck, tr("检查远端位置"), true});
+        status(tr("先读取云端位置，再决定是否上传。"));
+        sync_actions(account_action, {SyncCheck, tr("检查云端进度"), true});
     }
 }
 
@@ -354,9 +360,15 @@ void ReaderApp::Impl::check_sync(bool automatic) {
     sync_status.clear();
     std::string detail;
     refresh_badge_config();
+    if (wifi_enabled() && sync::load_config(root, sync_config, detail)) start_sync_query(automatic);
+    draw_sync();
+    overlay();
+}
+
+void ReaderApp::Impl::start_sync_query(bool automatic) {
+    std::string detail;
     sync::HttpRequest request;
-    if (!wifi_enabled() || !sync::load_config(root, sync_config, detail)) {
-    } else if (!sync::build_get_request(sync_config, document.metadata().partial_md5, request, detail)) {
+    if (!sync::build_get_request(sync_config, document.metadata().partial_md5, request, detail)) {
         sync_state = SyncState::Failed;
         sync_status = tr("无法生成同步请求，请检查同步账户。");
     } else {
@@ -367,15 +379,13 @@ void ReaderApp::Impl::check_sync(bool automatic) {
         } else {
             sync_link_pinned = !targets.automatic;
             sync_link_name = targets.automatic ? "" : targets.networks.front().ssid;
-            sync_hold = std::make_shared<std::atomic_bool>(false);
+            if (!network::live(sync_hold)) sync_hold = std::make_shared<std::atomic_bool>(false);
+            if (needs_confirmation(sync_config)) sync_state = SyncState::Confirming;
             active_network = ++network_sequence;
-            uploading = false;
             network_cancel = std::make_shared<std::atomic_bool>(false);
             network_request = NetworkOperation{active_network, std::move(request), network_cancel, sync_hold, std::move(targets)};
         }
     }
-    draw_sync();
-    overlay();
 }
 
 void ReaderApp::Impl::upload() {
@@ -421,8 +431,13 @@ void ReaderApp::Impl::send_upload(const ReadingRecord& record, const std::string
         return;
     }
     auto targets = wifi_targets(detail, !sync_link_pinned);
-    upload_record = record;
-    uploading = true;
+    outgoing_upload = UploadSnapshot{record, xpointer};
+    sync_state = SyncState::Uploading;
+    sync_checked = false;
+    remote_anchor.reset();
+    remote_place.reset();
+    remote_device.clear();
+    remote_fraction = -1;
     active_network = ++network_sequence;
     network_cancel = std::make_shared<std::atomic_bool>(false);
     network_request = NetworkOperation{active_network, std::move(request), network_cancel, sync_hold, std::move(targets)};
@@ -436,7 +451,11 @@ void ReaderApp::Impl::network_complete(std::uint64_t id, int status, const std::
     if (id != active_network || !active_network)
         return;
     if (account_check) { account_complete(status, failure, link); return; }
-    if (uploading && upload_record) { uncertain_record = upload_record; uncertain_config = sync_config; }
+    const bool uploading = sync_state == SyncState::Uploading;
+    const bool confirming = sync_state == SyncState::Confirming;
+    const bool read_back = uploading && link == LinkFailure::None && sync::should_read_back_upload(status);
+    if (read_back) remember_upload();
+    else outgoing_upload.reset();
     active_network = 0;
     if (view != View::Sync) {
         cancel_sync();
@@ -448,63 +467,60 @@ void ReaderApp::Impl::network_complete(std::uint64_t id, int status, const std::
     if (!sync::load_config(root, current, detail) || !same_account(current, sync_config)) {
         cancel_sync();
         sync_state = SyncState::ConfigChanged;
-    } else if (!failure.empty()) {
-        sync_checked = false;
-        remote_anchor.reset();
-        sync_state = uploading ? SyncState::Uncertain : link != LinkFailure::None ? SyncState::LinkFailed : SyncState::Failed;
-        if (sync_state == SyncState::LinkFailed)
+    } else if (read_back) {
+        start_sync_query(!sync_link_pinned);
+        if (active_network) return;
+    } else if (status == 401 || status == 403) {
+        sync_state = SyncState::Unauthorized;
+    } else if (link != LinkFailure::None) {
+        sync_state = confirming ? SyncState::Uncertain : SyncState::LinkFailed;
+        if (!confirming)
             sync_status = sync_link_pinned && link == LinkFailure::NotNearby
                 ? trf("指定的「{network}」不在附近，没有连接其他网络。", {{"network", sync_link_name}}) : failure;
-        else if (sync_state == SyncState::Failed) sync_status = tr("没有连上同步服务器。");
     } else if (uploading) {
-        remote_anchor.reset();
-        if (sync::upload_confirmed(status, detail) && upload_record && session.saved_record() &&
-            *session.saved_record() == *upload_record) {
-            acknowledged_record = upload_record; acknowledged_config = sync_config; uncertain_record.reset();
-            sync_state = SyncState::Uploaded;
-        } else {
-            uncertain_record = upload_record; uncertain_config = sync_config;
-            sync_state = status == 401 || status == 403 ? SyncState::Unauthorized : SyncState::Uncertain;
-        }
-        sync_checked = false;
+        sync_state = SyncState::Failed;
+        sync_status = tr("服务器拒绝了上传，请稍后重试。");
+    } else if (!failure.empty()) {
+        sync_state = confirming ? SyncState::Uncertain : SyncState::Failed;
+        if (!confirming) sync_status = tr("没有连上同步服务器。");
     } else {
-        const auto remote = sync::parse_remote(status, bytes);
+        const auto remote = sync::parse_remote(status, bytes, document.metadata().partial_md5);
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const char* remote_status = remote.status == sync::RemoteStatus::Found ? "Found" :
             remote.status == sync::RemoteStatus::NoRecord ? "NoRecord" :
             remote.status == sync::RemoteStatus::Unauthorized ? "Unauthorized" : "Error";
         ESP_LOGI("reader_sync", "http_status=%d remote_status=%s", status, remote_status);
 #endif
-        if (remote.status == sync::RemoteStatus::NoRecord || remote.status == sync::RemoteStatus::Found) {
-            const auto& book_id = document.metadata().book_id;
-            const auto matches_check = [&](const std::optional<ReadingRecord>& record, const sync::Config& account) {
-                return record && record->book_id == book_id && same_account(account, sync_config);
-            };
-            if (matches_check(uncertain_record, uncertain_config)) uncertain_record.reset();
-            if (matches_check(acknowledged_record, acknowledged_config)) acknowledged_record.reset();
-        }
         if (remote.status == sync::RemoteStatus::NoRecord) {
-            sync_checked = true; sync_state = SyncState::NoRecord;
+            clear_sync_acknowledgement();
+            sync_checked = true;
+            sync_state = confirming ? SyncState::MissingUpload : SyncState::NoRecord;
+            if (confirming) unconfirmed_upload.reset();
         } else if (remote.status == sync::RemoteStatus::Found) {
-            Anchor candidate;
-            sync::PartPosition place;
             sync_checked = true;
             remote_fraction = remote.progress_fraction;
             remote_device = remote.device;
-            if (async_content) { begin_mapping(ContentJob::Kind::MapDownload, remote.progress); return; }
-            sync::from_xpointer(document, remote.progress, sync_config.dom_version, candidate, detail, {}, &place);
-            accept_remote_mapping(candidate, place, detail);
+            if (confirming && remote.progress == unconfirmed_upload->xpointer && session.saved_record() &&
+                unconfirmed_upload->record == *session.saved_record()) {
+                accept_remote_mapping(unconfirmed_upload->record.anchor, {}, {});
+            } else if (async_content) {
+                if (!confirming) sync_state = SyncState::Comparing;
+                begin_mapping(ContentJob::Kind::MapDownload, remote.progress);
+                return;
+            } else {
+                Anchor candidate;
+                sync::PartPosition place;
+                sync::from_xpointer(document, remote.progress, sync_config.dom_version, candidate, detail, {}, &place);
+                accept_remote_mapping(candidate, place, detail);
+            }
         } else {
-            sync_checked = false;
-            sync_state = remote.status == sync::RemoteStatus::Unauthorized ? SyncState::Unauthorized : SyncState::Failed;
+            sync_state = confirming ? SyncState::Uncertain : SyncState::Failed;
             if (sync_state == SyncState::Failed)
-                sync_status = status != 200 ? trf("同步服务返回 HTTP {status}，没有取得远端位置。", {{"status", std::to_string(status)}})
-                                            : tr("同步服务返回的内容无法识别，没有取得远端位置。");
+                sync_status = status != 200 ? trf("同步服务返回 HTTP {status}，没有取得云端位置。", {{"status", std::to_string(status)}})
+                                            : tr("同步服务返回的内容无法识别，没有取得云端位置。");
         }
     }
-    if (!sync_checked || sync_state == SyncState::Same) network::release(sync_hold);
-    uploading = false;
-    upload_record.reset();
+    if (!sync_checked) network::release(sync_hold);
     draw_sync();
     overlay();
 }

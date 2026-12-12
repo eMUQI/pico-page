@@ -284,6 +284,19 @@ NetworkOperation Driver::check_remote_at(int line) {
     return *request;
 }
 
+void Driver::confirm_upload(const NetworkOperation& upload) {
+    assert(upload.request.method == "PUT");
+    app.complete_network(upload.id, 200, "{}", "");
+    assert(!app.pending_frame() && network::live(upload.session));
+    const auto readback = app.take_network_request();
+    assert(readback && readback->id != upload.id && readback->request.method == "GET");
+    assert(readback->session == upload.session && readback->request.body.empty());
+    app.complete_network(readback->id, 200, upload.request.body, "");
+    present();
+    assert(std::string_view(app.sync_state()) == "uploaded" && !network::live(upload.session));
+    assert(!app.take_network_request());
+}
+
 void Driver::typography() {
     tap(342, 500);
     assert(app.view() == View::Tools);

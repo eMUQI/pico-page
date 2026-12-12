@@ -331,7 +331,12 @@ void execute_request(NetworkJob &job) {
 void run_request(NetworkJob &job) {
 #endif
     const auto& cancelled = *job.operation.cancelled;
-    if (cancelled.load() || !pico_page::network::live(job.operation.session)) return;
+    if (cancelled.load()) return;
+    if (!pico_page::network::live(job.operation.session)) {
+        job.error = "Wi-Fi 连接已断开，请重试。";
+        job.failure = pico_page::LinkFailure::Other;
+        return;
+    }
     if (!network_stage(job, 1, [&] { return ensure_station(job.operation.targets, cancelled, job.error, job.failure, job.language); })) return;
     publish_wifi(pico_page::WifiPhase::Clock, station_target.ssid);
     platform::ConnectFailure failure;
@@ -348,7 +353,7 @@ void run_request(NetworkJob &job) {
                                       job.error, job.operation.cancelled.get());
     });
     if (!okay) {
-        job.error = request.method == "GET" ? "同步服务不可达，请检查网络或服务地址后重试。" : "上传结果未确认，请重新查询远端。";
+        job.error = "同步服务不可达，请检查网络或服务地址后重试。";
         pico_page::network::release(job.operation.session);
     } else if (!cancelled.load()) holds.await_decision(job.operation.session, esp_timer_get_time());
 }
@@ -984,11 +989,13 @@ void pico_page::runtime::run() {
                         network_busy = true;
                     else {
                         delete job;
-                        app->complete_network(request->id, 0, "", "设备暂时无法联网，请稍后重试。");
+                        app->complete_network(request->id, 0, "", "设备暂时无法联网，请稍后重试。",
+                                              pico_page::LinkFailure::Other);
                         present(*app);
                     }
                 } else {
-                    app->complete_network(request->id, 0, "", "设备暂时无法联网，请稍后重试。");
+                    app->complete_network(request->id, 0, "", "设备暂时无法联网，请稍后重试。",
+                                          pico_page::LinkFailure::Other);
                     present(*app);
                 }
             }

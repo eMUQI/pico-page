@@ -466,8 +466,8 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
                 const bool memory = foreground_job->start_failure() == ContentJob::StartFailure::InternalMemory;
                 foreground_job.reset(); content_loading = false;
                 cancel_sync();
-                sync_status = memory ? tr("内部内存不足，无法启动位置准备。请重新检查，本机位置未改动。")
-                                     : tr("暂时无法准备位置，请重新检查。本机位置没有改动。");
+                sync_status = memory ? tr("内部内存不足，无法启动位置准备。本机位置未改动。")
+                                     : tr("暂时无法准备位置，请稍后重试。本机位置没有改动。");
                 draw_sync(); overlay(); return;
             }
             if (foreground_job->request.kind == ContentJob::Kind::LockScreenPreview) {
@@ -556,7 +556,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
             upload_mapping_failed(job->result.error);
         } else if (!sync_checked || !request.record || !session.saved_record() || !(*session.saved_record() == *request.record)) {
             cancel_sync();
-            sync_status = tr("阅读位置已经改变，请重新检查。");
+            sync_status = tr("阅读位置已经改变，请重试。");
         } else {
             view = View::Sync;
             send_upload(*request.record, job->result.xpointer, job->result.progress_fraction);

@@ -1024,7 +1024,8 @@ bool ReaderApp::background_due() const {
 #if !defined(ESP_PLATFORM) || defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
 const char *ReaderApp::sync_state() const {
     static constexpr const char *names[] = {"unchecked", "no-record", "same", "different", "unmapped", "uploaded",
-                                            "uncertain", "unauthorized", "failed", "link-failed", "config-changed"};
+                                            "uncertain", "unauthorized", "failed", "link-failed", "config-changed",
+                                            "uploading", "confirming", "comparing", "missing-upload"};
     return names[static_cast<unsigned>(impl_->sync_state)];
 }
 int ReaderApp::sync_order() const { return impl_->sync_state == Impl::SyncState::Different ? impl_->further() : 0; }

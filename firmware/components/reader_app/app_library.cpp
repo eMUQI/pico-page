@@ -579,7 +579,7 @@ void ReaderApp::Impl::manage_book() {
         return;
     }
     if (acknowledged_record && acknowledged_record->book_id == detail_metadata.book_id) acknowledged_record.reset();
-    if (uncertain_record && uncertain_record->book_id == detail_metadata.book_id) uncertain_record.reset();
+    if (unconfirmed_upload && unconfirmed_upload->record.book_id == detail_metadata.book_id) unconfirmed_upload.reset();
     covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return cover.path == detail_path; }), covers.end());
     if (delete_original) {
         if (last_book == detail_path) last_book.clear();
@@ -591,7 +591,7 @@ void ReaderApp::Impl::manage_book() {
         for (auto& entry : library_listing.entries) {
             if (entry.path == detail_path) { entry.described = false; entry.status.clear(); break; }
         }
-        message = tr("本地进度已清除，远端记录未修改");
+        message = tr("本地进度已清除，云端记录未修改");
         inspect_book(detail_path, true);
     }
     overlay();
