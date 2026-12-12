@@ -911,10 +911,18 @@ void card_refresh_and_parts(const Context& ctx) {
             assert(app.view() == View::RefreshInterval);
             const auto disabled_pixels = app.canvas().pixels();
             const auto book_settings_before = read(settings);
+            driver.tap(90, 600); assert(!app.pending_frame());
             driver.tap(90, 480); driver.present();
             const auto maximum_pixels = app.canvas().pixels();
             assert(maximum_pixels != disabled_pixels);
+            driver.tap(600, 600); assert(!app.pending_frame());
+            driver.tap(90, 480); driver.present();
+            driver.tap(600, 600); driver.present();
+            assert(app.canvas().pixels() == maximum_pixels);
             driver.tap(600, 480); driver.present();
+            assert(app.canvas().pixels() == disabled_pixels);
+            driver.tap(600, 480); driver.present();
+            driver.tap(90, 600); driver.present();
             assert(app.canvas().pixels() == disabled_pixels);
             driver.tap(90, 480); driver.present();
             assert(app.canvas().pixels() == maximum_pixels);
@@ -925,8 +933,8 @@ void card_refresh_and_parts(const Context& ctx) {
             driver.tap(90, 480); driver.present();
             driver.tap(500, 1120); driver.present();
             const auto saved = FileStore(card.string()).load_settings("Books/book.epub").settings;
-            assert(saved.balanced_full_refresh_pages == (mode == "balanced" ? 30 : 0));
-            assert(saved.fast_full_refresh_pages == (mode == "fast" ? 30 : 0));
+            assert(saved.balanced_full_refresh_pages == (mode == "balanced" ? 100 : 0));
+            assert(saved.fast_full_refresh_pages == (mode == "fast" ? 100 : 0));
         }
     }
     {
@@ -939,16 +947,16 @@ void card_refresh_and_parts(const Context& ctx) {
         driver.tap(340, 500); driver.present(); driver.tap(480, 1140); driver.present();
         driver.tap(340, 1170); driver.present();
         assert(app.view() == View::RefreshInterval); driver.refresh();
-        for (int value = 26; value <= 30; ++value) { driver.tap(600, 480); driver.present(); }
+        driver.tap(600, 600); driver.present();
         const auto interval_pixels = app.canvas().pixels();
-        driver.tap(600, 480); driver.present();
+        driver.tap(600, 600); driver.present();
         assert(app.canvas().pixels() != interval_pixels);
         driver.refresh();
-        driver.tap(90, 480); driver.present();
+        driver.tap(90, 600); driver.present();
         assert(app.canvas().pixels() == interval_pixels);
-        for (int value = 29; value >= 26; --value) { driver.tap(90, 480); driver.present(); }
+        driver.tap(600, 480); driver.present();
         driver.tap(500, 1120); driver.present();
-        assert(FileStore(card.string()).load_settings("Books/book.epub").settings.balanced_full_refresh_pages == 26);
+        assert(FileStore(card.string()).load_settings("Books/book.epub").settings.balanced_full_refresh_pages == 81);
         assert(*app.saved_record() == saved);
         driver.close(); driver.present();
         driver.tap(340, 500); driver.present(); driver.tap(50, 50); driver.present();
