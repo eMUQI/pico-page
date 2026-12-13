@@ -760,6 +760,7 @@ void ContentJob::run() {
         session->metrics_cached = session->allow_metric_cache && font.cache_horizontal_metrics(chapter_memory_available, stop);
     }
     if (stop()) return;
+    if (!font.valid()) { result.error = "Font glyph metrics failed"; return; }
     const auto retry_font_read = [&] {
         const auto part = std::make_pair(request.chapter, request.part);
         const bool retried = session->font_cache.retried_part == part;
@@ -776,11 +777,15 @@ void ContentJob::run() {
         release(source);
         session->author_fonts.clear();
         session->loaded = false;
+        ContentCacheEntry loaded;
         if (!load_content(FileStore(request.root), document, request.chapter, source, result.error,
-                          request.layout.original_epub ? ChapterLoad::OriginalLayout : ChapterLoad::Layout, request.part, stop)) {
+                          request.layout.original_epub ? ChapterLoad::OriginalLayout : ChapterLoad::Layout, request.part, stop,
+                          request.layout.original_epub ? &loaded : nullptr)) {
             if (result.error == kChapterCancelled) result.error.clear();
             return;
         }
+        session->chapter_from_cache = loaded.from_disk;
+        loaded = {};
         if (source.author_style_fallback) {
             result.pagination_style_unavailable = true;
             result.error = "Original layout unavailable for page counting";
@@ -797,7 +802,10 @@ void ContentJob::run() {
         const auto start = readable_offset(source, result.offset, request.layout.original_epub);
         if (start >= source.text.size()) {
             session->font_cache.retried_part.reset();
-            result.part_done = true; result.last_part = source.last_part; return;
+            result.part_done = true; result.last_part = source.last_part;
+            if (request.cache_counted_chapter && request.layout.original_epub && !session->chapter_from_cache)
+                result.content_cache = prepare_counted_chapter_cache(document, request.chapter, source, stop);
+            return;
         }
         const auto page = plan_content(font, source, start, request.layout, false, stop, &session->author_fonts);
         if (session->font_cache.read_failed) { retry_font_read(); return; }

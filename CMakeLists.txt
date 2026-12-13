@@ -136,6 +136,8 @@ target_link_libraries(graphics_test PRIVATE reader_graphics)
 target_include_directories(graphics_test PRIVATE firmware/components/reader_graphics/third_party/qrcodegen)
 target_compile_options(graphics_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME graphics COMMAND graphics_test)
+add_test(NAME graphics_file COMMAND graphics_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf)
 
 set(document_fixtures ${CMAKE_CURRENT_BINARY_DIR}/document-fixtures)
 add_custom_target(document_fixtures_target

@@ -9,8 +9,14 @@ bool ReaderApp::Impl::chapter_prefetch_due(bool allow_unsaved) const {
     if (!next_page) return false;
     const auto after_next = readable_offset(next_page->end);
     if (after_next == chapter.text.size()) return true;
-    const auto page_span = next_page->end > next_page->start ? next_page->end - next_page->start : 0;
-    return page_span > 0 && chapter.text.size() - after_next <= page_span;
+    if (next_page->end <= next_page->start) return false;
+    const auto page_span = next_page->end - next_page->start;
+    const auto remaining = chapter.text.size() - after_next;
+    if (remaining <= page_span) return true;
+    constexpr std::size_t idle_page_spans = 8;
+    return next_bitmap && !session.needs_save() && !chapter_cache_write_needed && !counting_session &&
+           chapter.last_part && reading_detail() == ChapterLoad::Original &&
+           remaining <= idle_page_spans * page_span;
 }
 
 void ReaderApp::Impl::prepare_chapter() {
@@ -762,6 +768,14 @@ void ReaderApp::Impl::poll_counting_job() {
     }
     auto& starts = chapter_pages[counting_index][counting_part];
     if (!reserve_page_starts(starts, result.starts.size())) return;
+    if (request.cache_counted_chapter && !result.content_cache.bytes.empty() && result.part_done &&
+        !job->cancellation_requested() && !recent_chapter_cache && !prepared_chapter &&
+        view == View::Reading && request.pagination_identity &&
+        request.pagination_identity->book_id == document.metadata().book_id &&
+        cache_usage().retained + result.content_cache.bytes.capacity() <= cache_target) {
+        recent_cache_write_needed = true;
+        recent_chapter_cache = std::make_shared<ContentCacheEntry>(std::move(job->result.content_cache));
+    }
     starts.insert(starts.end(), result.starts.begin(), result.starts.end());
     if (result.part_done || !result.starts.empty()) completed_font_scan_slices = 0;
     counting_offset = result.offset;

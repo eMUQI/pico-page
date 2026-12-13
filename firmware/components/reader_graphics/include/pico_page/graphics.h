@@ -34,7 +34,7 @@ public:
 private:
     friend class Font;
     void blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, unsigned glyph_height,
-                     const std::vector<std::uint8_t>& mask, std::uint8_t gray);
+                     const std::vector<std::uint8_t>& mask, std::uint8_t gray, bool sparse);
     int width_;
     int height_;
     std::vector<std::uint8_t> pixels_;
@@ -49,7 +49,7 @@ struct FontMetrics {
 /** A single-owner font face; callers serialize sizing, measuring and drawing. */
 class Font {
 public:
-    /** Cache budgets exclude FreeType and container overhead; zero budgets are clamped to one. */
+    /** Cache budgets exclude FreeType allocations. Zero budgets are clamped to one. */
     explicit Font(std::size_t glyph_cache_limit_bytes = 1024U * 1024, std::size_t advance_cache_limit = 8192);
     ~Font();
     Font(const Font&) = delete;
@@ -63,7 +63,7 @@ public:
     bool open_fallback();
     /** Cache validated raw SFNT metrics from a file-backed face if memory permits. Failure preserves normal streaming. */
     bool cache_horizontal_metrics(bool (*memory_available)(std::size_t), const std::function<bool()>& stop);
-    /** Cache validated raw SFNT hmtx, loca and cmap tables for a long-lived reading font if memory permits. */
+    /** Cache validated SFNT hmtx and vmtx tables for a long-lived reading font if memory permits. */
     bool cache_reading_tables(bool (*memory_available)(std::size_t), const std::function<bool()>& stop = {});
     void close();
     /** SHA-256 of the compiled fallback font bytes. */
@@ -77,11 +77,12 @@ public:
     bool set_pixel_size(int pixels);
     /** Synthetic stroke strength: 0 regular, 1 medium, 2 bold; larger values clamp to 2. Advances are unchanged. */
     void set_synthetic_weight(unsigned strength) { weight_ = strength > 2 ? 2 : strength; }
-    bool valid() const { return face_ != nullptr; }
+    bool valid() const;
+    bool has_io_error() const;
     /** Failure stage, with the native FreeType error and Unicode scalar when available. */
     const std::string& error() const { return error_; }
     int pixel_size() const { return pixel_size_; }
-    /** Pixel payload and entry counts exclude allocator and hash-container overhead. */
+    /** Charged mask bytes include a per-entry allowance for sparse masks, not measured heap usage. */
     std::size_t cached_glyph_bytes() const { return glyph_bytes_; }
     std::size_t cached_glyphs() const { return glyphs_.size(); }
     std::size_t cached_advances() const { return advances_.size(); }
@@ -115,10 +116,14 @@ private:
     std::deque<std::uint64_t> advance_order_;
     std::list<std::uint64_t> glyph_order_;
     struct Glyph {
+        static constexpr std::size_t sparse_entry_allowance = 128;
         int left = 0, top = 0;
         unsigned width = 0, rows = 0;
         std::vector<std::uint8_t> coverage;
         std::list<std::uint64_t>::iterator age;
+        bool sparse = false;
+        std::size_t cache_bytes() const { return coverage.size() + (sparse ? sparse_entry_allowance : 0); }
+        bool pack_coverage(const std::uint8_t* pixels);
     };
     std::unordered_map<std::uint64_t, Glyph> glyphs_;
     std::size_t glyph_bytes_ = 0;

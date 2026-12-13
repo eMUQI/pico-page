@@ -186,7 +186,9 @@ int main(int argc, char** argv) {
         const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         Font memory;
         assert(font.open(argv[1]) && memory.open_memory(bytes.data(), bytes.size()));
+        assert(!font.cache_reading_tables([](std::size_t) { return false; }));
         for (const int pixels : {28, 38, 28}) {
+            if (pixels == 38) assert(font.cache_reading_tables([](std::size_t) { return true; }));
             assert(font.set_pixel_size(pixels) && memory.set_pixel_size(pixels));
             Canvas from_file(600, 100), from_memory(600, 100);
             int x = 8;
@@ -198,6 +200,21 @@ int main(int argc, char** argv) {
             }
             assert(from_file.pixels() == from_memory.pixels());
         }
+        assert(font.cached_glyph_bytes() < memory.cached_glyph_bytes());
+        assert(font.set_pixel_size(38) && memory.set_pixel_size(38));
+        Canvas clipped(51, 39), reference(51, 39);
+        for (int gray = 0; gray < 16; ++gray) {
+            clipped.clear(15 - gray);
+            reference.clear(15 - gray);
+            for (int x : {-17, 4, 21, 32}) {
+                const int baseline = x + 24;
+                assert(font.draw(clipped, U'读', x, baseline, gray));
+                assert(memory.draw(reference, U'读', x, baseline, gray));
+            }
+            assert(clipped.pixels() == reference.pixels());
+        }
+        font.trim_glyph_cache(0, font.cached_glyphs());
+        assert(!font.cached_glyphs() && !font.cached_glyph_bytes());
         assert(font.open(argv[1]));
     }
 

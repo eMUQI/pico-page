@@ -789,7 +789,7 @@ struct AuthorLayoutState {
         std::array<char, 64> names{};
         std::size_t tag_bytes = 0, class_bytes = 0;
         css::TextLanguage language{};
-        bool block = false, heading = false;
+        bool block = false, heading = false, has_id = false;
         std::uint32_t work = 0;
         css::ComputedStyle computed;
     };
@@ -889,12 +889,13 @@ struct AuthorLayoutState {
         if (tag == "em" || tag == "i") defaults.italic = true;
         if (tag == "u") defaults.underline = true;
         const auto inline_style = attr_view(attrs, "style");
-        const bool cacheable = parent && id.empty() && inline_style.empty() &&
-            tag.size() + classes.size() <= sibling_styles[0].names.size();
+        const bool has_id = !id.empty();
+        const bool cacheable = parent && inline_style.empty() &&
+            tag.size() + classes.size() <= sibling_styles[0].names.size() && sheet.can_share_style_for_id(id);
         const SiblingStyle* matched_sibling = nullptr;
         if (cacheable && work.styles < work.maximum_styles && work.work <= work.maximum_work) {
             for (const auto& entry : sibling_styles) {
-                if (entry.parent == parent && entry.language == defaults.language &&
+                if (entry.parent == parent && entry.has_id == has_id && entry.language == defaults.language &&
                     entry.block == block && entry.heading == heading &&
                     entry.tag_bytes == tag.size() && entry.class_bytes == classes.size() &&
                     entry.work <= work.maximum_work - work.work &&
@@ -917,6 +918,7 @@ struct AuthorLayoutState {
             if (cacheable) {
                 auto& slot = sibling_styles[sibling_next++ & (sibling_styles.size() - 1)];
                 slot.parent = parent;
+                slot.has_id = has_id;
                 slot.tag_bytes = tag.size();
                 slot.class_bytes = classes.size();
                 if (!tag.empty()) std::memcpy(slot.names.data(), tag.data(), tag.size());
@@ -1046,7 +1048,8 @@ struct ChapterParser {
     std::uint64_t next_node_id = 1, last_run_node_id = 0, pending_node_id = 0;
     std::uint32_t room_check_budget = 0;
     std::u32string decoded_scratch;
-    Anchor pending_anchor;
+    std::string pending_node_path;
+    std::uint32_t pending_source_offset = 0;
     BlockKind block_kind = BlockKind::Paragraph;
     AuthorLayoutState* author = nullptr;
     css::ComputedStyle block_style, pending_space_style;
@@ -1132,7 +1135,8 @@ struct ChapterParser {
         std::uint16_t* position = nullptr;
         bool duplicate;
         if (fragment_ordinals) {
-            position = lower_fragment_ordinal(id);
+            position = fragments.empty() || fragments[*(ordinal_end - 1)].id < id ?
+                ordinal_end : lower_fragment_ordinal(id);
             duplicate = position != ordinal_end && fragments[*position].id == id;
         } else {
             duplicate = std::any_of(fragments.begin(), fragments.end(), [&](const auto& fragment) { return fragment.id == id; });
@@ -1630,24 +1634,38 @@ struct ChapterParser {
         const auto pending_style_id = [&]() -> std::uint16_t {
             return style ? retain_style(pending_space_style) : 0;
         };
-        for (auto cp : scalars) {
+        for (auto it = scalars.begin(); it != scalars.end();) {
+            const auto cp = *it++;
             const auto cp_offset = frame.source_offset++;
             if (!frame.pre && space(cp)) {
                 if (!pending_space && chapter.text.size() > block_start && chapter.text.back() != U'\n') {
                     pending_space = true;
-                    pending_anchor = {chapter.resource, frame.node, cp_offset};
-                    pending_node_id = frame.node_id;
+                    if (pending_node_id != frame.node_id) {
+                        pending_node_id = frame.node_id;
+                        pending_node_path = frame.node;
+                    }
+                    pending_source_offset = cp_offset;
                     if (style) pending_space_style = *style;
                 }
                 continue;
             }
             if (pending_space) {
-                append_node_scalar(U' ', pending_anchor.node, pending_node_id, pending_anchor.offset, pending_style_id);
+                append_node_scalar(U' ', pending_node_path, pending_node_id, pending_source_offset, pending_style_id);
                 pending_space = false;
                 if (!xml.error.empty()) return;
             }
             append_node_scalar(cp, frame.node, frame.node_id, cp_offset, current_style_id);
             if (!xml.error.empty()) return;
+            if (it == scalars.end() || hard_full()) continue;
+            const auto available = std::min<std::size_t>(kMaxText, chapter.text.capacity()) - chapter.text.size();
+            const auto limit = it + std::min<std::size_t>(available, scalars.end() - it);
+            const auto end = frame.pre ? limit : std::find_if(it, limit, space);
+            if (it == end) continue;
+            const auto count = static_cast<std::uint32_t>(end - it);
+            chapter.text.append(&*it, count);
+            chapter.runs.back().end += count;
+            frame.source_offset += count;
+            it = end;
         }
     }
 };
