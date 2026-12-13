@@ -215,7 +215,7 @@ public:
         bool author_fonts_stable = true;
         bool pagination_style_unavailable = false;
         StorageUsage storage;
-        StoreStatus clear_cache_status = StoreStatus::IoError;
+        StoreStatus cache_status = StoreStatus::IoError;
         std::vector<std::uint32_t> starts;
         std::size_t offset = 0;
         bool part_done = false, last_part = false;
@@ -302,6 +302,9 @@ public:
 private:
     bool checkpoint();
     void run();
+#if defined(CONFIG_PICO_PAGE_PERF_METRICS) || defined(CONFIG_PICO_PAGE_LEGACY_PERF_LOG)
+    diagnostics::Outcome measurement_outcome() const;
+#endif
 #ifdef CONFIG_PICO_PAGE_PERF_METRICS
     void execute();
     diagnostics::Token measurement_{};

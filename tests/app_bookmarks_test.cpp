@@ -17,9 +17,9 @@ void run_stream_and_count_checks(const Context& ctx) {
         Chapter first, late, restored;
         ContentCacheEntry first_cache, late_cache, restored_cache;
         assert(load_content(store, doc, 0, first, error, ChapterLoad::Original, 0, {}, &first_cache));
-        assert(save_content_cache(store, first_cache));
+        assert(save_content_cache(store, first_cache) == StoreStatus::Ok);
         assert(load_content(store, doc, 0, late, error, ChapterLoad::Original, 2, {}, &late_cache));
-        assert(save_content_cache(store, late_cache));
+        assert(save_content_cache(store, late_cache) == StoreStatus::Ok);
         const auto cache_dir = (root / "PicoPage/cache" / late_cache.name).parent_path();
         assert(!fs::exists(cache_dir / "1"));
         Anchor anchor;

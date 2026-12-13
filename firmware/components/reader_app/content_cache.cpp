@@ -382,16 +382,23 @@ bool load_content_cache(const FileStore& store, const std::string& book_id, cons
 #endif
     return hit;
 }
-bool save_content_cache(const FileStore& store, const ContentCacheEntry& entry, const std::function<bool()>& stop) {
-    if (entry.bytes.empty() || (stop && stop())) return false;
+StoreStatus save_content_cache(const FileStore& store, const ContentCacheEntry& entry, const std::function<bool()>& stop) {
+    if (entry.bytes.empty()) return StoreStatus::Invalid;
     const StageTimer timer{"content_cache_write", 0};
     const StageTimer commit_timer{"content_cache_commit", 0};
-    const bool saved = store.save_cache(entry.name, entry.bytes) == StoreStatus::Ok &&
-        (entry.last_name.empty() || (!(stop && stop()) && store.save_cache(entry.last_name, entry.bytes) == StoreStatus::Ok));
+    const auto commit = [&](const std::string& name) {
+        if (stop && stop()) return StoreStatus::Cancelled;
+        return store.save_cache(name, entry.bytes);
+    };
+    auto status = commit(entry.name);
+    const bool write_last = status == StoreStatus::Ok && !entry.last_name.empty();
+    if (write_last) status = commit(entry.last_name);
 #if defined(ESP_PLATFORM) && defined(CONFIG_PICO_PAGE_DIAGNOSTIC_CONSOLE)
-    ESP_LOGI("chapter_cache", "write=%s bytes=%u", saved ? "saved" : "failed", static_cast<unsigned>(entry.bytes.size()));
+    const auto outcome = status == StoreStatus::Ok ? "saved" : status == StoreStatus::Cancelled ? "cancelled" : "failed";
+    ESP_LOGI("chapter_cache", "write=%s bytes=%u target=%s status=%u", outcome, static_cast<unsigned>(entry.bytes.size()),
+        write_last ? "last" : "part", static_cast<unsigned>(status));
 #endif
-    return saved;
+    return status;
 }
 bool load_content(const FileStore& store, EpubDocument& doc, std::size_t index, Chapter& chapter,
                   std::string& error, ChapterLoad detail, std::uint32_t part, const std::function<bool()>& stop, ContentCacheEntry* deferred, bool cache_checked, bool sequential) {

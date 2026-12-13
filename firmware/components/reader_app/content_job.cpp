@@ -568,18 +568,27 @@ void ContentJob::wait() {
     if (thread_.joinable()) thread_.join();
 #endif
 }
-#ifdef CONFIG_PICO_PAGE_PERF_METRICS
-void ContentJob::run() {
-    execute();
-    const bool failed = !result.error.empty() || !result.failed_images.empty() ||
+#if defined(CONFIG_PICO_PAGE_PERF_METRICS) || defined(CONFIG_PICO_PAGE_LEGACY_PERF_LOG)
+diagnostics::Outcome ContentJob::measurement_outcome() const {
+    using diagnostics::Outcome;
+    if (request.kind == Kind::ContentCacheWrite) {
+        if (result.cache_status == StoreStatus::Cancelled) return Outcome::Cancelled;
+        return result.cache_status == StoreStatus::Ok ? Outcome::Success : Outcome::Failure;
+    }
+    if (cancellation_requested()) return Outcome::Cancelled;
+    if (!result.error.empty() || !result.failed_images.empty() ||
         (request.kind == Kind::SaveProgress && result.progress.status != StoreStatus::Ok) ||
         (request.kind == Kind::SaveBookmarks && result.bookmark_status != StoreStatus::Ok) ||
         (request.statistics && request.statistics->status != StoreStatus::Ok) ||
-        (request.kind == Kind::ClearCache && result.clear_cache_status != StoreStatus::Ok);
-    auto outcome = failed ? diagnostics::Outcome::Failure : diagnostics::Outcome::Success;
-    if (!failed && request.kind == Kind::LibraryCovers && result.failure_kind == ContentFailureKind::NoCover)
-        outcome = diagnostics::Outcome::NoCover;
-    diagnostics::end(measurement_, cancelled_.load() ? diagnostics::Outcome::Cancelled : outcome);
+        (request.kind == Kind::ClearCache && result.cache_status != StoreStatus::Ok)) return Outcome::Failure;
+    if (request.kind == Kind::LibraryCovers && result.failure_kind == ContentFailureKind::NoCover) return Outcome::NoCover;
+    return Outcome::Success;
+}
+#endif
+#ifdef CONFIG_PICO_PAGE_PERF_METRICS
+void ContentJob::run() {
+    execute();
+    diagnostics::end(measurement_, measurement_outcome());
 }
 void ContentJob::execute() {
 #else
@@ -592,16 +601,11 @@ void ContentJob::run() {
         ~WorkerMeasurement() {
             const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() - started).count();
-            const bool cancelled = job.cancelled_.load(std::memory_order_relaxed);
-            const bool failed = !job.result.error.empty() || !job.result.failed_images.empty() ||
-                (job.request.kind == Kind::SaveProgress && job.result.progress.status != StoreStatus::Ok) ||
-                (job.request.kind == Kind::SaveBookmarks && job.result.bookmark_status != StoreStatus::Ok) ||
-                (job.request.statistics && job.request.statistics->status != StoreStatus::Ok) ||
-                (job.request.kind == Kind::ClearCache && job.result.clear_cache_status != StoreStatus::Ok);
+            const auto outcome = job.measurement_outcome();
             ESP_LOGI("reader_perf", "stage=content_worker us=%lld min_us=0 job=%p kind=%u generation=%llu outcome=%s chapter=%u part=%u scalars=%u retained_hit=%d cache_committed=%d",
                 static_cast<long long>(us), static_cast<void*>(&job), static_cast<unsigned>(job.request.kind),
                 static_cast<unsigned long long>(job.request.generation),
-                cancelled ? "cancelled" : failed ? "failed" : "complete",
+                outcome == diagnostics::Outcome::Cancelled ? "cancelled" : outcome == diagnostics::Outcome::Failure ? "failed" : "complete",
                 static_cast<unsigned>(job.result.chapter_index), job.result.chapter.part,
                 static_cast<unsigned>(job.result.chapter.text.size()), job.result.retained_cache_hit, job.result.cache_finished);
         }
@@ -650,7 +654,7 @@ void ContentJob::run() {
         FileStore store(request.root);
         if (request.kind == Kind::ClearCache) {
             const StageTimer timer{"cache_clear"};
-            result.clear_cache_status = store.clear_cache(stop);
+            result.cache_status = store.clear_cache(stop);
         }
         if (!stop()) {
             const StageTimer timer{"storage_scan"};
@@ -659,7 +663,9 @@ void ContentJob::run() {
         return;
     }
     if (request.kind == Kind::ContentCacheWrite) {
-        result.cache_finished = request.content_cache && save_content_cache(FileStore(request.root), *request.content_cache, stop);
+        result.cache_status = request.content_cache ? save_content_cache(FileStore(request.root), *request.content_cache, stop)
+                                                    : StoreStatus::Invalid;
+        result.cache_finished = result.cache_status == StoreStatus::Ok;
         return;
     }
     if (request.kind == Kind::SaveProgress) {

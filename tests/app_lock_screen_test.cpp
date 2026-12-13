@@ -44,7 +44,7 @@ static void lock_screen_toc_continuation_test(const fs::path& root, const fs::pa
 
     ContentCacheEntry cached;
     assert(load_content(store, document, 0, part, error, ChapterLoad::Reading, 1, {}, &cached));
-    assert(save_content_cache(store, cached));
+    assert(save_content_cache(store, cached) == StoreStatus::Ok);
     assert(sleep_title() == first_title);
 
     const auto without_context = cached.bytes.substr(0, cached.bytes.size() - 36);
