@@ -228,6 +228,38 @@ void immediate_reopen_and_idle_commit(const fs::path& root, const fs::path& fixt
     assert(device.app.view() == View::Library && report(root).total_ms == 18000);
 }
 
+void idle_commit_after_progress_save(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    fs::copy_file(fixtures / "sample.txt", root / "Books/sample.txt");
+    Device device(root, true);
+    auto& app = device.app;
+    assert(app.open_book("Books/sample.txt"));
+    device.settle();
+    device.clock.milliseconds += 45000;
+    device.press(Input::K3);
+    assert(app.pending_frame() && app.prepare_frame());
+    const auto anchor = app.pending_frame()->anchor;
+    app.complete_frame(true);
+    app.save_progress();
+    assert(app.save_busy());
+    device.clock.milliseconds += 3200;
+    device.settle();
+    assert(app.saved_record() && app.saved_record()->anchor == anchor);
+    const auto drain_background = [&] {
+        wait_for(app, [&] {
+            if (!app.background_due()) return true;
+            app.background_step();
+            return false;
+        });
+    };
+    device.clock.milliseconds += ReaderApp::background_idle_ms - 1;
+    drain_background();
+    assert(report(root).total_ms == 0);
+    ++device.clock.milliseconds;
+    drain_background();
+    assert(report(root).total_ms == 45000);
+}
+
 void timezone_switch_preserves_reading_days(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
     prepare_card(root, font);
     const std::string path = "Books/sample.txt";
@@ -1023,6 +1055,7 @@ int main(int argc, char** argv) {
     acquisition(directory / "txt", fixtures, font, "sample.txt", false);
     force_power_without_statistics(directory / "forced-power", fixtures, font);
     immediate_reopen_and_idle_commit(directory / "immediate-reopen", fixtures, font);
+    idle_commit_after_progress_save(directory / "progress-save", fixtures, font);
     timezone_switch_preserves_reading_days(directory / "timezone", fixtures, font);
     cancellable_sleep_commit(directory / "sleep-commit", fixtures, font);
     usb_handoff_write_failure(directory / "usb-failure", fixtures, font, healthy_usb);

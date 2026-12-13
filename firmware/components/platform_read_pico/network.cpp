@@ -865,7 +865,7 @@ bool download_firmware(const FirmwareImage& image, const FirmwareHooks& hooks, F
                 const auto erase_end = std::min<std::size_t>(slot->size,
                     ((image.size + firmware_erase_block - 1) / firmware_erase_block) * firmware_erase_block);
                 while (erased < erase_end) {
-                    vTaskDelay(1);
+                    vTaskDelay(pdMS_TO_TICKS(10));
                     if (cancel_requested()) return false;
                     if (esp_timer_get_time() >= deadline_us) return stop(FirmwareFailure::Network, "Firmware download", ESP_ERR_TIMEOUT);
                     const auto length = std::min<std::size_t>(firmware_erase_block, erase_end - erased);

@@ -315,6 +315,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::function<StatisticsClock()> statistics_test_clock;
 #endif
     std::uint64_t statistics_milliseconds() const;
+    void defer_statistics_commit() { statistics_commit_after_ms = statistics_milliseconds() + background_idle_ms; }
     StatisticsClock statistics_now() const;
     void adopt_timezone_offset(int offset_minutes);
     void adopt_statistics_options(StatisticsOptions options);
@@ -1248,8 +1249,8 @@ struct ReaderApp::Impl final : DisplayBackend {
             result.status == StoreStatus::Ok && result.record && *result.record == request->record;
         session.saved(*request, okay);
         save_failed = !okay;
-        if (!okay)
-            message = tr(kSaveFailed);
+        if (okay) defer_statistics_commit();
+        else message = tr(kSaveFailed);
         return okay && bookmark_stored;
     }
     const char* tr(const char* source) const { return i18n::text(settings.language, source); }
