@@ -2432,8 +2432,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     std::string refresh_interval_label(const ReaderSettings &values) const {
         const auto pages = refresh_interval(values);
-        if (pages == 1) return tr("每页");
-        return pages == 0 ? tr("不自动全刷") : trf("每 {count} 页", {{"count", std::to_string(pages)}});
+        if (pages == 1) return tr("1 页");
+        return pages == 0 ? tr("不自动全刷") : trf("{count} 页", {{"count", std::to_string(pages)}});
     }
 
     inline static constexpr std::pair<int, i18n::Language> language_choices[] = {
@@ -2595,7 +2595,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         view = View::RefreshInterval;
         hits.clear(); canvas.clear(); header(tr("自动全刷间隔"), Back, refresh_from_settings ? tr("阅读") : tr("刷新"));
         text(trf("{mode}模式", {{"mode", refresh_name(draft)}}), 36, 170, 32, 612, 1, true);
-        wrapped(tr("间隔越短，清理残影越频繁。此设置不影响 K2 手动全刷。"), 36, 246, 612, 26);
+        wrapped(tr("局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。按 K2 可立即全刷。"), 36, 246, 612, 26);
         constexpr int stepper_top = 440, ten_step_top = 560, stepper_height = 96, value_size = 34;
         constexpr int value_middle = (stepper_top + ten_step_top + stepper_height) / 2;
         const int pages = refresh_interval(draft);
