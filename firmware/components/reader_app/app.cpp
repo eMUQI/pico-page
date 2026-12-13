@@ -24,7 +24,8 @@ void ReaderApp::Impl::poll_save() {
     }
     save_failed = !okay;
     save_error_pending = !okay;
-    if (!okay) message = tr(kSaveFailed);
+    if (okay) defer_statistics_commit();
+    else message = tr(kSaveFailed);
     if (job->result.last_book_saved) last_recorded = job->request.relative_path;
     else if (okay && job->request.save_last_book) {
         recent_save_failed = true; message = tr("最近阅读记录未保存");
@@ -291,8 +292,7 @@ void ReaderApp::complete_frame(bool success, bool full_clean) {
         else if (wifi_settings && impl_->presented_wifi_action == Impl::PresentedWifiAction::Disconnect)
             impl_->presented_wifi_action = Impl::PresentedWifiAction::ReplacedDisconnect;
         else impl_->presented_wifi_action = Impl::PresentedWifiAction::Other;
-        if (impl_->statistics_collector.pending_count())
-            impl_->statistics_commit_after_ms = impl_->statistics_milliseconds() + background_idle_ms;
+        if (impl_->statistics_collector.pending_count()) impl_->defer_statistics_commit();
         if (impl_->view == View::Reading && !impl_->image_viewing && impl_->body_images_pending && !impl_->inline_image_pending) {
             const auto delay = frame.purpose == FramePurpose::Body && !impl_->session.visible_record()
                 ? std::chrono::milliseconds(0) : inline_image_delay;

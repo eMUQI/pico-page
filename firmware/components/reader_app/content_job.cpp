@@ -571,9 +571,11 @@ void ContentJob::wait() {
 #if defined(CONFIG_PICO_PAGE_PERF_METRICS) || defined(CONFIG_PICO_PAGE_LEGACY_PERF_LOG)
 diagnostics::Outcome ContentJob::measurement_outcome() const {
     using diagnostics::Outcome;
-    if (request.kind == Kind::ContentCacheWrite) {
-        if (result.cache_status == StoreStatus::Cancelled) return Outcome::Cancelled;
-        return result.cache_status == StoreStatus::Ok ? Outcome::Success : Outcome::Failure;
+    if (request.kind == Kind::ContentCacheWrite ||
+        (request.statistics && request.statistics->kind == StatisticsWork::Kind::Commit)) {
+        const auto status = request.statistics ? request.statistics->status : result.cache_status;
+        if (status == StoreStatus::Cancelled) return Outcome::Cancelled;
+        return status == StoreStatus::Ok ? Outcome::Success : Outcome::Failure;
     }
     if (cancellation_requested()) return Outcome::Cancelled;
     if (!result.error.empty() || !result.failed_images.empty() ||
