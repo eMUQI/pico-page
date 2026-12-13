@@ -1298,10 +1298,10 @@ void card_cache_and_images(const Context& ctx) {
         ContentCacheEntry deferred;
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2, {}, &deferred));
         assert(cached.text == original.text && !deferred.bytes.empty() && !deferred.from_disk && !fs::exists(cache));
-        assert(!save_content_cache(store, deferred, [] { return true; }) && !fs::exists(cache));
+        assert(save_content_cache(store, deferred, [] { return true; }) == StoreStatus::Cancelled && !fs::exists(cache));
         write(card / "CacheBlocked", "not a directory");
-        assert(!save_content_cache(FileStore((card / "CacheBlocked").string()), deferred));
-        assert(cached.text == original.text && save_content_cache(store, deferred));
+        assert(save_content_cache(FileStore((card / "CacheBlocked").string()), deferred) == StoreStatus::IoError);
+        assert(cached.text == original.text && save_content_cache(store, deferred) == StoreStatus::Ok);
         assert(read(cache) == data);
         stops = 0;
         assert(find_content(store, doc, 0, cached, error, ChapterLoad::Reading,
@@ -1312,7 +1312,7 @@ void card_cache_and_images(const Context& ctx) {
             [](const Chapter& c) { return c.part == 2; }, {}, &deferred));
         assert(!deferred.bytes.empty() && !fs::exists(cache));
         assert(fs::exists(cache.parent_path() / "0") && fs::exists(cache.parent_path() / "1"));
-        assert(save_content_cache(store, deferred));
+        assert(save_content_cache(store, deferred) == StoreStatus::Ok);
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2, {}, &deferred));
         assert(deferred.from_disk && deferred.bytes == data && cached.text == original.text);
         write(cache, data.substr(0, data.size() / 2));
@@ -1339,7 +1339,7 @@ void card_cache_and_images(const Context& ctx) {
         assert(disk_retained.result.error.empty() && disk_retained.result.retained_cache_hit);
         assert(disk_retained.result.chapter.text == original.text && epub_open_count() == opens);
         hot.content_cache.reset();
-        assert(save_content_cache(store, *disk_retained.request.content_cache));
+        assert(save_content_cache(store, *disk_retained.request.content_cache) == StoreStatus::Ok);
         hot.known_end = *hot.known_end + 1;
         ContentJob stale(hot); assert(stale.start()); stale.wait();
         assert(!stale.result.error.empty());
@@ -1360,7 +1360,7 @@ void card_cache_and_images(const Context& ctx) {
         ContentJob repaired(hot); assert(repaired.start()); repaired.wait();
         assert(repaired.result.error.empty() && !repaired.result.retained_cache_hit && repaired.result.chapter.text == original.text);
         assert(epub_open_count() == retained_opens + 1);
-        assert(save_content_cache(store, repaired.result.content_cache));
+        assert(save_content_cache(store, repaired.result.content_cache) == StoreStatus::Ok);
         stops = 0;
         assert(!load_content_cache(store, doc.metadata().book_id, doc.spine()[0].resource, 0, 2, cached,
                                    [&] { return ++stops == 10; }, nullptr, &deferred));
@@ -1370,7 +1370,7 @@ void card_cache_and_images(const Context& ctx) {
         fs::last_write_time(prefix, timestamp); fs::remove(cache);
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2, {}, &deferred));
         assert(fs::last_write_time(prefix) == timestamp && !deferred.bytes.empty());
-        assert(save_content_cache(store, deferred));
+        assert(save_content_cache(store, deferred) == StoreStatus::Ok);
         for (const auto kind : {ContentJob::Kind::Chapter, ContentJob::Kind::Pagination})
         for (bool cancel : {false, true}) {
             ContentJob::Request request;

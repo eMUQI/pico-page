@@ -80,6 +80,8 @@ python3 tools/usb_reset_stress.py --port /dev/cu.TARGET_DEVICE --cycles 300 --ou
 
 事件结果 0 至 4 依次表示成功、失败、取消、超时和「无可用封面」。书库封面任务有一本或多本书没有可用封面，且没有发生错误时，记作 `no_cover`，工作台不计入失败。同一批书有封面读取或解码错误时，任务记为失败。
 
+章节缓存写入任务按实际提交结果记为成功、失败或取消。诊断日志 `chapter_cache` 的 `write` 分别为 `saved`、`failed` 或 `cancelled`，`status` 为 `StoreStatus` 的数值。`target=part` 表示分段文件，`target=last` 表示末段别名文件。写入别名前收到取消请求时，已提交的分段文件仍可用。章节缓存与阅读进度分别保存。
+
 ## 工作台
 
 `device_workbench.py` 独占串口，持续保留原始字节，按状态和事件等待，不使用固定延时，也不绕过忙态保护。点击位置取自源码中的控件坐标，界面布局改变后须同步更新工具顶部常量。

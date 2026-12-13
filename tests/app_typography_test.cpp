@@ -167,7 +167,16 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         assert(document.open((root / "Books/book.epub").string(), error));
         ContentCacheEntry original_entry;
         assert(load_content(store, document, 0, chapter, error, ChapterLoad::Original, 0, {}, &original_entry));
-        assert(!original_entry.bytes.empty() && save_content_cache(store, original_entry));
+        assert(!original_entry.bytes.empty() && !original_entry.last_name.empty());
+        const auto part = root / "PicoPage/cache" / original_entry.name;
+        const auto last = root / "PicoPage/cache" / original_entry.last_name;
+        assert(save_content_cache(store, original_entry, [&] { return fs::exists(part); }) == StoreStatus::Cancelled);
+        assert(read(part) == original_entry.bytes && !fs::exists(last));
+        assert(fs::create_directory(last));
+        assert(save_content_cache(store, original_entry) == StoreStatus::IoError);
+        assert(fs::remove(last));
+        assert(save_content_cache(store, original_entry) == StoreStatus::Ok);
+        assert(read(last) == original_entry.bytes);
         Chapter restored;
         ContentCacheEntry cached;
         assert(load_content(store, document, 0, restored, error, ChapterLoad::Original, 0, {}, &cached));
@@ -191,7 +200,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
                                   0, 0, restored, {}, nullptr, nullptr, true));
         assert(load_content(store, document, 0, restored, error, ChapterLoad::Original, 0, {}, &cached));
         assert(!cached.from_disk && restored.author_styles == chapter.author_styles);
-        assert(save_content_cache(store, cached));
+        assert(save_content_cache(store, cached) == StoreStatus::Ok);
         assert(!load_content_cache(store, document.metadata().book_id, chapter.resource, 0, 0, restored));
         write(root / "PicoPage/cache" / original_entry.name, "damaged original content");
         assert(load_content(store, document, 0, restored, error, ChapterLoad::Original, 0, {}, &cached));
@@ -266,7 +275,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         ContentCacheEntry rendered;
         assert(load_content(store, siblings, 0, restored, error, ChapterLoad::Original, 0, {}, &rendered));
         assert(!rendered.from_disk && rendered.bytes == counted.content_cache.bytes);
-        assert(save_content_cache(store, rendered));
+        assert(save_content_cache(store, rendered) == StoreStatus::Ok);
         request.session = std::make_shared<PaginationSession>();
         const auto reused = count_part();
         assert(reused.error.empty() && reused.starts == counted.starts && reused.content_cache.bytes.empty());
