@@ -332,6 +332,8 @@ void run_power_checks(const Context& ctx) {
         host_work::power_canvas_block_limit = 3;
         driver.tap(300, 990);
         assert(app.view() == View::PowerSettings && app.pending_frame() && !host_work::power_canvas_live_blocks);
+        const auto buttons = 952 * app.canvas().stride();
+        assert(std::equal(draft.begin() + buttons, draft.end(), app.canvas().pixels().begin() + buttons));
         shot("power-memory-settings", app);
         driver.present();
         assert(app.canvas().pixels() == draft);

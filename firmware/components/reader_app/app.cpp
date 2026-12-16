@@ -798,7 +798,7 @@ bool ReaderApp::begin_sleep() {
     impl_->sleep_onboarding = impl_->view == View::Onboarding;
     impl_->sleep_origin = impl_->origin_for(impl_->view);
     impl_->sleep_destination_captured = true;
-    impl_->show_wait_footer(impl_->tr("正在准备休眠，按电源键取消"));
+    impl_->show_wait_notice(impl_->tr("正在准备休眠，按电源键取消"));
     return true;
 }
 bool ReaderApp::sleep_pending() const {

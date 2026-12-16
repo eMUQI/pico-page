@@ -3104,6 +3104,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::optional<std::chrono::steady_clock::time_point> custom_sleep_deadline;
     std::unique_ptr<std::uint8_t, decltype(&std::free)> sleep_wait_footer{nullptr, &std::free};
     bool sleep_wait_restore_pending = false;
+    std::uint16_t wait_notice_top = footer_top;
     View sleep_wait_view = View::Library;
     static constexpr unsigned kCustomPrepareAttempts = 3;
     unsigned custom_prepare_attempts = 0;
@@ -3163,9 +3164,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         counting_job->cancel();
         return true;
     }
-    void present_sleep_wait_footer() {
+    void present_wait_notice() {
         display.present({{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay,
-            RefreshIntent::Content, RefreshRegion{0, footer_top, 684, 1216 - footer_top}});
+            RefreshIntent::Content, RefreshRegion{0, wait_notice_top, 684, 1216 - footer_top}});
     }
     void restore_sleep_wait() {
         if (view != sleep_wait_view) {
@@ -3183,22 +3184,28 @@ struct ReaderApp::Impl final : DisplayBackend {
             overlay();
             return;
         }
-        std::memcpy(canvas.data() + 342 * footer_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+        std::memcpy(canvas.data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
         sleep_wait_footer.reset();
-        present_sleep_wait_footer();
+        present_wait_notice();
     }
-    void show_wait_footer(const char* hint) {
-        if (display.busy() || sleep_wait_footer) return;
+    void show_wait_notice(const char* hint, std::uint16_t top = footer_top) {
+        if (display.busy() || sleep_wait_footer || top > footer_top) return;
 #ifdef ESP_PLATFORM
-        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < kSleepWaitFooterBytes + 64U * 1024) return;
-#endif
+        constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+        const auto available = sleep_destination_captured ? heap_caps_get_largest_free_block(caps)
+                                                          : heap_caps_get_free_size(caps);
+        if (available < kSleepWaitFooterBytes + 64U * 1024) return;
+        sleep_wait_footer.reset(static_cast<std::uint8_t*>(heap_caps_malloc(kSleepWaitFooterBytes, caps)));
+#else
         sleep_wait_footer.reset(static_cast<std::uint8_t*>(std::malloc(kSleepWaitFooterBytes)));
+#endif
         if (!sleep_wait_footer) return;
         sleep_wait_view = view;
-        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * footer_top, kSleepWaitFooterBytes);
-        canvas.fill_rect(0, footer_top, 684, 1216 - footer_top, 15);
-        text(hint, 36, footer_top + 28, 24, 612, 1);
-        present_sleep_wait_footer();
+        wait_notice_top = top;
+        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * wait_notice_top, kSleepWaitFooterBytes);
+        canvas.fill_rect(0, top, 684, 1216 - footer_top, 15);
+        text(hint, 36, top + 28, 24, 612, 1);
+        present_wait_notice();
     }
     bool custom_prepare_due() const {
         return settings.sleep_screen == "custom" && !custom_prepare_finished &&

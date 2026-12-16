@@ -82,7 +82,8 @@ bool ReaderApp::Impl::request_power_menu() {
     }
     drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
     if (!capture_power_return()) {
-        show_wait_footer(tr("设备内存不足"));
+        constexpr int power_settings_notice_top = 852;
+        show_wait_notice(tr("设备内存不足"), view == View::PowerSettings ? power_settings_notice_top : footer_top);
         sleep_wait_restore_pending = bool(sleep_wait_footer);
         return true;
     }
@@ -134,7 +135,7 @@ void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
 #endif
         request.lock_background = std::make_shared<graphics::Canvas>(canvas);
         if (sleep_wait_footer && view == sleep_wait_view)
-            std::memcpy(request.lock_background->data() + 342 * footer_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+            std::memcpy(request.lock_background->data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
         if (view == View::Reading) {
             const int top = reading_status_top();
             request.lock_background->fill_rect(0, top, 684, 1216 - top, 15);
