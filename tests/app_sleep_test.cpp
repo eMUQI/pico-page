@@ -8,6 +8,43 @@ void run_sleep_worker_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
     {
+        const auto root = card / "WakeCard";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "wake-card", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        assert(sleep_frame(app)); driver.present();
+        const auto config = root / "PicoPage/settings.toml";
+        const auto original = read(config);
+        fs::rename(root, card / "OldCard");
+        write(config, "schema_version=1\n[onboarding]\ndone=true\n");
+        const auto replacement = read(config);
+        app.card_unavailable(CardIssue::Unreadable); driver.present();
+        assert(app.view() == View::Library && !app.content_busy());
+        driver.tap(600, 50); driver.present();
+        assert(app.view() == View::Settings);
+        shot("wake-card-settings", app);
+        driver.tap(340, 640); driver.tap(600, 750); driver.tap(500, 1120);
+        assert(!app.pending_frame() && app.auto_sleep_minutes() == 10);
+        driver.tap(300, 160); driver.present(); assert(app.view() == View::Help);
+        driver.tap(300, 1040); assert(app.view() == View::Onboarding && app.prepare_frame());
+        app.complete_frame(true);
+        driver.tap(300, 480); assert(app.pending_frame() && app.prepare_frame()); app.complete_frame(true);
+        assert(app.language() == i18n::Language::SimplifiedChinese);
+        driver.tap(50, 50); driver.present(); assert(app.view() == View::Help);
+        driver.tap(50, 50); driver.present(); assert(app.view() == View::Settings);
+        assert(sleep_frame(app)); driver.present(); app.wake(); driver.present();
+        assert(app.view() == View::Settings && !app.open_book("Books/book.epub") && !app.prepare_usb_transfer());
+        driver.tap(300, 260); driver.present(); assert(app.view() == View::PowerMenu);
+        driver.tap(300, 650);
+        const auto request = app.take_power_request();
+        assert(request.action == PowerAction::Restart && app.prepare_power(request));
+        driver.present();
+        assert(read(config) == replacement && read(card / "OldCard/PicoPage/settings.toml") == original);
+    }
+    {
         const auto root = card / "SleepSaveFailure";
         fs::create_directories(root / "Books");
         fs::copy_file(fixtures / "multi-part.epub", root / "Books/book.epub");

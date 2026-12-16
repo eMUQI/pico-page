@@ -21,7 +21,7 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
         case CardIssue::NoFilesystem:
             return {tr("无法识别 TF 卡"), tr("卡上没有可识别的文件系统。"), {tr("在电脑上检查这张卡"), tr("插回设备后重启")}, PowerMenu, tr("关机 / 重启")};
         case CardIssue::Unreadable:
-            return {tr("TF 卡无法读取"), tr("挂载 TF 卡时出错。"), {tr("取出 TF 卡，重新插好"), tr("重启设备"), tr("仍然无法读取时，在电脑上检查这张卡")},
+            return {tr("TF 卡无法读取"), tr("重启后设备才能重新读取 TF 卡。"), {tr("取出 TF 卡，重新插好"), tr("重启设备"), tr("仍然无法读取时，在电脑上检查这张卡")},
                     PowerMenu, tr("关机 / 重启")};
         case CardIssue::Removed: break;
         }

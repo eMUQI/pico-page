@@ -389,6 +389,12 @@ void ReaderApp::Impl::draw_settings() {
     if (!bookmark_io_ready()) return;
     view = View::Settings;
     hits.clear(); canvas.clear(); header(tr("设置"), Back, tr("书库"));
+    if (!card_available) {
+        value_row(Help, tr("使用说明"), "", "", 112);
+        value_row(PowerMenu, tr("关机 / 重启"), "", "", 216);
+        footer_bar(library_problem().title);
+        return;
+    }
     const auto cfg = store.load_settings();
     const auto &values = cfg.settings;
     sync::Config account;
