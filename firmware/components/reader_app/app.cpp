@@ -376,7 +376,7 @@ void ReaderApp::set_page_effect(PageEffect effect) {
 }
 i18n::Language ReaderApp::language() const { return impl_->settings.language; }
 int ReaderApp::auto_sleep_minutes() const {
-    return impl_->settings.auto_sleep_minutes;
+    return impl_->portal_requested || impl_->portal_live ? 0 : impl_->settings.auto_sleep_minutes;
 }
 UsbTransferAction ReaderApp::take_usb_transfer_action() {
     if (impl_->display.busy()) return UsbTransferAction::None;
@@ -872,7 +872,10 @@ bool ReaderApp::prepare_sleep() {
     invalidate_identity_cache();
     impl_->link_return = impl_->confirmed_link_return;
     impl_->sync_return = impl_->confirmed_sync_return;
-    if (!impl_->persist()) return false;
+    if (!impl_->persist()) {
+        impl_->error(impl_->message);
+        return false;
+    }
     if (impl_->has_book() && !impl_->session.visible_record()) return false;
     if (!impl_->statistics_sleep_flushed) {
         if (!impl_->flush_statistics_for_handoff()) return false;

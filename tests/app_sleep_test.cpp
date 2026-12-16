@@ -19,6 +19,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         driver.key(Input::K3);
         assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Body);
         const auto next = app.pending_frame()->anchor;
+        assert(next != saved.anchor);
         app.complete_frame(true);
         assert(app.view() == View::Reading && app.save_due());
         const auto temporary = root / "Books/book.epub.picopage/progress.json.tmp";
