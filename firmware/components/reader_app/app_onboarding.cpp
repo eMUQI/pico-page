@@ -186,6 +186,10 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input) {
         for (const auto& hit : hits) if (hit.contains(input.x, input.y)) { hit_id = hit.id; break; }
     if (onboarding_step == OnboardingStep::Language) {
         if (const auto language = language_for_action(hit_id)) {
+            if (!card_available) {
+                message = tr("语言设置未保存，请检查 TF 卡后重试。");
+                draw_onboarding(); overlay(); return;
+            }
             const auto snapshot = store.settings_snapshot();
             if (*language == settings.language && *language == snapshot.config.settings.language) return;
             save_language(snapshot, *language, !onboarding_from_help);

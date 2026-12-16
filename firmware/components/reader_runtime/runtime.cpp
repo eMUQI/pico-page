@@ -749,7 +749,9 @@ void pico_page::runtime::run() {
             }
             if (sleep_input.kind == pico_page::platform::EventKind::Power) sleep_input = {};
             if (!slept) resume_input.begin();
-            app->wake(slept);
+            if (sleep_input.kind == pico_page::platform::EventKind::SdRemoved) return true;
+            if (const auto issue = pico_page::platform::check_card_after_sleep()) app->card_unavailable(*issue);
+            else app->wake(slept);
             present(*app);
         } else {
             app->cancel_sleep();
@@ -1077,6 +1079,7 @@ void pico_page::runtime::run() {
         if (event.kind == EventKind::InputReset) {
             reset_contact();
         } else if (event.kind == EventKind::SdRemoved) {
+            sleep_requested = false;
             reset_contact();
             usb_start.reset();
             app->cancel_usb_start();

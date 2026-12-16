@@ -948,6 +948,11 @@ void ReaderApp::wake(bool slept) {
 }
 void ReaderApp::card_unavailable(CardIssue issue) {
     const bool had_card = std::exchange(impl_->card_available, false);
+    impl_->sleep_destination_captured = false;
+    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_cover_deadline.reset();
+    impl_->sleep_wait_footer.reset();
+    impl_->sleep_wait_restore_pending = false;
     impl_->pause_statistics();
     impl_->retire_statistics_mount();
     stop_wifi();
