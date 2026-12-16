@@ -157,10 +157,11 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     auto check = app.take_network_request();
     assert(check && check->request.method == "GET" && check->request.url == std::string(provision::default_endpoint) + "/users/auth");
     assert(check->targets.automatic && check->targets.networks.size() == 1 && check->targets.networks[0].ssid == "Office-2.4");
-    bool keyed = false;
-    for (const auto& header : check->request.headers)
-        keyed |= header.first == "x-auth-key" && header.second == "5ebe2294ecd0e0f08eab7690d2a6ee69";
-    assert(keyed && !fs::exists(account_file));
+    const auto has_header = [&](const std::string& name, const std::string& value) {
+        const auto& headers = check->request.headers;
+        return std::find(headers.begin(), headers.end(), std::make_pair(name, value)) != headers.end();
+    };
+    assert(has_header("x-auth-key", "5ebe2294ecd0e0f08eab7690d2a6ee69") && !fs::exists(account_file));
     app.complete_network(check->id, 401, "{}", ""); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file) && !network::live(check->session));
     driver.tap(300, 620); driver.present();
@@ -175,10 +176,53 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
            account.username == "reader" && account.userkey == "5ebe2294ecd0e0f08eab7690d2a6ee69" &&
            account.device_id == "setup-test");
     const auto account_bytes = read(account_file);
+    const auto append_slashes = [&] {
+        driver.tap(300, 210); driver.present();
+        driver.tap(379, 1160); driver.tap(379, 1160);
+        app.poll_background(); driver.present();
+        driver.tap(579, 1160); driver.present();
+    };
+    append_slashes();
     driver.tap(300, 620); driver.present();
     check = app.take_network_request(); assert(check);
     app.complete_network(check->id, 200, "{}", ""); driver.present();
     assert(read(account_file) == account_bytes);
+
+    constexpr int endpoint_y = 210, username_y = 310;
+    for (const int field_y : {endpoint_y, username_y}) {
+        const auto require_password_after_change = [&] {
+            driver.tap(300, field_y); driver.present();
+            type("x");
+            driver.tap(579, 1160); driver.present();
+            assert(app.view() == View::SyncSettings);
+            driver.tap(300, 620);
+            if (app.pending_frame()) driver.present();
+            assert(!app.take_network_request());
+            assert(read(account_file) == account_bytes);
+        };
+        require_password_after_change();
+        driver.tap(300, 410); driver.present();
+        type("newpassword");
+        driver.tap(579, 1160); driver.present();
+        append_slashes();
+        driver.tap(300, 620); driver.present();
+        check = app.take_network_request();
+        const auto endpoint = account.endpoint + (field_y == endpoint_y ? "x" : "");
+        assert(check && check->request.url == endpoint + "/users/auth");
+        assert(has_header("x-auth-user", field_y == username_y ? "readerx" : "reader"));
+        assert(has_header("x-auth-key", "5e9d11a14ad1c8dd77e98ef9b53fd1ba"));
+        driver.tap(300, 1040); driver.present();
+        assert(check->cancelled->load());
+        app.complete_network(check->id, 200, "{}", "");
+        assert(!app.pending_frame() && read(account_file) == account_bytes);
+        driver.tap(300, 620); driver.present();
+        check = app.take_network_request(); assert(check);
+        app.complete_network(check->id, 401, "", ""); driver.present();
+        assert(read(account_file) == account_bytes);
+        require_password_after_change();
+        driver.tap(60, 50); driver.present();
+        driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
+    }
 
     opened(app, "Books/book.epub"); driver.present();
     const auto reading = *app.saved_record();
