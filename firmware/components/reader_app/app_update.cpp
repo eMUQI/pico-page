@@ -30,9 +30,12 @@ bool ReaderApp::Impl::save_update_state() {
         } else if (status != StoreStatus::Missing || update_cache_hash) return false;
     }
     const auto encoded = update::encode_state(update_state);
-    if (encoded.empty() || store.save_cache(update::state_cache, encoded) != StoreStatus::Ok) return false;
-    update_cache_hash = std::hash<std::string>{}(encoded);
-    return true;
+    if (encoded.empty()) return false;
+    FilePublication publication;
+    const auto status = store.save_cache(update::state_cache, encoded, {}, {}, &publication);
+    if (publication == FilePublication::Removed) update_cache_hash.reset();
+    if (publication == FilePublication::Renamed) update_cache_hash = std::hash<std::string>{}(encoded);
+    return status == StoreStatus::Ok;
 }
 
 void ReaderApp::Impl::layout_notes(const update::Manifest* manifest, int first_top) {

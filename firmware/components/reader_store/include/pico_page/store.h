@@ -21,6 +21,8 @@ enum class StoreStatus {
     StatisticsCleanupIncomplete
 };
 
+enum class FilePublication { Unchanged, Removed, Renamed };
+
 struct ProgressResult {
     StoreStatus status = StoreStatus::Missing;
     std::optional<ReadingRecord> record;
@@ -510,9 +512,12 @@ public:
      * An interrupted call may leave the entry missing; it never holds user data.
      * Prefix, payload and suffix are written in order without concatenation.
      * All input buffers are borrowed until this synchronous call returns.
+     * publication reports the last successful change to the target by this call,
+     * even on failure. Renamed does not imply a successful directory sync.
      */
     StoreStatus save_cache(const std::string& name, const std::string& bytes,
-                           std::string_view prefix = {}, std::string_view suffix = {}) const;
+                           std::string_view prefix = {}, std::string_view suffix = {},
+                           FilePublication* publication = nullptr) const;
 
 private:
     std::pair<std::string, std::string> read_cached_position(const std::string& path,

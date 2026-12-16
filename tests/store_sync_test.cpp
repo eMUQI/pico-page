@@ -1,3 +1,6 @@
+#include "pico_page/app.h"
+#include "pico_page/update.h"
+
 #include <cassert>
 #include <cerrno>
 #include <filesystem>
@@ -47,11 +50,79 @@ static int checked_fsync(int fd) {
 #undef fsync
 #undef unlink
 
+static void update_record_retry(const fs::path& root) {
+    using namespace pico_page;
+    FileStore store(root.string());
+    const auto cache = root / "PicoPage/cache";
+    const auto record = cache / update::state_cache;
+    update::State pending;
+    pending.pending_from = "0.1.0";
+    pending.pending_to = "0.2.0";
+    for (bool fail_rename : {true, false}) {
+        for (bool skip : {true, false}) {
+            assert(store.save_cache(update::state_cache, update::encode_state(pending)) == StoreStatus::Ok);
+            ReaderApp app(root.string());
+            app.set_firmware_version(pending.pending_from);
+            assert(app.initialize() && app.view() == View::Update);
+            const auto present = [&] {
+                assert(app.pending_frame() && app.prepare_frame());
+                app.complete_frame(true);
+            };
+            std::uint64_t sequence = 0;
+            const auto tap = [&](int x, int y) {
+                app.input({{++sequence, Phase::Begin, Input::TouchCenter}, true, x, y});
+                app.input({{sequence, Phase::End, Input::TouchCenter}, true, x, y});
+                present();
+            };
+            present();
+            if (fail_rename) failed_publication = record.string() + ".tmp";
+            else {
+                failing_directory = cache;
+                directory_syncs = 0;
+                fail_from_sync = 1;
+            }
+            tap(300, skip ? 1130 : 1020);
+            assert(app.view() == View::Update);
+            if (fail_rename) assert(!fs::exists(record) && fs::exists(failed_publication));
+            else assert(directory_syncs == 1 && fs::exists(record));
+            failed_publication.clear();
+            fail_from_sync = 0;
+            failing_directory = cache;
+            directory_syncs = 0;
+            std::string bytes;
+            if (skip) {
+                const auto held = cache / "held";
+                if (fail_rename) std::ofstream(record) << "replacement";
+                else fs::rename(record, held);
+                tap(500, 1130);
+                assert(app.view() == View::Update && directory_syncs == 0);
+                if (fail_rename) {
+                    assert(std::ifstream(record) >> bytes && bytes == "replacement");
+                    assert(fs::remove(record));
+                } else {
+                    assert(!fs::exists(record));
+                    fs::rename(held, record);
+                }
+            }
+            tap(500, 1130);
+            assert(app.view() == View::Library && directory_syncs == 1);
+            failing_directory.clear();
+            directory_syncs = 0;
+            update::State saved;
+            assert(store.load_cache(update::state_cache, update::state_limit, bytes) == StoreStatus::Ok);
+            assert(update::decode_state(bytes, saved) && saved.pending_to.empty() && saved.pending_from.empty());
+            assert(saved.skipped == (skip ? pending.pending_to : ""));
+        }
+    }
+}
+
 int main() {
     char temporary[] = "/tmp/pico-store-sync-XXXXXX";
     const char* directory = mkdtemp(temporary);
     assert(directory);
     const fs::path root(directory);
+    fs::create_directory(root / "ota");
+    update_record_retry(root / "ota");
     fs::create_directory(root / "Books");
     std::ofstream(root / "Books/book.epub") << "book";
     pico_page::FileStore store(root.string());
