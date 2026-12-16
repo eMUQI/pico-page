@@ -778,18 +778,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         return;
     }
     case PowerMenu:
-        if (!display.busy() && !active_network && !update_waiting() && !content_loading && !foreground_job && !usb_prepared && view != View::Portal) {
-            if (counting_job && (counting_job->request.kind == ContentJob::Kind::SleepCover || counting_job->request.kind == ContentJob::Kind::LockScreen)) {
-                counting_job->cancel();
-                power_menu_wait = view;
-                return;
-            }
-            drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
-            power_return_canvas = canvas; power_return_hits = hits; power_return_view = view;
-            power_return_message = message; power_selected = PowerAction::None; power_save_failed = false;
-            draw_power_menu(); overlay();
-        }
-        return;
+        request_power_menu(); return;
     case PowerShutdown:
     case PowerRestart:
         if (view == View::PowerMenu && !power_save_failed) {

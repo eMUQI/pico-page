@@ -339,7 +339,7 @@ void ReaderApp::complete_frame(bool success, bool full_clean) {
             impl_->draw_usb(); impl_->overlay(true);
         } else if (impl_->view == View::Error) {
             return;
-        } else if (impl_->view == View::PowerMenu && impl_->power_return_canvas) {
+        } else if (impl_->view == View::PowerMenu && impl_->power_return) {
             impl_->close_power_menu();
         } else {
             const auto origin = impl_->origin_for(impl_->view);
@@ -709,8 +709,7 @@ bool ReaderApp::show_power_menu() {
     if (impl_->display.busy()) { impl_->power_menu_wait = impl_->view; return true; }
     if (impl_->view == View::Dictionary) impl_->draw_dictionary();
     else if (impl_->view == View::DictionarySettings) impl_->draw_dictionary_settings();
-    impl_->control(PowerMenu);
-    return impl_->view == View::PowerMenu || impl_->power_menu_wait.has_value();
+    return impl_->request_power_menu();
 }
 PowerRequest ReaderApp::take_power_request() {
     if (impl_->power_request.action != PowerAction::None && !impl_->statistics_worker_idle()) return {};
@@ -768,7 +767,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     impl_->cancel_sync();
     impl_->drain_save(); impl_->abandon_content(); impl_->foreground_job.reset();
     impl_->stop_covers(); impl_->clear_prefetch(); impl_->stop_counting_job();
-    impl_->power_return_canvas.reset(); impl_->power_return_hits.clear();
+    impl_->power_return.reset();
     impl_->power_request = {};
     if (install) impl_->draw_installing();
     else impl_->draw_power_off(impl_->power_saved_note());
@@ -799,7 +798,7 @@ bool ReaderApp::begin_sleep() {
     impl_->sleep_onboarding = impl_->view == View::Onboarding;
     impl_->sleep_origin = impl_->origin_for(impl_->view);
     impl_->sleep_destination_captured = true;
-    impl_->show_sleep_wait();
+    impl_->show_wait_notice(impl_->tr("正在准备休眠，按电源键取消"));
     return true;
 }
 bool ReaderApp::sleep_pending() const {
@@ -956,7 +955,7 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     impl_->pause_statistics();
     impl_->retire_statistics_mount();
     stop_wifi();
-    impl_->power_return_canvas.reset(); impl_->power_request = {};
+    impl_->power_return.reset(); impl_->power_request = {};
     if (const auto frame = std::exchange(impl_->pending, std::nullopt)) {
         if (const auto result = impl_->display.finish(frame->token, false)) impl_->session.presented(*result);
         impl_->deferred = nullptr;

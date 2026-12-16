@@ -33,6 +33,81 @@ bool draw_default_sleep_cover(graphics::Canvas& canvas) {
 
 }
 
+bool ReaderApp::Impl::capture_power_return() {
+    const auto bytes = canvas.pixels().size();
+#ifdef ESP_PLATFORM
+    constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    const auto required = bytes + 64U * 1024;
+    trim_glyph_caches_for_free_memory(required);
+    if (heap_caps_get_free_size(caps) < required) return false;
+#endif
+    auto& snapshot = power_return.emplace();
+    for (const auto count : {std::size_t{1}, snapshot.blocks.size()}) {
+        if (bytes % count != 0) break;
+        const auto block_bytes = bytes / count;
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& block = snapshot.blocks[i];
+#ifdef ESP_PLATFORM
+            block.reset(heap_caps_malloc(block_bytes, caps));
+#else
+            const auto limit = host_work::power_canvas_block_limit;
+            if (limit < 0 || (count > 1 && i < static_cast<std::size_t>(limit)))
+                block.reset(std::malloc(block_bytes));
+            if (block) ++host_work::power_canvas_live_blocks;
+#endif
+            if (!block) break;
+            std::memcpy(block.get(), canvas.data() + i * block_bytes, block_bytes);
+            ++snapshot.block_count;
+        }
+        if (snapshot.block_count == count) {
+            snapshot.hits = std::move(hits);
+            snapshot.message = std::move(message);
+            power_return_view = view;
+            return true;
+        }
+    }
+    power_return.reset();
+    return false;
+}
+
+bool ReaderApp::Impl::request_power_menu() {
+    if (display.busy() || active_network || update_waiting() || content_loading || foreground_job ||
+        usb_prepared || view == View::Portal || view == View::NetworkClosing ||
+        (portal_live && view == View::WifiSettings) || (view == View::Typography && font_picker_open)) return false;
+    if (counting_job && (counting_job->request.kind == ContentJob::Kind::SleepCover ||
+                         counting_job->request.kind == ContentJob::Kind::LockScreen)) {
+        counting_job->cancel();
+        power_menu_wait = view;
+        return true;
+    }
+    drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
+    if (!capture_power_return()) {
+        constexpr int power_settings_notice_top = 852;
+        show_wait_notice(tr("设备内存不足"), view == View::PowerSettings ? power_settings_notice_top : footer_top);
+        sleep_wait_restore_pending = bool(sleep_wait_footer);
+        return true;
+    }
+    power_selected = PowerAction::None;
+    power_save_failed = false;
+    draw_power_menu(); overlay();
+    return true;
+}
+
+void ReaderApp::Impl::close_power_menu() {
+    if (!power_return) return;
+    const auto block_bytes = canvas.pixels().size() / power_return->block_count;
+    for (std::size_t i = 0; i < power_return->block_count; ++i)
+        std::memcpy(canvas.data() + i * block_bytes, power_return->blocks[i].get(), block_bytes);
+    hits = std::move(power_return->hits);
+    message = std::move(power_return->message);
+    power_return.reset();
+    view = power_return_view;
+    power_selected = PowerAction::None;
+    power_save_failed = false; power_request = {};
+    if (view == View::Library) draw_library();
+    overlay();
+}
+
 void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
     ContentJob::Request request;
     request.kind = ContentJob::Kind::LockScreen; request.root = root;
@@ -60,7 +135,7 @@ void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
 #endif
         request.lock_background = std::make_shared<graphics::Canvas>(canvas);
         if (sleep_wait_footer && view == sleep_wait_view)
-            std::memcpy(request.lock_background->data() + 342 * footer_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+            std::memcpy(request.lock_background->data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
         if (view == View::Reading) {
             const int top = reading_status_top();
             request.lock_background->fill_rect(0, top, 684, 1216 - top, 15);
