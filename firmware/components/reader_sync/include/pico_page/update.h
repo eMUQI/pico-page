@@ -71,7 +71,7 @@ enum class Offer {
     Newer,         // Installable after the caller's battery and activity checks.
     NewerSchema,   // As Newer, after the user accepts a data format change.
     Development,   // Replaces the running build with the release; schema confirmation is checked separately.
-    Skipped,       // This version failed to start earlier and is withheld.
+    Skipped,
     TooLarge,
     OlderSchema,   // The firmware writes an older data format than this one reads.
 };

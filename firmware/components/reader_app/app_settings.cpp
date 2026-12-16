@@ -438,7 +438,8 @@ void ReaderApp::Impl::draw_settings() {
     const auto status = !update_layout_supported ? std::string(tr("需要重装"))
         : update_check.stage != CheckStage::None ? std::string(tr("检查失败"))
         : !update_state.manifest ? std::string(tr("检查更新"))
-        : offer == update::Offer::Current || offer == update::Offer::Skipped ? std::string(tr("已是最新"))
+        : offer == update::Offer::Skipped ? std::string(tr("已跳过"))
+        : offer == update::Offer::Current ? std::string(tr("已是最新"))
         : offer == update::Offer::Development ? std::string(tr("开发构建")) : tr("新版本 ") + update_state.manifest->version;
     minor(UpdateOpen, tr("固件更新"), status, newer && update_check.stage == CheckStage::None, y + 16);
     minor(Help, tr("使用说明"), "", false, y + 98);

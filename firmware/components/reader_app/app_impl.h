@@ -192,7 +192,7 @@ enum Control {
     WifiSavedBase = 50100, WifiModeBase = 50200, WifiNearbyBase = 50300,
     SleepCustom = 51000, SleepRotation, SleepChoose, SleepRefresh, SleepOverlay, SleepPreview, LockScreenBase = 52000,
     UpdateOpen = 53000, UpdateCheck, UpdateNotes, UpdateStart, UpdateConfirm, UpdateCancel,
-    UpdateRetry, UpdateLater, UpdateRestart, UpdateDismiss,
+    UpdateRetry, UpdateLater, UpdateRestart, UpdateDismiss, UpdateSkip,
     FontEntryBase = 54000, FontAccept = 54300, FontCancel,
     DictionaryOpen = 55000, DictionaryScan, DictionaryClose, DictionaryExpand, DictionaryRetry,
     DictionarySources, DictionaryNextEntry, DictionaryStart = 55008, DictionaryEnd, DictionaryManage,
@@ -2799,7 +2799,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                          field && keys ? RefreshRegion{0, 104, 684, 1112} : field ? entry_field_region : entry_keys_region});
     }
     void entry_done();
-    enum class UpdatePage { Home, Checking, Notes, Schema, Downloading, Failed, Ready, Result };
+    enum class UpdatePage { Home, Checking, Notes, Schema, Downloading, Failed, Ready, Result, RecordFailed, SkipFailed };
     struct NoteLine {
         std::u32string text;
         std::vector<bool> bold;
@@ -2808,11 +2808,12 @@ struct ReaderApp::Impl final : DisplayBackend {
         std::size_t block_rows = 0;
     };
     update::State update_state;
+    std::optional<std::size_t> update_cache_hash;
     UpdatePage update_page = UpdatePage::Home, notes_return = UpdatePage::Home;
     std::optional<UpdateOperation> update_request;
     network::Hold update_hold;
     std::uint64_t update_sequence = 0, update_request_id = 0, update_worker_id = 0;
-    bool update_cancelling = false, update_ready = false, update_rolled_back = false, battery_charging = false;
+    bool update_cancelling = false, update_ready = false, battery_charging = false;
     bool update_layout_supported = true;
     bool update_fresh = false;
     bool update_confirming = false;
@@ -2825,24 +2826,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     CheckResult update_check;
     std::uint32_t update_bytes = 0;
     int update_step = 0;
-    std::string update_notice, update_from, update_to, running_version = firmware_version();
+    std::string update_notice, update_to, running_version = firmware_version();
     std::vector<NoteLine> note_lines;
     std::vector<std::size_t> note_starts;
     std::size_t note_page = 0;
     i18n::Language note_layout_language = i18n::Language::SimplifiedChinese;
     int note_layout_first_top = 0;
     static constexpr int notes_top = 132, notes_first_top = 184, notes_bottom = 984;
-    void load_update_state() {
-        std::string cached;
-        update_state = {};
-        update_fresh = false;
-        if (update_layout_supported && card_available && store.load_cache(update::state_cache, update::state_limit, cached) == StoreStatus::Ok)
-            update::decode_state(cached, update_state);
-    }
-    bool save_update_state() {
-        const auto encoded = update::encode_state(update_state);
-        return card_available && !encoded.empty() && store.save_cache(update::state_cache, encoded) == StoreStatus::Ok;
-    }
+    std::string load_update_state();
+    bool save_update_state();
     update::Offer update_offer() const {
         return update_layout_supported && update_state.manifest
             ? update::evaluate(*update_state.manifest, running_version, update_state.skipped) : update::Offer::Current;
@@ -2981,11 +2973,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     void update_complete(std::uint64_t id, UpdateFailure failure, int status, const std::string& body, const std::string& detail,
                          LinkFailure link, const std::string& ssid);
     void update_boot() {
-        load_update_state();
-        if (update_state.pending_to.empty()) return;
-        update_from = update_state.pending_from;
-        update_to = update_state.pending_to;
-        update_rolled_back = running_version != update_to;
+        update_to = load_update_state();
+        if (update_to.empty()) return;
         update_page = UpdatePage::Result;
         note_lines.clear(); note_page = 0;
         draw_update();
@@ -3009,7 +2998,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         text(update_to, 72, 474, update_to.size() > 18 ? 34 : 48, 540, 1, true);
         canvas.line(72, 566, 611, 566, 1, 3);
         text(tr("请勿断电"), 72, 598, 34, 540, 1, true);
-        wrapped(tr("屏幕会停在这一页，直到新固件画出首屏。如果安装没有完成，设备会自动回到原来的版本。"), 72, 664, 540, 26);
+        wrapped(tr("重启后，请在「设置 → 固件更新」核对当前版本。TF 卡上没有安装记录时，设备不会显示更新结果。"), 72, 664, 540, 26);
     }
     void draw_settings();
     void draw_language_timezone_settings();

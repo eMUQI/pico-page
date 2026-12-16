@@ -111,6 +111,7 @@ struct NetworkOperation {
     network::Hold session = {};
     WifiTargets targets = {};
 };
+enum class InstallResult { ActivationFailed, RecordFailed, Recorded };
 /** Why a firmware update check, download or activation failed. */
 enum class UpdateFailure {
     None,
@@ -392,9 +393,8 @@ class ReaderApp {
                          const std::string& detail, LinkFailure link = LinkFailure::None, const std::string& ssid = "");
     /** True from a check or download request until its completion; the device stays awake meanwhile. */
     bool update_busy() const;
-    /** After the platform attempts the boot slot switch, restores the update UI on failure.
-     * On success, attempts to save a record for the next startup before releasing the card. */
-    void complete_install_activation(bool success);
+    /** Only ActivationFailed returns to the update UI. Both other results require restart. */
+    InstallResult complete_install_activation(bool success);
     bool keyboard_visible() const;
 
   private:

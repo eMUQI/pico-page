@@ -202,7 +202,7 @@ void ReaderApp::complete_update(std::uint64_t id, UpdateFailure failure, int sta
     impl_->update_complete(id, failure, status, body, detail, link, ssid);
 }
 bool ReaderApp::update_busy() const { return impl_->update_waiting(); }
-void ReaderApp::complete_install_activation(bool success) {
+InstallResult ReaderApp::complete_install_activation(bool success) {
     if (!success) {
         impl_->power_selected = PowerAction::None;
         impl_->update_ready = false;
@@ -211,11 +211,11 @@ void ReaderApp::complete_install_activation(bool success) {
         impl_->update_page = Impl::UpdatePage::Failed;
         impl_->draw_update();
         impl_->overlay(true);
-        return;
+        return InstallResult::ActivationFailed;
     }
     impl_->update_state.pending_from = impl_->running_version;
     impl_->update_state.pending_to = impl_->update_to;
-    impl_->save_update_state();
+    return impl_->save_update_state() ? InstallResult::Recorded : InstallResult::RecordFailed;
 }
 void ReaderApp::input(const AppInput &event) {
     if (event.event.phase == Phase::Begin) {

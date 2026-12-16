@@ -526,8 +526,18 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
     if (request.kind == ContentJob::Kind::StorageScan || request.kind == ContentJob::Kind::ClearCache) {
         content_loading = false;
         storage_usage = std::move(job->result.storage);
-        if (request.kind == ContentJob::Kind::ClearCache)
-            message = job->result.cache_status == StoreStatus::Ok ? tr("缓存已清理，书籍、设置和阅读进度保留") : tr("缓存未完全清理，请检查 TF 卡");
+        if (request.kind == ContentJob::Kind::ClearCache) {
+            const bool cleared = job->result.cache_status == StoreStatus::Ok;
+            if (cleared) {
+                update_cache_hash.reset();
+                update_state.skipped.clear();
+                if (!update_ready) {
+                    update_state = {};
+                    update_fresh = false;
+                }
+            }
+            message = cleared ? tr("缓存已清理，书籍、设置和阅读进度保留") : tr("缓存未完全清理，请检查 TF 卡");
+        }
         draw_storage(); overlay(); return;
     }
     if (request.progressive) { complete_inline_image(*job); return; }
