@@ -407,17 +407,26 @@ public:
     StoreStatus read_asset_head(const std::string& path, std::uint64_t& size,
                                std::string& bytes, std::string& error) const;
 
-    /** Captures the original book digest and exact progress slots before a management confirmation. */
-    StoreStatus book_snapshot(const std::string& path, BookSnapshot& snapshot) const;
+    /**
+     * Captures the original book digest and exact progress slots before confirmation.
+     * observe receives each borrowed block of the original in order and may reject it.
+     */
+    StoreStatus book_snapshot(const std::string& path, BookSnapshot& snapshot,
+                              const std::function<bool()>& stop = {},
+                              const std::function<bool(std::string_view)>& observe = {}) const;
 
     /**
      * Revalidates the snapshot, then deletes only the original book or commits a
      * cleared marker to both progress slots. The caller must first stop the book
      * session and its asynchronous work. Remote records and book settings remain.
+     * Returning false from begin_commit vetoes publication. After it succeeds,
+     * cancellation is deferred until the operation finishes.
      * Failure may leave a published slot; reload before retrying.
      */
     StoreStatus manage_book(const BookSnapshot& snapshot, bool delete_original,
-                            const std::string& book_id, const std::string& revision) const;
+                            const std::string& book_id, const std::string& revision,
+                            const std::function<bool()>& stop = {},
+                            const std::function<bool()>& begin_commit = {}) const;
 
     /**
      * Replaces PicoPage/network.toml or PicoPage/sync.toml with exact bytes of at most 8 KiB.
