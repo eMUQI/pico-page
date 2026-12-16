@@ -171,6 +171,8 @@ int main(int argc, char** argv) {
     assert(pointer == "/body[1]/DocFragment[1]/body[1]/p[2]/text()[1].1");
     Anchor back;
     assert(sync::from_xpointer(styled, pointer, 20260812, back, error) && back == after_inline);
+    assert(!sync::from_xpointer(styled, "/body/DocFragment[1]/body/p[2]/text()[2].1", 20260812, back, error));
+    assert(back == Anchor{} && !error.empty());
 
     sync::Config config{"https://sync.example.invalid", "test-user", "test-key", "test-device", 20260812};
     sync::HttpRequest request;

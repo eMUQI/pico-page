@@ -128,9 +128,9 @@ bool mapped_path(const Chapter& chapter, const SourceTextNode& node, const CssPr
                  std::string& path, std::string& error) {
     std::vector<Segment> parts;
     if (!parse_path(node.node, parts) || !supported_structure(parts)) { error = "Unsupported source node structure"; return false; }
-    const auto parent = node.node.substr(0, node.node.rfind('/'));
+    const std::string_view parent(node.node.data(), node.node.rfind('/'));
     const auto leading = std::find_if(chapter.source_nodes.begin(), chapter.source_nodes.end(), [&](const auto& sibling) {
-        return sibling.first_child && sibling.node.substr(0, sibling.node.rfind('/')) == parent &&
+        return sibling.first_child && std::string_view(sibling.node).substr(0, sibling.node.rfind('/')) == parent &&
                std::all_of(sibling.text.begin(), sibling.text.end(), xml_space);
     });
     if (leading != chapter.source_nodes.end()) {
@@ -260,17 +260,20 @@ bool from_xpointer(EpubDocument& document, const std::string& xpointer, int dom_
         report(visible);
         return true;
     }
-    const std::string_view parent(source.data(), source.rfind('/'));
+    ++shape.back().index;
+    const auto source_after_leading_space = canonical(shape, 0);
     const auto locate = [&](const Chapter& candidate, const CssProfile& css) -> const SourceTextNode* {
         for (const auto& item : candidate.source_nodes) {
-            if (std::string_view(item.node).substr(0, item.node.rfind('/')) != parent) continue;
+            if (item.node != source && item.node != source_after_leading_space) continue;
             std::string path, ignored;
             if (mapped_path(candidate, item, css, path, ignored) && path == source) return &item;
         }
         return nullptr;
     };
-    if (!document.find_chapter_part(index, chapter, error, ChapterLoad::Mapping,
-                                    [&](const Chapter& candidate) { return locate(candidate, CssProfile{}) != nullptr; }, stop)) {
+    const bool found = document.find_chapter_part(index, chapter, error, ChapterLoad::Mapping,
+        [&](const Chapter& candidate) { return locate(candidate, CssProfile{}) != nullptr; }, stop);
+    if (stop && stop()) { error = kChapterCancelled; return false; }
+    if (!found) {
         if (error.rfind("Chapter part is not available", 0) == 0) error = "KOReader text node cannot be mapped exactly";
         return false;
     }
@@ -278,6 +281,7 @@ bool from_xpointer(EpubDocument& document, const std::string& xpointer, int dom_
     if (!mapping_profile(chapter, css, error)) return false;
     if (stop && stop()) { error = kChapterCancelled; return false; }
     const SourceTextNode* node = locate(chapter, css);
+    if (stop && stop()) { error = kChapterCancelled; return false; }
     if (!node) { error = "KOReader text node cannot be mapped exactly"; return false; }
     const auto offsets = normalized_offsets(*node);
     if (offset >= offsets.size()) { error = "KOReader text offset is outside the source node"; return false; }
