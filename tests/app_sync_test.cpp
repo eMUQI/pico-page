@@ -159,6 +159,8 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     const auto send = [&] {
         driver.tap(180, 1164);
         driver.present();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
         driver.tap(500, 1120);
         driver.present();
         driver.complete_content();
@@ -982,7 +984,10 @@ void run_app_sync_suite(const Context& ctx) {
             driver.present(); driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different" && app.sync_order() == 1);
             const auto choice = app.canvas().pixels();
-            driver.tap(342, 1090); driver.present(); driver.tap(500, 1120); driver.present();
+            driver.tap(342, 1090); driver.present();
+            driver.drag(358, 1120, {320, 1120, 358, 1120});
+            assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
+            driver.tap(500, 1120); driver.present();
             driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different");
             assert(!app.take_network_request() && *app.saved_record() == saved && app.canvas().pixels() != choice);

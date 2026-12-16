@@ -855,6 +855,8 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.close(); driver.present();
         assert(app.take_usb_transfer_action() == UsbTransferAction::None);
         driver.tap(342, 1100); driver.present();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(app.take_usb_transfer_action() == UsbTransferAction::None && !app.pending_frame());
         driver.tap(500, 1100);
         assert(app.take_usb_transfer_action() == UsbTransferAction::Exit);
         assert(app.take_usb_transfer_action() == UsbTransferAction::None);
@@ -1031,6 +1033,8 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(app.view() == View::BookDetails);
         driver.tap(342, 918); driver.present();
         assert(app.view() == View::BookManagement); driver.refresh();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(!app.pending_frame() && *app.saved_record() == saved);
         driver.tap(100, 1120); driver.present();
         assert(app.view() == View::BookDetails && *app.saved_record() == saved);
         driver.tap(342, 918); driver.present(); driver.tap(500, 1120); driver.present();
@@ -1045,6 +1049,8 @@ void card_refresh_and_parts(const Context& ctx) {
         const auto reset_record = read(sidecar);
         driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.hold(300, 220); driver.present();
         driver.tap(342, 1010); driver.present(); driver.refresh();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(!app.pending_frame() && fs::exists(card / "Manage/only.epub"));
         driver.tap(500, 1120); driver.present();
         assert(app.view() == View::Library && !app.saved_record());
         assert(!fs::exists(card / "Manage/only.epub") && read(sidecar) == reset_record);

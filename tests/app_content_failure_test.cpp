@@ -23,6 +23,21 @@ static void update_test(const fs::path& root) {
         driver.tap(x, y);
         if (app.pending_frame()) driver.present();
     };
+    const auto slide_below_button = [](Driver& driver, bool return_inside) {
+        using namespace platform;
+        input::ReleasedTap contact;
+        const auto sequence = driver.sequence + 1;
+        const Event begin{EventKind::Touch, EventPhase::Begin, sequence, 342, 1068, 1000};
+        const Event move{EventKind::Touch, EventPhase::Move, sequence, 342, 1092, 51000, 342, 1068, 342, 1092};
+        auto end = move;
+        end.phase = EventPhase::End;
+        end.time_us = 101000;
+        if (return_inside) end.y = begin.y;
+        assert(!contact.accept(begin, 1) && !contact.accept(move, 1));
+        const auto tap = contact.accept(end, 1);
+        assert(tap && input::released_gesture(*tap, end) == input::ReleasedGesture::Tap);
+        driver.drag(tap->x, tap->y, {end.min_x, end.min_y, end.max_x, end.max_y});
+    };
     const auto open_page = [&](ReaderApp& app, Driver& driver) {
         assert(app.initialize()); driver.present(); assert(app.view() == View::Library);
         driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
@@ -131,7 +146,10 @@ static void update_test(const fs::path& root) {
         assert(app.canvas().pixel(24, 1040) == 1);
         app.set_battery(19); step(app, driver, 300, 1040); assert(!app.update_busy());
         assert(app.canvas().pixel(24, 1040) == 1);
-        app.set_battery(std::nullopt, true); driver.tap(300, 1040); driver.present();
+        app.set_battery(std::nullopt, true);
+        slide_below_button(driver, false);
+        assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
+        driver.tap(300, 1040); driver.present();
         assert(app.update_busy() && !app.open_book("Books/none.epub"));
         auto download = app.take_update_request();
         assert(download && download->kind == UpdateOperation::Kind::Download && download->size == 2936012 &&
@@ -146,6 +164,8 @@ static void update_test(const fs::path& root) {
         driver.present();
         app.complete_update(download->id, UpdateFailure::Mismatch, 0, "", ""); driver.present();
         assert(!app.update_busy() && app.take_power_request().action == PowerAction::None);
+        slide_below_button(driver, true);
+        assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
         driver.tap(300, 1020); driver.present(); assert(app.update_busy());
         download = app.take_update_request(); assert(download && download->kind == UpdateOperation::Kind::Download);
         app.stop_wifi(); if (app.pending_frame()) driver.present();
@@ -160,7 +180,11 @@ static void update_test(const fs::path& root) {
         app.set_battery(19);
         step(app, driver, 300, 1020); assert(app.take_power_request().action == PowerAction::None);
         app.set_battery(40);
-        driver.tap(300, 1020);
+        slide_below_button(driver, false);
+        assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+        slide_below_button(driver, true);
+        assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
+        driver.drag(342, 1068, {340, 1066, 344, 1071});
         auto drained = app.take_power_request(); assert(drained.install);
         app.set_battery(std::nullopt);
         assert(!app.prepare_power(drained) && app.view() == View::Update); driver.present();
@@ -221,7 +245,10 @@ static void update_test(const fs::path& root) {
         assert(state().skipped.empty());
         driver.tap(300, 1040); driver.present(); assert(!app.update_busy());
         driver.tap(300, 1130); driver.present(); assert(!app.update_busy());
-        driver.tap(300, 1040); driver.present(); driver.tap(300, 1020); driver.present();
+        driver.tap(300, 1040); driver.present();
+        slide_below_button(driver, true);
+        assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
+        driver.tap(300, 1020); driver.present();
         const auto download = app.take_update_request();
         assert(download && download->version == "0.2.0-beta.3");
         app.complete_update(download->id, UpdateFailure::Network, 0, "", ""); driver.present();

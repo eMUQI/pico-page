@@ -204,6 +204,9 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.tap(60, 50); driver.present(); driver.tap(300, 490); driver.present();
     driver.tap(300, 230); driver.present(); driver.tap(300, 420); driver.present();
     driver.refresh();
+    const auto saved_networks = read(network_file);
+    driver.drag(358, 1120, {320, 1120, 358, 1120});
+    assert(!app.pending_frame() && read(network_file) == saved_networks);
     driver.tap(500, 1120); driver.present();
     assert(provision::load_networks(root.string(), saved, error) && saved.empty());
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
@@ -212,6 +215,8 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(app.view() == View::Settings);
     driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
     driver.tap(300, 740); driver.present(); assert(fs::exists(account_file));
+    driver.drag(358, 1120, {320, 1120, 358, 1120});
+    assert(!app.pending_frame() && read(account_file) == account_bytes);
     driver.tap(500, 1120); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file));
 
