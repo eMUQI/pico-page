@@ -1737,11 +1737,16 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.initialize()); driver.present();
         driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
         driver.tap(300, 180); driver.present(); assert(app.view() == View::Import);
+        const int sleep_minutes = app.auto_sleep_minutes();
+        assert(sleep_minutes > 0);
         driver.tap(342, 660);
         assert(!app.pending_frame() && app.view() == View::Import);
+        assert(app.auto_sleep_minutes() == 0);
         assert(app.take_portal_action() == PortalAction::Upload && app.take_portal_action() == PortalAction::None);
+        assert(app.auto_sleep_minutes() == 0);
         driver.portal({PortalPhase::Closed, "", "", "", "设备热点没有启动，请重试。", "", 0, ""}); driver.present();
         assert(app.view() == View::Import && app.status() == "设备热点没有启动，请重试。");
+        assert(app.auto_sleep_minutes() == sleep_minutes);
         driver.tap(342, 660);
         assert(app.take_portal_action() == PortalAction::Upload);
         assert(app.prepare_portal()); driver.present(); assert(app.view() == View::Portal);
@@ -1757,6 +1762,7 @@ void card_workers_and_power(const Context& ctx) {
         driver.key(Input::K1); driver.key(Input::K3); driver.tap(60, 50); driver.tap(342, 500);
         assert(!app.pending_frame() && app.view() == View::Portal);
         assert(app.take_portal_action() == PortalAction::None && !app.prepare_sleep());
+        assert(app.auto_sleep_minutes() == 0);
         const auto idle = app.canvas().pixels();
         status.phase = PortalPhase::Receiving;
         driver.portal(status);
@@ -1764,16 +1770,19 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.pending_frame()->region && app.pending_frame()->region->y == 820 &&
                app.pending_frame()->region->height == 252 && app.pending_frame()->region->width == 684);
         driver.present();
+        assert(app.auto_sleep_minutes() == 0);
         const auto stride = app.canvas().stride();
         assert(std::equal(idle.begin(), idle.begin() + 820 * stride, app.canvas().pixels().begin()));
         assert(std::equal(idle.begin() + 1072 * stride, idle.end(), app.canvas().pixels().begin() + 1072 * stride));
         assert(!std::equal(idle.begin() + 820 * stride, idle.begin() + 1072 * stride, app.canvas().pixels().begin() + 820 * stride));
         driver.tap(342, 1120);
         assert(app.take_portal_action() == PortalAction::Stop); driver.present();
+        assert(app.auto_sleep_minutes() == 0);
         driver.tap(342, 1120);
         assert(app.take_portal_action() == PortalAction::None && !app.pending_frame());
         driver.portal({PortalPhase::Closed, "", "", "", "", "", 0, ""}); driver.present();
         assert(app.view() == View::Library && app.status().empty());
+        assert(app.auto_sleep_minutes() == sleep_minutes);
         driver.portal(status);
         assert(!app.pending_frame() && app.view() == View::Library);
         opened(app, "Books/book.epub"); driver.present();
@@ -1806,9 +1815,11 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.take_portal_action() == PortalAction::UploadStation);
         assert(app.prepare_portal(true)); driver.present();
         assert(app.view() == View::Portal && !app.prepare_sleep());
+        assert(app.auto_sleep_minutes() == 0);
         const std::string refused = "无法连接「home」，密码可能不正确。可以改用设备热点传书。";
         driver.portal({PortalPhase::Closed, "", "", "", refused, "", 0, ""}); driver.present();
         assert(app.view() == View::Import && app.status() == refused && *app.saved_record() == saved);
+        assert(app.auto_sleep_minutes() == sleep_minutes);
         driver.tap(342, 760);
         assert(app.take_portal_action() == PortalAction::UploadStation);
         assert(app.prepare_portal(true)); driver.present();
