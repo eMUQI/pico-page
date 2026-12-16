@@ -20,7 +20,7 @@ TXT 目录在同一次身份与编码扫描中识别独占短行的「第 N 章�
 
 TXT「重排段落」只在同一分段内相邻的英文散文行之间选择换行，缩进、空行、标题和短诗行保留；排版把选中的换行视为一个词间空格，原文、偏移和标题索引仍按源文件读取。
 
-内容修订与缓存版本：UTF-8／GB18030 TXT 与 `epub-native-v1` 的进度修订保持兼容，UTF-16 使用 `txt-utf16le-v1`／`txt-utf16be-v1`；章节缓存为 `content-reading-v6`、`content-original-v5`，页索引为 `pagination-v6`（统一排版）、`original-pagination-v6`（原书排版）和 `txt-pagination-v7`。版本变化时旧派生缓存按未命中重建。
+内容修订与缓存版本：UTF-8／GB18030 TXT 与 `epub-native-v1` 的进度修订保持兼容，UTF-16 使用 `txt-utf16le-v1`／`txt-utf16be-v1`；章节缓存为 `content-reading-v6`、`content-original-v5`，页索引为 `pagination-v7`（统一排版）、`original-pagination-v7`（原书排版）和 `txt-pagination-v8`。版本变化时旧派生缓存按未命中重建。
 
 ## 读取级别与分段
 
