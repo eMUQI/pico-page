@@ -597,9 +597,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::vector<ContentJob::CoverSource> visible_requests;
     std::optional<std::string> library_resume_position;
     ContentJob::CoverSource& request_library_item(const std::string& path);
-    void clear_library_labels() {
-        library_resume_position.reset();
-        const auto clear_label = [](Entry& entry) {
+    void clear_library_labels(std::string_view path = {}) {
+        if (path.empty() || path == last_book) library_resume_position.reset();
+        const auto clear_label = [path](Entry& entry) {
+            if (!path.empty() && path != entry.path) return;
             entry.described = false;
             entry.status.clear();
         };
@@ -1476,14 +1477,11 @@ struct ReaderApp::Impl final : DisplayBackend {
             draft.paragraph_gap_lines != applied.paragraph_gap_lines || draft.indent_chars != applied.indent_chars;
     }
     std::string chapter_label() const {
-        if (txt_name(book_path) && document.metadata().txt_headings.empty()) return tr("正文");
-        if (!document.metadata().txt_headings.empty()) {
-            const auto current = current_toc();
-            return current < document.toc().size() ?
-                reading_footer::chapter_label(document.toc()[current].label, current) : tr("正文");
-        }
-        for (const auto &item : document.toc())
-            if (item.resource == chapter.resource && !item.label.empty()) return reading_footer::chapter_label(item.label, chapter_index);
+        const auto current = current_toc();
+        if (txt_name(book_path) && (document.metadata().txt_headings.empty() || current >= document.toc().size()))
+            return tr("正文");
+        if (current < document.toc().size() && !document.toc()[current].label.empty())
+            return reading_footer::chapter_label(document.toc()[current].label, chapter_index);
         return trf("第 {chapter} 章", {{"chapter", std::to_string(chapter_index + 1)}});
     }
     std::uint32_t total_pages() const {
@@ -2315,31 +2313,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_toolbar();
     void draw_tools();
     std::size_t current_toc() const {
-        const auto &toc = document.toc();
-        std::size_t current = toc.size();
-        const auto& txt_headings = document.metadata().txt_headings;
-        if (!txt_headings.empty()) {
-            const auto next = std::upper_bound(txt_headings.begin(), txt_headings.end(),
-                std::make_pair(chapter.part, offset), [](const auto& position, const TxtHeading& heading) {
-                    return position.first < heading.part ||
-                        (position.first == heading.part && position.second < heading.offset);
-                });
-            return next == txt_headings.begin() ? toc.size() : static_cast<std::size_t>(next - txt_headings.begin() - 1);
-        }
-        std::size_t resource_entry = toc.size();
-        std::uint32_t best = 0;
-        for (std::size_t i = 0; i < toc.size(); ++i) {
-            if (toc[i].resource != chapter.resource) continue;
-            if (toc[i].fragment.empty()) { resource_entry = i; continue; }
-            std::uint32_t target = 0;
-            if (!chapter.fragment_offset(toc[i].fragment, target)) continue;
-            if (target <= offset && (current == toc.size() || target >= best)) { current = i; best = target; }
-        }
-        if (current < toc.size()) return current;
-        const auto preceding = chapter.preceding_toc_entry.value_or(toc.size());
-        if (preceding < toc.size() && toc[preceding].resource == chapter.resource && !toc[preceding].fragment.empty())
-            return preceding;
-        return resource_entry;
+        if (!document.metadata().txt_headings.empty())
+            return chapter_jump::txt_entry_at(document.metadata().txt_headings, chapter.part, offset)
+                .value_or(document.toc().size());
+        return chapter_jump::epub_entry_at(document.toc(), chapter, offset).value_or(document.toc().size());
     }
     bool toc_parent(std::size_t index) const {
         const auto &toc = document.toc();
@@ -3333,6 +3310,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         else std::snprintf(value, sizeof(value), "%.1f GiB", bytes / 1073741824.0);
         return value;
     }
+    void set_detail_position(const EpubDocument& source, std::optional<std::size_t> entry);
     void inspect_book(const std::string &path, bool keep_message = false);
     void draw_details();
     void confirm_page(const std::string &origin, const std::string &question, const std::string &object,

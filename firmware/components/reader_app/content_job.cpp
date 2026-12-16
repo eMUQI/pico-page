@@ -1,4 +1,5 @@
 #include "content_job.h"
+#include "chapter_jump.h"
 #include "content_cache.h"
 #include "pico_page/sync.h"
 #include "pico_page/stage_timer.h"
@@ -1597,7 +1598,9 @@ void ContentJob::open_book() {
         result.error = "Reading progress cannot be read; original record preserved"; return;
     }
     if (inspect) {
-        if (!document.txt_index()) prepare_cover();
+        if (result.progress.record)
+            result.detail_toc_entry = chapter_jump::saved_entry(document, result.progress.record->anchor, stop);
+        if (!stop() && !document.txt_index()) prepare_cover();
     } else if (result.progress.record) {
         const auto& anchor = result.progress.record->anchor;
         std::uint32_t offset = 0;

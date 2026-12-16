@@ -24,6 +24,13 @@ std::optional<Position> txt_position(std::uint32_t bytes, const std::vector<std:
 std::optional<std::size_t> containing_txt_heading(const std::vector<TxtHeading>& headings, std::uint32_t bytes,
                                                   const Position& position);
 
+std::optional<std::size_t> txt_entry_at(const std::vector<TxtHeading>& headings, std::uint32_t part,
+                                        std::size_t offset);
+std::optional<std::size_t> epub_entry_at(const std::vector<TocEntry>& toc, const Chapter& chapter,
+                                         std::size_t offset);
+std::optional<std::size_t> saved_entry(EpubDocument& document, const Anchor& anchor,
+                                       const std::function<bool()>& stop = {});
+
 /** Selects the first entry at a spine item, or the last entry at the nearest preceding listed item. */
 class EpubTocIndex {
 public:

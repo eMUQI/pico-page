@@ -261,6 +261,7 @@ public:
         std::size_t chapter_index = 0;
         ConfigResult configuration;
         ProgressResult progress;
+        std::optional<std::size_t> detail_toc_entry;
         StoreStatus bookmark_status = StoreStatus::IoError;
         BookmarkList bookmarks;
         bool last_book_saved = false;

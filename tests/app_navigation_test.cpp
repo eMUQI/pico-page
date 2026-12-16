@@ -761,6 +761,46 @@ static void library_recent_ranking_test(const fs::path& card) {
     assert(recovered.recent && !recovered.history_error && recovered.entries[0].opened_at == 99);
 }
 
+static void library_saved_heading_test(const fs::path& root, const fs::path& fixtures, bool async,
+                                       const std::string& fixture, const std::string& title) {
+    const auto path = "Books/" + fixture;
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / fixture, root / path);
+    {
+        ReaderApp app(root.string(), "heading", true, async);
+        Driver driver{app};
+        assert(app.initialize()); driver.present();
+        opened(app, path); driver.present();
+        open_contents(driver);
+        driver.tap(200, 660); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record());
+        driver.tap(342, 500); driver.present();
+        driver.tap(60, 50); driver.present(); driver.complete_content();
+        assert(app.view() == View::Library);
+    }
+    FileStore store(root.string());
+    assert(store.recalled_position(path, i18n::Language::SimplifiedChinese).first == title);
+    assert(store.clear_cache() == StoreStatus::Ok);
+    ReaderApp app(root.string(), "heading", true, async);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    driver.hold(200, 250); driver.present(); driver.complete_content();
+    assert(app.view() == View::BookDetails);
+    graphics::Canvas expected;
+    graphics::Font font;
+    assert(font.open_fallback() && font.set_pixel_size(24));
+    int above = 0, rows = 0;
+    assert(font.ink_rows(U'中', above, rows));
+    int x = 186;
+    for (const auto scalar : graphics::decode_utf8(title)) {
+        font.draw(expected, scalar, x, 430 + above - rows / 2, 1);
+        x += font.advance(scalar);
+    }
+    for (int y = 408; y < 452; ++y)
+        for (int column = 186; column < 648; ++column)
+            assert(app.canvas().pixel(column, y) == expected.pixel(column, y));
+}
+
 static void library_navigation_cover_cache_test(const fs::path& root, const fs::path& fixtures) {
     const std::string path = "Books/Child/book.epub";
     fs::create_directories(root / "Books/Child");
@@ -2076,6 +2116,12 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
 #endif
     library_recent_ranking_test(card / "LibraryRecentRanking");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
+    for (bool async : {false, true}) {
+        library_saved_heading_test(card / (async ? "TxtDetailsAsync" : "TxtDetailsSync"), fixtures, async,
+                                   "toc-utf-8.txt", "第一章 边界😀");
+        library_saved_heading_test(card / (async ? "EpubDetailsAsync" : "EpubDetailsSync"), fixtures, async,
+                                   "multi-part.epub", "后段");
+    }
     library_navigation_cover_cache_test(card / "LibraryNavigationCoverCache", fixtures);
     for (bool async : {false, true})
         for (bool grid : {false, true})

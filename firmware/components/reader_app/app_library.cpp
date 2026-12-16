@@ -464,6 +464,12 @@ void ReaderApp::Impl::schedule_library_details() {
     request.return_cached_library_covers_first = cover_attempts == 0;
 }
 
+void ReaderApp::Impl::set_detail_position(const EpubDocument& source, std::optional<std::size_t> entry) {
+    if (entry && *entry < source.toc().size()) detail_position = source.toc()[*entry].label;
+    else if (source.txt_part_for_anchor(detail_progress.record->anchor)) detail_position = tr("正文");
+    if (detail_position.empty()) detail_position = tr("已保存阅读位置");
+}
+
 void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
     if (!keep_message) message.clear();
     ++detail_generation;
@@ -482,15 +488,10 @@ void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
         detail_size = st.st_size;
         EpubDocument inspected;
         if (inspected.open(root + "/" + path, detail_error)) {
-            const auto *source = &inspected;
-            detail_metadata = source->metadata();
+            detail_metadata = inspected.metadata();
             detail_progress = store.load_progress(path, detail_metadata.book_id, revision_for(path, detail_metadata));
-            if (detail_progress.record) {
-                const auto &anchor = detail_progress.record->anchor;
-                for (const auto &item : source->toc())
-                    if (item.resource == anchor.resource) { detail_position = item.label; break; }
-                if (detail_position.empty()) detail_position = tr("已保存阅读位置");
-            }
+            if (detail_progress.record)
+                set_detail_position(inspected, chapter_jump::saved_entry(inspected, detail_progress.record->anchor));
         }
     }
     draw_details();
@@ -587,10 +588,7 @@ void ReaderApp::Impl::manage_book() {
         scan_library(); draw_library();
     } else {
         store.save_cache(FileStore::position_cache_name(detail_path), "");
-        if (last_book == detail_path) library_resume_position.reset();
-        for (auto& entry : library_listing.entries) {
-            if (entry.path == detail_path) { entry.described = false; entry.status.clear(); break; }
-        }
+        clear_library_labels(detail_path);
         message = tr("本地进度已清除，云端记录未修改");
         inspect_book(detail_path, true);
     }
