@@ -309,6 +309,50 @@ void run_bookmark_checks(const Context& ctx) {
             driver.tap(68, 1150); driver.present(); assert(driver.app.view() == View::Contents);
             driver.tap(215, 486); driver.present(); assert(driver.app.view() == View::Contents);
         };
+        {
+            const auto reflow = card / (async ? "ReflowAsync" : "ReflowSync");
+            fs::create_directories(reflow / "Books");
+            fs::copy_file(fixtures / "long-chapter.epub", reflow / book);
+            const auto config = reflow / "PicoPage/settings.toml";
+            write(config, "schema_version=1\n[reader]\noriginal_epub=false\nfont_size_px=48\n");
+            {
+                ReaderApp app(reflow.string(), "bookmarks", async, async); Driver driver{app};
+                assert(app.initialize()); driver.present(); opened(app, book); driver.present();
+                for (int page = 1; page <= 5; ++page) {
+                    if (page > 1) step(driver, Input::K3);
+                    if (page == 1 || page == 2 || page == 5) {
+                        tools(driver); driver.tap(634, 50); driver.present();
+                        driver.close(); driver.present();
+                    }
+                }
+                for (int i = 0; i < 4; ++i) step(driver, Input::K1);
+            }
+            write(config, "schema_version=1\n[reader]\noriginal_epub=false\nfont_size_px=38\n");
+            ReaderApp app(reflow.string(), "bookmarks", async, async); Driver driver{app};
+            assert(app.initialize()); driver.present(); opened(app, book); driver.present();
+            FileStore reflow_store(reflow.string());
+            const auto identity = app.saved_record()->book_id;
+            const auto before = reflow_store.load_bookmarks(book, identity, "epub-native-v1");
+            assert(before.bookmarks.size() == 3 && before.bookmarks.front().anchor == app.saved_record()->anchor);
+            tools(driver);
+            graphics::Font font;
+            assert(font.open_fallback() && font.set_pixel_size(20));
+            graphics::Canvas expected(100, 36);
+            const std::u32string_view label = U"删 2 个";
+            int width = 0;
+            for (auto c : label) width += font.advance(c);
+            int x = (expected.width() - width) / 2;
+            for (auto c : label) {
+                font.draw(expected, c, x, 2 + font.metrics().ascender, 1);
+                x += font.advance(c);
+            }
+            for (int y = 0; y < expected.height(); ++y)
+                for (int column = 2; column < expected.width(); ++column)
+                    assert(app.canvas().pixel(584 + column, 60 + y) == expected.pixel(column, y));
+            driver.tap(634, 50); driver.present();
+            const auto after = reflow_store.load_bookmarks(book, identity, "epub-native-v1");
+            assert(after.bookmarks.size() == 1 && after.bookmarks.front().anchor == before.bookmarks.back().anchor);
+        }
         Anchor marked;
         std::string id;
         {
