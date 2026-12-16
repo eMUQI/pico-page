@@ -13,9 +13,17 @@ static unsigned directory_syncs = 0;
 static unsigned fail_from_sync = 0;
 static bool fail_file_sync = false;
 static bool fail_unlink = false;
+static fs::path failed_publication, corrupt_publication, blocked_removal;
+
+static int checked_rename(const char* from, const char* to) {
+    if (failed_publication == from) { errno = EIO; return -1; }
+    const int result = rename(from, to);
+    if (!result && corrupt_publication == from) std::ofstream(to) << "corrupt";
+    return result;
+}
 
 static int checked_unlink(const char* path) {
-    if (fail_unlink) { errno = EIO; return -1; }
+    if (fail_unlink || blocked_removal == path) { errno = EIO; return -1; }
     return unlink(path);
 }
 
@@ -33,7 +41,9 @@ static int checked_fsync(int fd) {
 
 #define unlink checked_unlink
 #define fsync checked_fsync
+#define rename checked_rename
 #include "../firmware/components/reader_store/store.cpp"
+#undef rename
 #undef fsync
 #undef unlink
 
@@ -105,6 +115,32 @@ int main() {
 
     failing_directory.clear();
     fail_from_sync = 0;
+    for (const auto* name : {"sync.toml", "network.toml"}) {
+        using pico_page::StoreStatus;
+        const auto path = root / "PicoPage" / name;
+        const fs::path staged = path.string() + ".tmp", previous = path.string() + ".swap";
+        assert(store.save_private(name, "old", error) == StoreStatus::Ok);
+        failed_publication = staged;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        failed_publication.clear();
+        std::string value;
+        assert(std::ifstream(path) >> value && value == "old");
+        corrupt_publication = staged;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        corrupt_publication.clear();
+        assert(std::ifstream(path) >> value && value == "old");
+        assert(!fs::exists(previous) && !fs::exists(staged));
+
+        blocked_removal = previous;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        assert(std::ifstream(path) >> value && value == "new");
+        assert(std::ifstream(previous) >> value && value == "old");
+        assert(store.remove_private(name) == StoreStatus::IoError && fs::exists(path));
+        blocked_removal.clear();
+        std::ofstream(staged) << "pending";
+        assert(store.remove_private(name) == StoreStatus::Ok);
+        assert(!fs::exists(path) && !fs::exists(previous) && !fs::exists(staged));
+    }
     auto importing = store.begin_import("Books/unsynced.epub", 9, 0xcbf43926u, error);
     assert(importing && importing->append(0, "123456789", 9, error) == pico_page::StoreStatus::Ok);
     fail_file_sync = true;
