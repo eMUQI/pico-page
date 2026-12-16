@@ -18,7 +18,11 @@ artifacts/
 *.flash-backup.bin
 
 **/network.toml
+**/network.toml.tmp
+**/network.toml.swap
 **/sync.toml
+**/sync.toml.tmp
+**/sync.toml.swap
 
 /web/node_modules/
 /web/dist/

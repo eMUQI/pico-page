@@ -1702,6 +1702,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             fonts.push_back(settings.font);
     }
     bool initialize() {
+        if (card_available && !provision::recover_credentials(root)) message = tr("文件无法读取，请检查 TF 卡");
         const bool first_boot = store.needs_onboarding();
         last_clock_sync_at = store.last_clock_sync();
         refresh_badge_config();
