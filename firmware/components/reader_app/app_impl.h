@@ -1128,6 +1128,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return begin_chapter(index, 0, ContentJob::Target::Anchor, 0, PageTurnOrigin::Middle, anchor);
     }
     void complete_inline_image(const ContentJob& job);
+    std::unique_ptr<ContentJob> take_foreground_job();
     void poll_content(bool allow_inline = true);
 
     void stop_counting_job() {
@@ -2981,10 +2982,17 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void update_open() {
         if (view != View::Settings || !bookmark_io_ready()) return;
+        if (foreground_job && foreground_job->request.kind == ContentJob::Kind::ClearCache) {
+            if (foreground_job->started() && !foreground_job->done()) {
+                message = tr("正在结束后台任务，请稍后重试。");
+                draw_settings(); overlay();
+                return;
+            }
+            take_foreground_job();
+        }
         message.clear(); update_notice.clear();
         if (update_check.stage != CheckStage::None) update_notice = update_check.body;
         if (!update_waiting()) {
-            if (!update_ready && !update_fresh) load_update_state();
             update_page = UpdatePage::Home;
             note_lines.clear(); note_page = 0;
         }

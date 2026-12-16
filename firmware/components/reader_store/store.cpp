@@ -594,7 +594,8 @@ std::optional<std::uint64_t> tree_bytes(const std::string& root, const std::stri
     return total;
 }
 
-StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop) {
+StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop,
+                            CacheRemoval* tracked = nullptr) {
     if (depth > 32) return StoreStatus::Invalid;
     DIR* entries = opendir(directory.c_str());
     if (!entries) return StoreStatus::IoError;
@@ -616,7 +617,10 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
             status = remove_children(path, depth + 1, stop);
             if (status != StoreStatus::Ok) break;
             if (rmdir(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
-        } else if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+        } else {
+            if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+            if (tracked && name == tracked->name) tracked->removed = true;
+        }
     }
     if (closedir(entries) != 0) status = StoreStatus::IoError;
     return status;
@@ -1229,13 +1233,14 @@ StoreStatus FileStore::create_top_level_directory(const std::string& name, int& 
     return sync_directory(root_) ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
-StoreStatus FileStore::clear_cache(const std::function<bool()>& stop) const {
+StoreStatus FileStore::clear_cache(const std::function<bool()>& stop, CacheRemoval* tracked) const {
+    if (tracked) tracked->removed = false;
     if (stop && stop()) return StoreStatus::Cancelled;
     const std::string path = "PicoPage/cache";
     const auto safe = store_internal::safe_path(root_, path);
     if (safe == StoreStatus::Missing) return StoreStatus::Ok;
     if (safe != StoreStatus::Ok) return safe;
-    return remove_children(root_ + "/" + path, 0, stop);
+    return remove_children(root_ + "/" + path, 0, stop, tracked);
 }
 
 StorageUsage FileStore::storage_usage(const std::function<bool()>& stop) const {

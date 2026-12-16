@@ -431,11 +431,25 @@ void ReaderApp::Impl::complete_inline_image(const ContentJob& job) {
     (void)submitted;
 }
 
+std::unique_ptr<ContentJob> ReaderApp::Impl::take_foreground_job() {
+    auto job = std::move(foreground_job);
+    if (!job || job->request.kind != ContentJob::Kind::ClearCache) return job;
+    job->wait();
+    if (!job->result.update_cache_removed && job->result.cache_status != StoreStatus::Ok) return job;
+    update_cache_hash.reset();
+    if (update_ready) update_state.skipped.clear();
+    else {
+        update_state = {};
+        update_fresh = false;
+    }
+    return job;
+}
+
 void ReaderApp::Impl::poll_content(bool allow_inline) {
     if (inline_image_pending && (view != View::Reading || image_viewing)) abandon_content();
     if (foreground_job && ((!content_loading && !inline_image_pending) || foreground_job->request.generation != foreground_generation)) {
         if (foreground_job->started() && !foreground_job->done()) return;
-        foreground_job.reset();
+        take_foreground_job();
     }
     if (!foreground_job && pending_content) {
         foreground_job = std::make_unique<ContentJob>(std::move(*pending_content));
@@ -515,7 +529,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
     if (!chapter_feedback_after && !display.busy()) foreground_job->resume();
     if (!foreground_job->done() || display.busy()) return;
     chapter_feedback_after.reset();
-    auto job = std::move(foreground_job);
+    auto job = take_foreground_job();
     const auto& request = job->request;
     if ((!content_loading && !inline_image_pending) || request.generation != foreground_generation) return;
     if (request.management) {
@@ -528,14 +542,6 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
         storage_usage = std::move(job->result.storage);
         if (request.kind == ContentJob::Kind::ClearCache) {
             const bool cleared = job->result.cache_status == StoreStatus::Ok;
-            if (cleared) {
-                update_cache_hash.reset();
-                update_state.skipped.clear();
-                if (!update_ready) {
-                    update_state = {};
-                    update_fresh = false;
-                }
-            }
             message = cleared ? tr("缓存已清理，书籍、设置和阅读进度保留") : tr("缓存未完全清理，请检查 TF 卡");
         }
         draw_storage(); overlay(); return;

@@ -23,6 +23,11 @@ enum class StoreStatus {
 
 enum class FilePublication { Unchanged, Removed, Renamed };
 
+struct CacheRemoval {
+    std::string_view name;
+    bool removed = false;
+};
+
 struct ProgressResult {
     StoreStatus status = StoreStatus::Missing;
     std::optional<ReadingRecord> record;
@@ -455,8 +460,10 @@ public:
     /** Deletes only PicoPage/cache children after all users of those files stop.
      * Checks stop between directory entries; cancellation returns Cancelled and may leave
      * some children deleted. A single filesystem operation cannot be interrupted.
+     * If supplied, tracked reports whether this call unlinked the named top-level
+     * cache file, including on failure or cancellation.
      */
-    StoreStatus clear_cache(const std::function<bool()>& stop = {}) const;
+    StoreStatus clear_cache(const std::function<bool()>& stop = {}, CacheRemoval* tracked = nullptr) const;
     /**
      * Creates a missing top-level directory such as Books or Fonts; never replaces an existing
      * entry. error_number reports a failed mkdir call (EROFS, ENOSPC, ...); otherwise it is 0.

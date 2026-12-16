@@ -146,7 +146,7 @@ void ReaderApp::invalidate_identity_cache() {
     impl_->library_listing_dirty = impl_->card_available;
     impl_->library_listing_refresh = Impl::LibraryListingRefresh::Scan;
     impl_->invalidate_library_metadata();
-    impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
+    impl_->abandon_content(); impl_->take_foreground_job(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
     impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
     impl_->reset_dictionary_contact();
@@ -765,7 +765,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     }
     impl_->remember_position();
     impl_->cancel_sync();
-    impl_->drain_save(); impl_->abandon_content(); impl_->foreground_job.reset();
+    impl_->drain_save(); impl_->abandon_content(); impl_->take_foreground_job();
     impl_->stop_covers(); impl_->clear_prefetch(); impl_->stop_counting_job();
     impl_->power_return.reset();
     impl_->power_request = {};
