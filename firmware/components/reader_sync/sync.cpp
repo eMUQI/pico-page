@@ -62,7 +62,12 @@ bool load_config(const std::string& card_root, Config& config, std::string& erro
     if (store_internal::read_file(card_root, "PicoPage/sync.toml", 8192, bytes) != StoreStatus::Ok) {
         error = "PicoPage/sync.toml is unavailable or invalid"; return false;
     }
-    if (bytes.find('\0') != std::string::npos) { error = "Invalid sync configuration"; return false; }
+    return parse_config(bytes, config, error);
+}
+
+bool parse_config(const std::string& bytes, Config& config, std::string& error) {
+    config = {};
+    if (bytes.size() > 8192 || bytes.find('\0') != std::string::npos) { error = "Invalid sync configuration"; return false; }
     store_internal::configure_toml();
     auto parsed = toml_parse(bytes.data(), static_cast<int>(bytes.size()));
     if (!parsed.ok) { toml_free(parsed); error = "Invalid TOML in PicoPage/sync.toml"; return false; }

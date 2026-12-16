@@ -421,15 +421,15 @@ public:
 
     /**
      * Replaces PicoPage/network.toml or PicoPage/sync.toml with exact bytes of at most 8 KiB.
-     * The previous contents are not kept as a backup because they hold credentials.
+     * Success requires removal of the temporary copy of the previous credentials.
      * Any other name is rejected. The caller validates the contents.
      */
     StoreStatus save_private(const std::string& name, const std::string& bytes,
                              std::string& error) const;
 
     /**
-     * Deletes PicoPage/network.toml or PicoPage/sync.toml; any other name is rejected. Missing
-     * when the file does not exist. No backup is kept because the file holds credentials.
+     * Removes replacement files before deleting PicoPage/network.toml or PicoPage/sync.toml.
+     * Returns Missing if none exist. Any other name is rejected.
      */
     StoreStatus remove_private(const std::string& name) const;
 

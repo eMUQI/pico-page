@@ -13,6 +13,8 @@ StoreStatus read_file(const std::string& root, const std::string& path,
                       std::size_t limit, std::string& contents,
                       const std::function<bool(std::size_t)>& admit = {},
                       FilePathCheck path_check = FilePathCheck::AllComponents);
+StoreStatus recover_private_file(const std::string& root, const std::string& path, std::size_t limit,
+                                 bool (*valid)(const std::string&));
 /** Publishes exact bytes with comparison, synced temporary verification and backup. */
 StoreStatus commit_file(const std::string& root, const std::string& path,
                         const std::optional<std::string>& expected, const std::string& bytes,

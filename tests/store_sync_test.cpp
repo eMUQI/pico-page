@@ -13,10 +13,10 @@ static unsigned directory_syncs = 0;
 static unsigned fail_from_sync = 0;
 static bool fail_file_sync = false;
 static bool fail_unlink = false;
-static fs::path failed_publication, corrupt_publication, blocked_removal;
+static fs::path failed_publication, corrupt_publication, blocked_removal, failed_rollback;
 
 static int checked_rename(const char* from, const char* to) {
-    if (failed_publication == from) { errno = EIO; return -1; }
+    if (failed_publication == from || failed_rollback == from) { errno = EIO; return -1; }
     const int result = rename(from, to);
     if (!result && corrupt_publication == from) std::ofstream(to) << "corrupt";
     return result;
@@ -130,6 +130,17 @@ int main() {
         corrupt_publication.clear();
         assert(std::ifstream(path) >> value && value == "old");
         assert(!fs::exists(previous) && !fs::exists(staged));
+
+        failed_publication = staged;
+        failed_rollback = previous;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        failed_publication.clear();
+        failed_rollback.clear();
+        assert(!fs::exists(path) && std::ifstream(previous) >> value && value == "old");
+        assert(store.save_private(name, "other", error) != StoreStatus::Ok);
+        assert(std::ifstream(staged) >> value && value == "new");
+        assert(store.remove_private(name) == StoreStatus::Ok);
+        assert(store.save_private(name, "old", error) == StoreStatus::Ok);
 
         blocked_removal = previous;
         assert(store.save_private(name, "new", error) == StoreStatus::IoError);

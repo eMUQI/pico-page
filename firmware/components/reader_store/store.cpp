@@ -437,6 +437,20 @@ bool publish(const std::string& root, const std::string& temporary, const std::s
            sync_directory(root + "/" + target.substr(0, target.rfind('/')));
 }
 
+StoreStatus private_file_status(const std::string& root, const std::string& path) {
+    const auto status = store_internal::safe_path(root, path);
+    if (status != StoreStatus::Ok) return status;
+    struct stat info{};
+    if (inspect((root + "/" + path).c_str(), &info) != 0) return StoreStatus::IoError;
+    return S_ISREG(info.st_mode) ? StoreStatus::Ok : StoreStatus::UnsafePath;
+}
+
+bool move_private_file(const std::string& root, const std::string& from, const std::string& to) {
+    return store_internal::safe_path(root, to) == StoreStatus::Missing &&
+           rename((root + "/" + from).c_str(), (root + "/" + to).c_str()) == 0 &&
+           sync_directory(root + "/PicoPage");
+}
+
 bool asset_path(const std::string& path) {
     if (path.size() > 512 || !store_internal::relative_path(path)) return false;
     const auto dot = path.rfind('.');
@@ -674,6 +688,34 @@ StoreStatus read_file(const std::string& root, const std::string& path,
     return close(fd) == 0 ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
+StoreStatus recover_private_file(const std::string& root, const std::string& path, std::size_t limit,
+                                 bool (*valid)(const std::string&)) {
+    const auto staged = path + ".tmp", previous = path + ".swap";
+    const auto saved = private_file_status(root, previous), pending = private_file_status(root, staged);
+    if (saved == StoreStatus::Missing && pending == StoreStatus::Missing) return StoreStatus::Ok;
+    for (const auto status : {saved, pending})
+        if (status != StoreStatus::Missing && status != StoreStatus::Ok) return status;
+
+    if (saved == StoreStatus::Ok) {
+        const auto current = private_file_status(root, path);
+        if (current != StoreStatus::Ok && current != StoreStatus::Missing) return current;
+        const bool restore = current == StoreStatus::Missing;
+        if ((restore && pending == StoreStatus::Missing) || (!restore && pending == StoreStatus::Ok))
+            return StoreStatus::Invalid;
+        std::string bytes;
+        std::size_t size = 0;
+        const auto status = read_file(root, restore ? previous : path, limit, bytes,
+                                      [&](std::size_t length) { size = length; return true; });
+        if (status != StoreStatus::Ok) return status;
+        if (bytes.size() != size || !valid(bytes)) return StoreStatus::Invalid;
+        if (restore) {
+            if (!move_private_file(root, previous, path)) return StoreStatus::IoError;
+        } else if (unlink((root + "/" + previous).c_str()) != 0) return StoreStatus::IoError;
+    }
+    if (pending == StoreStatus::Ok && unlink((root + "/" + staged).c_str()) != 0) return StoreStatus::IoError;
+    return sync_directory(root + "/PicoPage") ? StoreStatus::Ok : StoreStatus::IoError;
+}
+
 StoreStatus commit_file(const std::string& root, const std::string& path,
                         const std::optional<std::string>& expected, const std::string& bytes,
                         std::size_t limit, std::string& error, bool preserve_backup) {
@@ -698,6 +740,12 @@ StoreStatus commit_file(const std::string& root, const std::string& path,
         }
         return StoreStatus::Ok;
     };
+    const bool credentials = path == "PicoPage/network.toml" || path == "PicoPage/sync.toml";
+    if (credentials) {
+        if (safe_path(root, path + ".swap") != StoreStatus::Missing) return failed("credential recovery required");
+        const auto pending = private_file_status(root, path + ".tmp");
+        if (pending != StoreStatus::Ok && pending != StoreStatus::Missing) return failed("invalid credential temporary");
+    }
     auto status = unchanged();
     if (status != StoreStatus::Ok) return status;
 
@@ -726,6 +774,23 @@ StoreStatus commit_file(const std::string& root, const std::string& path,
     }
     status = unchanged();
     if (status != StoreStatus::Ok) return status;
+    if (credentials) {
+        const auto staged = path + ".tmp", previous_path = path + ".swap";
+        if (expected && !move_private_file(root, path, previous_path)) return failed("credential staging failed");
+        const bool published = safe_path(root, path) == StoreStatus::Missing &&
+                               rename((root + "/" + staged).c_str(), (root + "/" + path).c_str()) == 0;
+        if (!published || read_file(root, path, limit, checked) != StoreStatus::Ok || checked != bytes) {
+            if (published && !move_private_file(root, path, staged)) return failed("credential withdrawal failed");
+            if (expected && !move_private_file(root, previous_path, path)) return failed("credential rollback failed");
+            if (unlink((root + "/" + staged).c_str()) != 0 || !sync_directory(root + "/PicoPage"))
+                return failed("credential cleanup failed");
+            return failed("credential publication failed");
+        }
+        if (!sync_directory(root + "/PicoPage")) return failed("credential publication sync failed");
+        if (expected && (unlink((root + "/" + previous_path).c_str()) != 0 || !sync_directory(root + "/PicoPage")))
+            return failed("credential cleanup failed");
+        return StoreStatus::Ok;
+    }
     if (expected && !preserve_backup) {
         if (!write_synced(root, path + ".bak.tmp", *expected)) return failed("backup write or sync failed");
         if (read_file(root, path + ".bak.tmp", limit, checked) != StoreStatus::Ok || checked != *expected) {
@@ -1368,9 +1433,16 @@ StoreStatus FileStore::save_private(const std::string& name, const std::string& 
 StoreStatus FileStore::remove_private(const std::string& name) const {
     if (name != "network.toml" && name != "sync.toml") return StoreStatus::UnsafePath;
     const auto path = "PicoPage/" + name;
-    const auto safe = store_internal::safe_path(root_, path);
-    if (safe != StoreStatus::Ok) return safe;
-    return unlink((root_ + "/" + path).c_str()) == 0 && sync_directory(root_ + "/PicoPage") ? StoreStatus::Ok : StoreStatus::IoError;
+    bool removed = false;
+    for (const auto& file : {path + ".swap", path + ".tmp", path}) {
+        const auto status = private_file_status(root_, file);
+        if (status == StoreStatus::Missing) continue;
+        if (status != StoreStatus::Ok) return status;
+        if (unlink((root_ + "/" + file).c_str()) != 0 || !sync_directory(root_ + "/PicoPage"))
+            return StoreStatus::IoError;
+        removed = true;
+    }
+    return removed ? StoreStatus::Ok : StoreStatus::Missing;
 }
 
 StoreStatus FileStore::save_cache(const std::string& name, const std::string& bytes,

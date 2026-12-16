@@ -15,7 +15,7 @@ device_id = "pico-page-personal-device"
 dom_version = 20260812
 ```
 
-可在设备「设置 → KOReader 同步」中用屏幕键盘填写：验证成功后整份重写本文件（不保留手写注释），`device_id` 沿用已有值，没有时使用 `pico-page-<MAC>`。也可在电脑上运行 `python3 tools/setup_network.py [存储卡挂载路径]` 生成本文件和 `network.toml`：脚本只写入密码的 MD5，保留已有的 `device_id` 和 `dom_version`，默认先向服务验证（`--offline` 跳过）。
+可在设备「设置 → KOReader 同步」中用屏幕键盘填写：验证成功后整份重写本文件（不保留手写注释），`device_id` 沿用已有值，没有时使用 `pico-page-<MAC>`。也可在电脑上运行 `python3 tools/setup_network.py [存储卡挂载路径]` 生成本文件和 `network.toml`：脚本只写入密码的 MD5，保留已有的 `device_id` 和 `dom_version`，默认先向服务验证（`--offline` 跳过）。目标配置旁有 `.swap` 或 `.tmp` 时，工具拒绝写入。请先安全弹出存储卡，让设备重启并按[存储约定](storage.md#3-提交与恢复)恢复，再运行工具。
 
 - `userkey` 是 KOReader 的账户密钥，即密码的 MD5 十六进制值；不进入请求正文、日志或诊断信息。本文件是私密文件。
 - 必须使用 HTTPS。

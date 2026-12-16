@@ -332,6 +332,22 @@ bool valid_wifi(const WifiCredentials& credentials) {
     return password.empty() || password.size() >= 8;
 }
 
+bool recover_credentials(const std::string& card_root) {
+    const auto wifi = store_internal::recover_private_file(card_root, "PicoPage/network.toml", 4096,
+        [](const std::string& bytes) {
+            std::vector<SavedWifi> saved;
+            std::string error;
+            return bytes.find('\0') == std::string::npos && parse_network_bytes(bytes, saved, error);
+        });
+    const auto account = store_internal::recover_private_file(card_root, "PicoPage/sync.toml", 8192,
+        [](const std::string& bytes) {
+            sync::Config config;
+            std::string error;
+            return sync::parse_config(bytes, config, error);
+        });
+    return wifi == StoreStatus::Ok && account == StoreStatus::Ok;
+}
+
 bool load_networks(const std::string& card_root, std::vector<SavedWifi>& networks, std::string& error) {
     networks.clear();
     std::string bytes;

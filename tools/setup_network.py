@@ -256,8 +256,19 @@ def account_status(endpoint, username, key):
 _UNCONDITIONAL = object()
 
 
+def check_replacement(path, *, writing=False):
+    for suffix in (".swap",) if writing else (".swap", ".tmp"):
+        pending = path.with_name(path.name + suffix)
+        try:
+            pending.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(f"发现 PicoPage/{pending.name}，上次配置替换尚未完成。请安全弹出存储卡，让设备重启后再试。")
+
+
 def write(path, text, expected=_UNCONDITIONAL):
-    def unchanged():
+    def unchanged(*, writing=False):
+        check_replacement(path, writing=writing)
         if expected is _UNCONDITIONAL:
             return
         try:
@@ -269,15 +280,22 @@ def write(path, text, expected=_UNCONDITIONAL):
 
     unchanged()
     temporary = path.with_name(path.name + ".tmp")
+    data = text.encode("utf-8")
+    file = temporary.open("xb")
     try:
-        with open(temporary, "w", encoding="utf-8", newline="\n") as file:
-            file.write(text)
+        with file:
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
-        unchanged()
+        if temporary.read_bytes() != data:
+            raise ValueError(f"PicoPage/{temporary.name} 校验失败，请检查存储卡。")
+        unchanged(writing=True)
         os.replace(temporary, path)
-    finally:
+    except BaseException:
         temporary.unlink(missing_ok=True)
+        raise
+    if path.read_bytes() != data:
+        raise ValueError(f"PicoPage/{path.name} 写入后校验失败，请检查存储卡。")
 
 
 def find_card(argument):
@@ -305,6 +323,7 @@ def main():
 
         ssid = input("Wi-Fi 名称（仅 2.4 GHz；直接回车跳过）：")
         if ssid:
+            check_replacement(directory / "network.toml")
             original, edited = prepared_wifi_edit(directory / "network.toml", ssid,
                                                    getpass.getpass("Wi-Fi 密码（输入时不显示；开放网络直接回车）："))
             files["network.toml"] = edited
@@ -312,6 +331,7 @@ def main():
 
         username = input("KOReader 同步账户（直接回车跳过）：")
         if username:
+            check_replacement(directory / "sync.toml")
             endpoint = input(f"同步服务地址（直接回车使用 {DEFAULT_ENDPOINT}）：") or DEFAULT_ENDPOINT
             key = userkey(getpass.getpass("同步账户密码（输入时不显示）："))
             device_id, dom_version = existing_identity(directory / "sync.toml")
@@ -323,14 +343,11 @@ def main():
                     raise ValueError("同步服务拒绝了这个账户或密码。没有写入任何文件。")
                 print("同步服务已确认账户。" if status == "ok" else
                       f"无法从这台电脑验证账户（{status}）。配置仍会写入，请在设备上确认。")
-    except ValueError as failure:
-        sys.exit(str(failure))
 
-    try:
         for name, text in files.items():
             write(directory / name, text, expected.get(name, _UNCONDITIONAL))
             print(f"已写入 PicoPage/{name}")
-    except ValueError as failure:
+    except (ValueError, OSError) as failure:
         sys.exit(str(failure))
     if files:
         print("请先在电脑上弹出存储卡，再在设备上结束 USB 传输。")

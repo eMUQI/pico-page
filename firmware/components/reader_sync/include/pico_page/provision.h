@@ -33,6 +33,9 @@ struct NearbyWifi {
     bool open = false;
 };
 
+/** Resolve interrupted Wi-Fi and sync replacements before loading either configuration. */
+bool recover_credentials(const std::string& card_root);
+
 /**
  * True for a name of 1 to 32 bytes and a password that is empty, 8 to 63 bytes, or 64
  * hexadecimal digits, both without control characters.
