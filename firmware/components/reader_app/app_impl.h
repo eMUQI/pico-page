@@ -428,11 +428,23 @@ struct ReaderApp::Impl final : DisplayBackend {
     int help_zone = HelpTools, help_key = HelpKey2, help_position = 0, help_device = 0;
     SettingsSnapshot edit_snapshot;
     View view = View::Library;
-    std::optional<graphics::Canvas> power_return_canvas;
-    std::vector<Hit> power_return_hits;
+    struct PowerReturn {
+        struct FreePixels {
+            void operator()(void* pixels) const {
+                PP_HOST_WORK(--host_work::power_canvas_live_blocks;)
+                std::free(pixels);
+            }
+        };
+        std::array<std::unique_ptr<void, FreePixels>, 8> blocks;
+        std::size_t block_count = 0;
+        std::vector<Hit> hits;
+        std::string message;
+    };
+    std::optional<PowerReturn> power_return;
     View power_return_view = View::Library;
     std::optional<View> power_menu_wait;
-    std::string power_return_message;
+    bool capture_power_return();
+    bool request_power_menu();
     PowerAction power_selected = PowerAction::None;
     PowerRequest power_request;
     bool power_save_failed = false;
@@ -455,15 +467,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             danger_button(PowerForce, restart ? tr("仍然重启") : tr("仍然关机"), 354, 1080, 306, 96);
         }
     }
-    void close_power_menu() {
-        if (!power_return_canvas) return;
-        canvas = std::move(*power_return_canvas); power_return_canvas.reset();
-        hits = std::move(power_return_hits); view = power_return_view;
-        message = power_return_message; power_selected = PowerAction::None;
-        power_save_failed = false; power_request = {};
-        if (view == View::Library) draw_library();
-        overlay();
-    }
+    void close_power_menu();
     std::string power_saved_note() const {
         if (!power_reading) return "";
         return power_progress_saved ? tr("阅读位置已保存。") : tr("阅读位置没有完整保存。");
@@ -3183,7 +3187,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         sleep_wait_footer.reset();
         present_sleep_wait_footer();
     }
-    void show_sleep_wait() {
+    void show_wait_footer(const char* hint) {
         if (display.busy() || sleep_wait_footer) return;
 #ifdef ESP_PLATFORM
         if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < kSleepWaitFooterBytes + 64U * 1024) return;
@@ -3193,7 +3197,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         sleep_wait_view = view;
         std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * footer_top, kSleepWaitFooterBytes);
         canvas.fill_rect(0, footer_top, 684, 1216 - footer_top, 15);
-        text(tr("正在准备休眠，按电源键取消"), 36, footer_top + 28, 24, 612, 1);
+        text(hint, 36, footer_top + 28, 24, 612, 1);
         present_sleep_wait_footer();
     }
     bool custom_prepare_due() const {

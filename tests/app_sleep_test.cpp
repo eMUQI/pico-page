@@ -355,12 +355,14 @@ void run_power_checks(const Context& ctx) {
                 assert(app.show_power_menu() && app.power_menu_pending());
                 app.complete_frame(true); app.poll_background();
             } else {
-                app.show_power_menu();
+                assert(app.show_power_menu());
             }
             assert(!app.power_menu_pending() && app.view() == View::Reading && !host_work::power_canvas_live_blocks);
             assert(app.pending_frame() && app.pending_frame()->region && app.canvas().pixels() != pixels);
             shot("power-memory-reading", app);
-            app.complete_frame(true); app.complete_frame(true);
+            app.complete_frame(true);
+            assert(app.pending_frame() && app.pending_frame()->region);
+            app.complete_frame(true);
             assert(!app.pending_frame() && app.canvas().pixels() == pixels && app.save_due() && app.saved_record() == saved);
             assert(app.take_power_request().action == PowerAction::None);
             host_work::power_canvas_block_limit = 8;
@@ -414,6 +416,7 @@ void run_power_checks(const Context& ctx) {
         assert(app.take_power_request().action == PowerAction::None);
         assert(app.prepare_power(request));
         assert(app.view() == View::PowerOff && app.pending_frame()->refresh == RefreshIntent::FullClean);
+        assert(!host_work::power_canvas_live_blocks);
         assert(!app.close_power_files());
         app.complete_frame(false);
         assert(app.view() == View::PowerOff && !app.pending_frame() && app.close_power_files());

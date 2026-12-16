@@ -285,8 +285,9 @@ class ReaderApp {
     void cancel_sleep();
     /**
      * Requests a modal menu without changing the underlying page or draft. A canceled cover
-     * worker and a pending wait-footer restoration are polled before opening; true means opened
-     * or queued. Other busy tasks reject it.
+     * worker and a pending wait-footer restoration are polled before opening. Returns false for
+     * conflicting tasks. An accepted request can still run out of snapshot memory and stay on
+     * the original page. Check view() before acting on the menu.
      */
     bool show_power_menu();
     /** True until the requested menu can replace its source page after resource handoff. */
