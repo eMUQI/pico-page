@@ -146,7 +146,7 @@ void ReaderApp::invalidate_identity_cache() {
     impl_->library_listing_dirty = impl_->card_available;
     impl_->library_listing_refresh = Impl::LibraryListingRefresh::Scan;
     impl_->invalidate_library_metadata();
-    impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
+    impl_->abandon_content(); impl_->take_foreground_job(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
     impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
     impl_->reset_dictionary_contact();
@@ -202,7 +202,7 @@ void ReaderApp::complete_update(std::uint64_t id, UpdateFailure failure, int sta
     impl_->update_complete(id, failure, status, body, detail, link, ssid);
 }
 bool ReaderApp::update_busy() const { return impl_->update_waiting(); }
-void ReaderApp::complete_install_activation(bool success) {
+InstallResult ReaderApp::complete_install_activation(bool success) {
     if (!success) {
         impl_->power_selected = PowerAction::None;
         impl_->update_ready = false;
@@ -211,11 +211,11 @@ void ReaderApp::complete_install_activation(bool success) {
         impl_->update_page = Impl::UpdatePage::Failed;
         impl_->draw_update();
         impl_->overlay(true);
-        return;
+        return InstallResult::ActivationFailed;
     }
     impl_->update_state.pending_from = impl_->running_version;
     impl_->update_state.pending_to = impl_->update_to;
-    impl_->save_update_state();
+    return impl_->save_update_state() ? InstallResult::Recorded : InstallResult::RecordFailed;
 }
 void ReaderApp::input(const AppInput &event) {
     if (event.event.phase == Phase::Begin) {
@@ -765,7 +765,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     }
     impl_->remember_position();
     impl_->cancel_sync();
-    impl_->drain_save(); impl_->abandon_content(); impl_->foreground_job.reset();
+    impl_->drain_save(); impl_->abandon_content(); impl_->take_foreground_job();
     impl_->stop_covers(); impl_->clear_prefetch(); impl_->stop_counting_job();
     impl_->power_return.reset();
     impl_->power_request = {};

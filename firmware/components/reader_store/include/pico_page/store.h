@@ -21,6 +21,13 @@ enum class StoreStatus {
     StatisticsCleanupIncomplete
 };
 
+enum class FilePublication { Unchanged, Removed, Renamed };
+
+struct CacheRemoval {
+    std::string_view name;
+    bool removed = false;
+};
+
 struct ProgressResult {
     StoreStatus status = StoreStatus::Missing;
     std::optional<ReadingRecord> record;
@@ -453,8 +460,10 @@ public:
     /** Deletes only PicoPage/cache children after all users of those files stop.
      * Checks stop between directory entries; cancellation returns Cancelled and may leave
      * some children deleted. A single filesystem operation cannot be interrupted.
+     * If supplied, tracked reports whether this call unlinked the named top-level
+     * cache file, including on failure or cancellation.
      */
-    StoreStatus clear_cache(const std::function<bool()>& stop = {}) const;
+    StoreStatus clear_cache(const std::function<bool()>& stop = {}, CacheRemoval* tracked = nullptr) const;
     /**
      * Creates a missing top-level directory such as Books or Fonts; never replaces an existing
      * entry. error_number reports a failed mkdir call (EROFS, ENOSPC, ...); otherwise it is 0.
@@ -510,9 +519,12 @@ public:
      * An interrupted call may leave the entry missing; it never holds user data.
      * Prefix, payload and suffix are written in order without concatenation.
      * All input buffers are borrowed until this synchronous call returns.
+     * publication reports the last successful change to the target by this call,
+     * even on failure. Renamed does not imply a successful directory sync.
      */
     StoreStatus save_cache(const std::string& name, const std::string& bytes,
-                           std::string_view prefix = {}, std::string_view suffix = {}) const;
+                           std::string_view prefix = {}, std::string_view suffix = {},
+                           FilePublication* publication = nullptr) const;
 
 private:
     std::pair<std::string, std::string> read_cached_position(const std::string& path,

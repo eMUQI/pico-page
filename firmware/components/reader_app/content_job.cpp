@@ -3,6 +3,7 @@
 #include "content_cache.h"
 #include "pico_page/sync.h"
 #include "pico_page/stage_timer.h"
+#include "pico_page/update.h"
 #include <sys/stat.h>
 #include <chrono>
 #include "pico_page/store.h"
@@ -677,7 +678,9 @@ void ContentJob::run() {
         FileStore store(request.root);
         if (request.kind == Kind::ClearCache) {
             const StageTimer timer{"cache_clear"};
-            result.cache_status = store.clear_cache(stop);
+            CacheRemoval tracked{update::state_cache};
+            result.cache_status = store.clear_cache(stop, &tracked);
+            result.update_cache_removed = tracked.removed;
         }
         if (!stop()) {
             const StageTimer timer{"storage_scan"};

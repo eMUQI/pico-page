@@ -803,8 +803,10 @@ void pico_page::runtime::run() {
                 }
                 if (power_request.install) {
                     const bool activated = pico_page::platform::activate_firmware(error);
-                    app->complete_install_activation(activated);
-                    if (!activated) {
+                    const auto result = app->complete_install_activation(activated);
+                    if (result == pico_page::InstallResult::RecordFailed)
+                        ESP_LOGW(tag, "Boot slot selected, installation record not saved; restarting");
+                    if (result == pico_page::InstallResult::ActivationFailed) {
                         ESP_LOGE(tag, "Firmware activation: %s", error.c_str());
                         pending_power = {};
                         power_prepared = false;

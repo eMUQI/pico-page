@@ -237,6 +237,7 @@ public:
         bool pagination_style_unavailable = false;
         StorageUsage storage;
         StoreStatus cache_status = StoreStatus::IoError;
+        bool update_cache_removed = false;
         std::vector<std::uint32_t> starts;
         std::size_t offset = 0;
         bool part_done = false, last_part = false;

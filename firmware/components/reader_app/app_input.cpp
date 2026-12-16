@@ -1334,7 +1334,8 @@ void ReaderApp::Impl::input(const AppInput &input) {
                 (id >= ContentsJumpOpen && id <= ContentsJumpDigit9) ||
                 id == ManageConfirm || id == StatisticsConfirm || id == SyncConfirm ||
                 id == AccountRemoveConfirm || id == WifiForgetConfirm || id == UsbExitConfirm ||
-                id == UpdateStart || id == UpdateConfirm || id == UpdateRetry || id == UpdateRestart;
+                id == UpdateStart || id == UpdateConfirm || id == UpdateRetry || id == UpdateRestart ||
+                id == UpdateSkip || id == UpdateDismiss;
             if (require_inside && input.touch_bounds) {
                 const auto& bounds = *input.touch_bounds;
                 if (!hit.contains(bounds.min_x, bounds.min_y) || !hit.contains(bounds.max_x, bounds.max_y))

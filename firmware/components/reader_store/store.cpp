@@ -427,7 +427,8 @@ bool write_synced(const std::string& root, const std::string& path, const std::s
     return close(fd) == 0 && synced;
 }
 
-bool publish(const std::string& root, const std::string& temporary, const std::string& target) {
+bool publish(const std::string& root, const std::string& temporary, const std::string& target,
+             FilePublication* publication = nullptr) {
     const auto safe = store_internal::safe_path(root, target);
     if (safe != StoreStatus::Ok && safe != StoreStatus::Missing) return false;
     const auto full_target = root + "/" + target;
@@ -436,9 +437,11 @@ bool publish(const std::string& root, const std::string& temporary, const std::s
         struct stat info{};
         if (inspect(full_target.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
             unlink(full_target.c_str()) != 0) return false;
+        if (publication) *publication = FilePublication::Removed;
     }
-    return rename((root + "/" + temporary).c_str(), full_target.c_str()) == 0 &&
-           sync_directory(root + "/" + target.substr(0, target.rfind('/')));
+    if (rename((root + "/" + temporary).c_str(), full_target.c_str()) != 0) return false;
+    if (publication) *publication = FilePublication::Renamed;
+    return sync_directory(root + "/" + target.substr(0, target.rfind('/')));
 }
 
 StoreStatus private_file_status(const std::string& root, const std::string& path) {
@@ -591,7 +594,8 @@ std::optional<std::uint64_t> tree_bytes(const std::string& root, const std::stri
     return total;
 }
 
-StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop) {
+StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop,
+                            CacheRemoval* tracked = nullptr) {
     if (depth > 32) return StoreStatus::Invalid;
     DIR* entries = opendir(directory.c_str());
     if (!entries) return StoreStatus::IoError;
@@ -613,7 +617,10 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
             status = remove_children(path, depth + 1, stop);
             if (status != StoreStatus::Ok) break;
             if (rmdir(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
-        } else if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+        } else {
+            if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+            if (tracked && name == tracked->name) tracked->removed = true;
+        }
     }
     if (closedir(entries) != 0) status = StoreStatus::IoError;
     return status;
@@ -1226,13 +1233,14 @@ StoreStatus FileStore::create_top_level_directory(const std::string& name, int& 
     return sync_directory(root_) ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
-StoreStatus FileStore::clear_cache(const std::function<bool()>& stop) const {
+StoreStatus FileStore::clear_cache(const std::function<bool()>& stop, CacheRemoval* tracked) const {
+    if (tracked) tracked->removed = false;
     if (stop && stop()) return StoreStatus::Cancelled;
     const std::string path = "PicoPage/cache";
     const auto safe = store_internal::safe_path(root_, path);
     if (safe == StoreStatus::Missing) return StoreStatus::Ok;
     if (safe != StoreStatus::Ok) return safe;
-    return remove_children(root_ + "/" + path, 0, stop);
+    return remove_children(root_ + "/" + path, 0, stop, tracked);
 }
 
 StorageUsage FileStore::storage_usage(const std::function<bool()>& stop) const {
@@ -1477,11 +1485,12 @@ StoreStatus FileStore::remove_private(const std::string& name) const {
 }
 
 StoreStatus FileStore::save_cache(const std::string& name, const std::string& bytes,
-                                 std::string_view prefix, std::string_view suffix) const {
+                                 std::string_view prefix, std::string_view suffix, FilePublication* publication) const {
+    if (publication) *publication = FilePublication::Unchanged;
     const auto path = "PicoPage/cache/" + name;
     if (!store_internal::relative_path(path)) return StoreStatus::UnsafePath;
     return resource_parents(root_, path) && write_synced(root_, path + ".tmp", bytes, prefix, suffix) &&
-           publish(root_, path + ".tmp", path) ? StoreStatus::Ok : StoreStatus::IoError;
+           publish(root_, path + ".tmp", path, publication) ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
 namespace {
