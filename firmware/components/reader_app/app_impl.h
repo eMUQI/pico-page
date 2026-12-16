@@ -436,9 +436,11 @@ struct ReaderApp::Impl final : DisplayBackend {
             }
         };
         std::array<std::unique_ptr<void, FreePixels>, 8> blocks;
-        std::size_t block_count = 0;
+        std::size_t block_count;
         std::vector<Hit> hits;
         std::string message;
+
+        PowerReturn() noexcept : block_count(0) {}
     };
     std::optional<PowerReturn> power_return;
     View power_return_view = View::Library;
