@@ -117,8 +117,11 @@ bool string_field(const cJSON* object, const char* key, std::string& value) {
     return true;
 }
 
-ProgressResult decode(const std::string& bytes, const std::string& book_id,
-                      const std::string& content_revision) {
+struct ProgressIdentity {
+    std::string_view book_id, content_revision;
+};
+
+ProgressResult decode(const std::string& bytes, std::optional<ProgressIdentity> expected) {
     ProgressResult result{StoreStatus::Invalid, {}, false, "invalid progress record"};
     if (bytes.find('\0') != std::string::npos || bytes.find("\\u0000") != std::string::npos) return result;
     Json object(cJSON_ParseWithLengthOpts(bytes.c_str(), bytes.size() + 1, nullptr, true), cJSON_Delete);
@@ -132,7 +135,7 @@ ProgressResult decode(const std::string& bytes, const std::string& book_id,
         if (string_field(object.get(), "state", state) && state == "cleared" &&
             string_field(object.get(), "book_id", identity) && text_value(identity, 256) &&
             string_field(object.get(), "content_revision", revision) && text_value(revision, 256)) {
-            if (identity != book_id || revision != content_revision)
+            if (expected && (identity != expected->book_id || revision != expected->content_revision))
                 return {StoreStatus::IdentityMismatch, {}, false, "cleared record identity differs"};
             return {StoreStatus::Cleared, {}, false, {}};
         }
@@ -162,7 +165,7 @@ ProgressResult decode(const std::string& bytes, const std::string& book_id,
         std::floor(offset->valuedouble) != offset->valuedouble) return result;
     record.anchor.offset = static_cast<std::uint32_t>(offset->valuedouble);
     if (!valid_record(record)) return result;
-    if (record.book_id != book_id || record.content_revision != content_revision) {
+    if (expected && (record.book_id != expected->book_id || record.content_revision != expected->content_revision)) {
         return {StoreStatus::IdentityMismatch, {}, false, "book_id or content_revision differs"};
     }
     return {StoreStatus::Ok, record, false, {}};
@@ -393,7 +396,7 @@ ProgressResult read_progress(const std::string& root, const std::string& path,
     std::string bytes;
     const auto status = store_internal::read_file(root, path, progress_limit, bytes);
     if (status != StoreStatus::Ok) return {status, {}, false, path};
-    auto result = decode(bytes, book_id, revision);
+    auto result = decode(bytes, ProgressIdentity{book_id, revision});
     if (result.status != StoreStatus::Ok) result.detail = path + ": " + result.detail;
     return result;
 }
@@ -607,6 +610,13 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
 }
 
 namespace store_internal {
+std::optional<ReadingRecord> position_cache_record(const std::string& root, const std::string& path) {
+    std::string bytes;
+    if (read_file(root, path + ".picopage/progress.json", progress_limit, bytes) != StoreStatus::Ok)
+        return std::nullopt;
+    return decode(bytes, std::nullopt).record;
+}
+
 bool sync_directory(const std::string& directory) {
 #ifdef ESP_PLATFORM
     // ESP-IDF FAT VFS does not expose directory descriptors for fsync.
@@ -1163,7 +1173,7 @@ StoreStatus FileStore::manage_book(const BookSnapshot& snapshot, bool delete_ori
     if (!text_value(book_id, 256) || !text_value(revision, 256)) return StoreStatus::Invalid;
     for (const auto& source : {snapshot.progress, snapshot.backup}) {
         if (!source) continue;
-        const auto parsed = decode(*source, book_id, revision);
+        const auto parsed = decode(*source, ProgressIdentity{book_id, revision});
         if (parsed.status != StoreStatus::Ok && parsed.status != StoreStatus::Cleared &&
             parsed.status != StoreStatus::Invalid) return parsed.status;
     }

@@ -104,6 +104,90 @@ std::optional<std::size_t> containing_txt_heading(const std::vector<TxtHeading>&
     return static_cast<std::size_t>(next - headings.begin() - 1);
 }
 
+std::optional<std::size_t> txt_entry_at(const std::vector<TxtHeading>& headings, std::uint32_t part,
+                                        std::size_t offset) {
+    const auto next = std::upper_bound(headings.begin(), headings.end(), std::make_pair(part, offset),
+        [](const auto& position, const TxtHeading& heading) {
+            return position.first < heading.part ||
+                (position.first == heading.part && position.second < heading.offset);
+        });
+    if (next == headings.begin()) return std::nullopt;
+    return static_cast<std::size_t>(next - headings.begin() - 1);
+}
+
+std::optional<std::size_t> epub_entry_at(const std::vector<TocEntry>& toc, const Chapter& chapter,
+                                         std::size_t offset) {
+    const auto& fragments = chapter.fragments;
+    std::unique_ptr<std::uint16_t[]> order;
+    std::size_t lookups = 0;
+    const auto find_target = [&](const std::string& id, std::uint32_t& target) {
+        constexpr std::size_t linear_search_limit = 16, max_indexed_fragments = 8192;
+        if (++lookups == linear_search_limit && fragments.size() > linear_search_limit &&
+            fragments.size() <= max_indexed_fragments) {
+            order.reset(new (std::nothrow) std::uint16_t[fragments.size()]);
+            if (order) {
+                auto* end = order.get() + fragments.size();
+                std::iota(order.get(), end, std::uint16_t{0});
+                std::sort(order.get(), end, [&](auto a, auto b) {
+                    const auto cmp = fragments[a].id.compare(fragments[b].id);
+                    return cmp ? cmp < 0 : a < b;
+                });
+            }
+        }
+        if (!order) return chapter.fragment_offset(id, target);
+        auto* const end = order.get() + fragments.size();
+        const auto* found = std::lower_bound(order.get(), end, id,
+            [&](auto index, const auto& key) { return fragments[index].id < key; });
+        if (found == end || fragments[*found].id != id) return false;
+        target = fragments[*found].offset;
+        return true;
+    };
+    std::optional<std::size_t> current, resource_entry;
+    std::uint32_t best = 0;
+    for (std::size_t i = 0; i < toc.size(); ++i) {
+        if (toc[i].resource != chapter.resource) continue;
+        if (toc[i].fragment.empty()) { resource_entry = i; continue; }
+        std::uint32_t target = 0;
+        if (find_target(toc[i].fragment, target) && target <= offset && target >= best) {
+            current = i;
+            best = target;
+        }
+    }
+    if (current) return current;
+    const auto preceding = chapter.preceding_toc_entry.value_or(toc.size());
+    if (preceding < toc.size() && toc[preceding].resource == chapter.resource && !toc[preceding].fragment.empty())
+        return preceding;
+    return resource_entry;
+}
+
+std::optional<std::size_t> saved_entry(EpubDocument& document, const Anchor& anchor,
+                                       const std::function<bool()>& stop) {
+    if (document.txt_index()) {
+        const auto part = document.txt_part_for_anchor(anchor);
+        if (!part) return std::nullopt;
+        return txt_entry_at(document.metadata().txt_headings, *part, anchor.offset);
+    }
+    const auto& toc = document.toc();
+    std::optional<std::size_t> entry;
+    for (std::size_t i = 0; i < toc.size(); ++i) {
+        if (toc[i].resource != anchor.resource) continue;
+        if (!entry || (toc[*entry].fragment.empty() && toc[i].fragment.empty())) {
+            entry = i;
+            continue;
+        }
+        std::size_t index;
+        if (!document.chapter_index_for(anchor.resource, index)) return std::nullopt;
+        Chapter chapter;
+        std::uint32_t offset = 0;
+        std::string error;
+        const auto matches = [&](const Chapter& part) { return part.offset_for(anchor, offset); };
+        if (!document.find_chapter_part(index, chapter, error, ChapterLoad::Reading, matches, stop))
+            return std::nullopt;
+        return epub_entry_at(toc, chapter, offset);
+    }
+    return entry;
+}
+
 EpubTocIndex::EpubTocIndex(const std::vector<TocEntry>& toc, const std::vector<SpineItem>& spine) {
     if (toc.empty() || toc.size() > no_toc_entry || spine.empty() || spine.size() > no_toc_entry) return;
     auto resource_order = std::unique_ptr<std::uint16_t[]>(new (std::nothrow) std::uint16_t[toc.size()]);

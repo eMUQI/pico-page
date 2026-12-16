@@ -41,6 +41,16 @@ int main(int argc, char** argv) {
     assert(!index.containing_entry(5));
     assert(!EpubTocIndex(toc, {}).containing_entry(0));
     assert(!EpubTocIndex({}, book).containing_entry(0));
+    Chapter section;
+    section.resource = "one.xhtml";
+    std::vector<TocEntry> sections;
+    for (unsigned i = 0; i < 32; ++i) {
+        const auto id = std::to_string(i);
+        section.fragments.push_back({id, i * 10});
+        sections.push_back({id, section.resource, id, 0});
+    }
+    assert(epub_entry_at(sections, section, 235) == 23);
+    assert(epub_entry_at(sections, section, 240) == 24);
     const std::vector<TxtHeading> headings{{"A", 0, 10, 10}, {"B", 0, 50, 50}};
     const auto in_text = [&](PositionKind kind, std::uint32_t byte) {
         return containing_txt_heading(headings, 100, Position{kind, 0, 0, byte});

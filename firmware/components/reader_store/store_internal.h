@@ -5,6 +5,7 @@
 namespace pico_page::store_internal {
 /** Installs the shared UTF-8 parser options once, before any TOML parse. */
 void configure_toml();
+std::optional<ReadingRecord> position_cache_record(const std::string& root, const std::string& path);
 bool relative_path(const std::string& path);
 StoreStatus safe_path(const std::string& root, const std::string& path);
 bool sync_directory(const std::string& path);

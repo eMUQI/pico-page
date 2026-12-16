@@ -595,11 +595,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
         if (request.kind == ContentJob::Kind::Inspect) {
             detail_metadata = loaded.metadata(); detail_progress = job->result.progress;
             detail_size = job->result.file_size; detail_cover = std::move(job->result.image);
-            if (detail_progress.record) {
-                for (const auto& entry : loaded.toc())
-                    if (entry.resource == detail_progress.record->anchor.resource) { detail_position = entry.label; break; }
-                if (detail_position.empty()) detail_position = tr("已保存阅读位置");
-            }
+            if (detail_progress.record) set_detail_position(loaded, job->result.detail_toc_entry);
             draw_details(); overlay(); return;
         }
         document = std::move(*job->result.document);
