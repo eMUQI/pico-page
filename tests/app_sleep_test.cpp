@@ -318,6 +318,64 @@ void run_power_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
     const std::string& sync_config = kSyncConfig;
+    {
+        const auto home = card / "PowerMemory";
+        fs::create_directories(home / "Books");
+        fs::copy_file(fixtures / "valid.epub", home / "Books/book.epub");
+        use_unified_footer_layout(home);
+        ReaderApp app(home.string()); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        assert(app.view() == View::PowerSettings);
+        driver.tap(600, 750); driver.present();
+        const auto draft = app.canvas().pixels();
+        host_work::power_canvas_block_limit = 3;
+        driver.tap(300, 990);
+        assert(app.view() == View::PowerSettings && app.pending_frame() && !host_work::power_canvas_live_blocks);
+        shot("power-memory-settings", app);
+        driver.present();
+        assert(app.canvas().pixels() == draft);
+        host_work::power_canvas_block_limit = 8;
+        driver.tap(300, 990); driver.present();
+        assert(app.view() == View::PowerMenu && host_work::power_canvas_live_blocks == 8);
+        driver.tap(100, 1100); driver.present();
+        assert(app.view() == View::PowerSettings && app.canvas().pixels() == draft && !host_work::power_canvas_live_blocks);
+        driver.tap(100, 1100); driver.present();
+        opened(app, "Books/book.epub"); driver.present();
+        const auto saved = app.saved_record();
+        driver.key(Input::K3);
+        const auto next = app.pending_frame()->anchor;
+        app.complete_frame(true);
+        assert(app.save_due() && next != saved->anchor);
+        const auto pixels = app.canvas().pixels();
+        for (const bool delayed : {false, true}) {
+            host_work::power_canvas_block_limit = 3;
+            if (delayed) {
+                assert(app.begin_sleep()); app.complete_frame(true);
+                assert(app.show_power_menu() && app.power_menu_pending());
+                app.complete_frame(true); app.poll_background();
+            } else {
+                app.show_power_menu();
+            }
+            assert(!app.power_menu_pending() && app.view() == View::Reading && !host_work::power_canvas_live_blocks);
+            assert(app.pending_frame() && app.pending_frame()->region && app.canvas().pixels() != pixels);
+            shot("power-memory-reading", app);
+            app.complete_frame(true); app.complete_frame(true);
+            assert(!app.pending_frame() && app.canvas().pixels() == pixels && app.save_due() && app.saved_record() == saved);
+            assert(app.take_power_request().action == PowerAction::None);
+            host_work::power_canvas_block_limit = 8;
+            assert(app.show_power_menu() && app.view() == View::PowerMenu && host_work::power_canvas_live_blocks == 8);
+            app.complete_frame(true); driver.tap(100, 1100); app.complete_frame(true);
+            assert(!host_work::power_canvas_live_blocks && app.view() == View::Reading && app.canvas().pixels() == pixels);
+            assert(app.save_due() && app.saved_record() == saved);
+        }
+        host_work::power_canvas_block_limit = -1;
+        assert(app.show_power_menu() && host_work::power_canvas_live_blocks == 1);
+        app.complete_frame(false);
+        assert(!host_work::power_canvas_live_blocks && app.view() == View::Reading && app.canvas().pixels() == pixels);
+        driver.present();
+        assert(app.saved_record()->anchor == next);
+    }
     for (const auto action : {PowerAction::Shutdown, PowerAction::Restart}) {
         const auto home = card / (action == PowerAction::Shutdown ? "PowerShutdown" : "PowerRestart");
         fs::create_directories(home / "Books");

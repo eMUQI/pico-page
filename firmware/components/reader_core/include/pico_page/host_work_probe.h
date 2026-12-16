@@ -19,6 +19,8 @@ inline constexpr unsigned stage_count = sizeof(stages) / sizeof(stages[0]);
 inline std::atomic<bool> enabled{false};
 // Set only by the probe while the application owner is idle; substitutes host memory pressure.
 inline bool memory_pressure = false;
+inline thread_local int power_canvas_block_limit = -1;
+inline thread_local unsigned power_canvas_live_blocks = 0;
 inline std::array<std::array<std::atomic<std::uint64_t>, Count>, stage_count> counters{};
 inline std::array<std::atomic<std::uint64_t>, stage_count> durations_us{};
 inline thread_local unsigned current_stage = 0;
