@@ -3259,7 +3259,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         next.endpoint = account.endpoint;
         next.username = account.username;
         if (!account.password.empty()) next.userkey = md5_hex(account.password);
-        else if (!had || saved.username != account.username) next.userkey.clear();
+        else if (!had || saved.endpoint != next.endpoint || saved.username != next.username) next.userkey.clear();
         if (next.device_id.empty()) next.device_id = writer;
         return sync::valid_config(next);
     }

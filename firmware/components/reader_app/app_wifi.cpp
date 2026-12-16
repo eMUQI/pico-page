@@ -298,8 +298,8 @@ bool ReaderApp::Impl::key_input(const AppInput& input) {
 
 void ReaderApp::Impl::entry_done() {
     const auto field = entry.field;
-    const auto value = entry.value;
     if (!entry_ready()) return;
+    auto value = entry.value;
     switch (field) {
     case TextEntry::Field::WifiName:
         join_draft.ssid = value;
@@ -309,17 +309,21 @@ void ReaderApp::Impl::entry_done() {
         join_draft.password = value;
         join_wifi();
         return;
-    case TextEntry::Field::Endpoint: {
-        auto endpoint = value.empty() ? std::string(provision::default_endpoint) : value;
-        while (endpoint.size() > 8 && endpoint.back() == '/') endpoint.pop_back();
-        account.changed = account.changed || endpoint != account.endpoint;
-        account.endpoint = endpoint;
+    case TextEntry::Field::Endpoint:
+    case TextEntry::Field::Username: {
+        if (entry_url()) {
+            if (value.empty()) value = provision::default_endpoint;
+            while (value.size() > 8 && value.back() == '/') value.pop_back();
+        }
+        auto& current = entry_url() ? account.endpoint : account.username;
+        if (value != current) {
+            std::fill(account.password.begin(), account.password.end(), '\0');
+            account.password.clear();
+            account.changed = true;
+            current = std::move(value);
+        }
         break;
     }
-    case TextEntry::Field::Username:
-        account.changed = account.changed || value != account.username;
-        account.username = value;
-        break;
     default:
         account.changed = account.changed || !value.empty();
         account.password = value;

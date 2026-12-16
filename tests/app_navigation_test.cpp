@@ -212,9 +212,9 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
         assert(has_header("x-auth-user", field_y == username_y ? "readerx" : "reader"));
         assert(has_header("x-auth-key", "5e9d11a14ad1c8dd77e98ef9b53fd1ba"));
         driver.tap(300, 1040); driver.present();
-        assert(check->cancelled->load());
-        app.complete_network(check->id, 200, "{}", "");
-        assert(!app.pending_frame() && read(account_file) == account_bytes);
+        assert(check->cancelled->load() && app.view() == View::NetworkClosing);
+        app.complete_network(check->id, 200, "{}", ""); driver.present();
+        assert(app.view() == View::SyncSettings && read(account_file) == account_bytes);
         driver.tap(300, 620); driver.present();
         check = app.take_network_request(); assert(check);
         app.complete_network(check->id, 401, "", ""); driver.present();
