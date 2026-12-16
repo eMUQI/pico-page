@@ -73,8 +73,7 @@ void enumerate_directory(const std::string& root, const std::string& listing,
             break;
         }
         const std::string_view name(item->d_name);
-        if (name.empty() || name.front() == '.' || name.size() > 240 ||
-            name.find(".picopage") != std::string_view::npos) continue;
+        if (name.empty() || name.front() == '.' || name.size() > 240) continue;
         bool directory = item->d_type == DT_DIR;
         if (item->d_type == DT_UNKNOWN) {
             const auto child = absolute + "/" + item->d_name;
@@ -91,8 +90,10 @@ void enumerate_directory(const std::string& root, const std::string& listing,
             directory = S_ISDIR(info.st_mode);
             if (!directory && !S_ISREG(info.st_mode)) continue;
         } else if (!directory && item->d_type != DT_REG) continue;
-        if (!directory) {
-            const auto dot = name.rfind('.');
+        const auto dot = name.rfind('.');
+        if (directory) {
+            if (dot != std::string_view::npos && strcasecmp(item->d_name + dot, ".picopage") == 0) continue;
+        } else {
             if (dot == std::string_view::npos || !dot ||
                 (strcasecmp(item->d_name + dot, ".epub") != 0 && strcasecmp(item->d_name + dot, ".txt") != 0))
                 continue;

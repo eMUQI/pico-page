@@ -1,3 +1,4 @@
+#include "pico_page/book_limits.h"
 #include "pico_page/store.h"
 #include "pico_page/clock_time.h"
 #include "store_internal.h"
@@ -486,7 +487,9 @@ std::uint32_t resource_crc(std::uint32_t crc, const void* data, std::size_t size
 }
 
 StoreStatus asset_digest(const std::string& root, const std::string& path,
-                         std::uint64_t& size, std::uint32_t& crc) {
+                         std::uint64_t& size, std::uint32_t& crc,
+                         std::uint64_t limit_bytes = import_limit, const std::function<bool()>& stop = {},
+                         const std::function<bool(std::string_view)>& observe = {}) {
     size = 0; crc = 0;
     const auto safe = store_internal::safe_path(root, path);
     if (safe != StoreStatus::Ok) return safe;
@@ -494,22 +497,30 @@ StoreStatus asset_digest(const std::string& root, const std::string& path,
     if (fd < 0) return StoreStatus::IoError;
     struct stat info{};
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<std::uint64_t>(info.st_size) > import_limit) {
+        static_cast<std::uint64_t>(info.st_size) > limit_bytes) {
         close(fd); return StoreStatus::Invalid;
     }
     std::unique_ptr<char[]> buffer(new (std::nothrow) char[4096]);
     if (!buffer) { close(fd); return StoreStatus::IoError; }
     while (true) {
+        if (stop && stop()) { close(fd); return StoreStatus::Cancelled; }
         const auto count = read(fd, buffer.get(), 4096);
         if (count < 0 && errno == EINTR) continue;
         if (count < 0) { close(fd); return StoreStatus::IoError; }
         if (!count) break;
         size += static_cast<std::uint64_t>(count);
-        if (size > import_limit) { close(fd); return StoreStatus::Invalid; }
-        crc = resource_crc(crc, buffer.get(), static_cast<std::size_t>(count));
+        if (size > limit_bytes) { close(fd); return StoreStatus::Invalid; }
+        const std::string_view block(buffer.get(), static_cast<std::size_t>(count));
+        if (observe && !observe(block)) { close(fd); return StoreStatus::IoError; }
+        crc = resource_crc(crc, block.data(), block.size());
     }
     const bool exact_size = size == static_cast<std::uint64_t>(info.st_size);
-    return close(fd) == 0 && exact_size ? StoreStatus::Ok : StoreStatus::IoError;
+    if (close(fd) != 0 || !exact_size) return StoreStatus::IoError;
+    struct stat current{};
+    if (inspect((root + "/" + path).c_str(), &current) != 0 || !S_ISREG(current.st_mode) ||
+        current.st_dev != info.st_dev || current.st_ino != info.st_ino || current.st_size != info.st_size)
+        return StoreStatus::ExternalChange;
+    return StoreStatus::Ok;
 }
 
 StoreStatus remove_import_staging(const std::string& root, const std::string& path,
@@ -1134,20 +1145,25 @@ StoreStatus FileStore::save_bookmarks(const std::string& book_path, const std::s
     return StoreStatus::Ok;
 }
 
-StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snapshot) const {
+StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snapshot,
+                                     const std::function<bool()>& stop,
+                                     const std::function<bool(std::string_view)>& observe) const {
     snapshot = {};
     auto lower = path;
     for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 32;
-    if (!((lower.size() > 5 && lower.substr(lower.size() - 5) == ".epub") ||
-          (lower.size() > 4 && lower.substr(lower.size() - 4) == ".txt")) ||
+    const bool epub = lower.size() > 5 && lower.compare(lower.size() - 5, 5, ".epub") == 0;
+    const bool txt = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".txt") == 0;
+    if ((!epub && !txt) ||
         lower.rfind("picopage/", 0) == 0 || lower.find(".picopage/") != std::string::npos)
         return StoreStatus::UnsafePath;
-    auto status = asset_digest(root_, path, snapshot.size, snapshot.crc32);
+    auto status = asset_digest(root_, path, snapshot.size, snapshot.crc32,
+                               epub ? kMaxEpubBytes : kMaxTxtBytes, stop, observe);
     if (status != StoreStatus::Ok) return status;
     snapshot.path = path;
     const auto progress = path + ".picopage/progress.json";
     for (const auto& slot : {std::make_pair(progress, &snapshot.progress),
                              std::make_pair(progress + ".bak", &snapshot.backup)}) {
+        if (stop && stop()) return StoreStatus::Cancelled;
         std::string bytes;
         status = store_internal::read_file(root_, slot.first, progress_limit, bytes);
         if (status == StoreStatus::Ok) *slot.second = std::move(bytes);
@@ -1157,23 +1173,27 @@ StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snap
 }
 
 StoreStatus FileStore::manage_book(const BookSnapshot& snapshot, bool delete_original,
-                                 const std::string& book_id, const std::string& revision) const {
+                                  const std::string& book_id, const std::string& revision,
+                                  const std::function<bool()>& stop,
+                                  const std::function<bool()>& begin_commit) const {
     BookSnapshot current;
-    const auto status = book_snapshot(snapshot.path, current);
+    const auto status = book_snapshot(snapshot.path, current, stop);
     if (status != StoreStatus::Ok) return status;
     if (current.size != snapshot.size || current.crc32 != snapshot.crc32 ||
         current.progress != snapshot.progress || current.backup != snapshot.backup)
         return StoreStatus::ExternalChange;
+    const auto try_begin_commit = [&] { return (!stop || !stop()) && (!begin_commit || begin_commit()); };
     if (delete_original) {
+        if (!try_begin_commit()) return StoreStatus::Cancelled;
         if (unlink((root_ + "/" + snapshot.path).c_str()) != 0) return StoreStatus::IoError;
         const auto slash = snapshot.path.rfind('/');
         return sync_directory(slash == std::string::npos ? root_ : root_ + "/" + snapshot.path.substr(0, slash))
             ? StoreStatus::Ok : StoreStatus::IoError;
     }
     if (!text_value(book_id, 256) || !text_value(revision, 256)) return StoreStatus::Invalid;
-    for (const auto& source : {snapshot.progress, snapshot.backup}) {
-        if (!source) continue;
-        const auto parsed = decode(*source, ProgressIdentity{book_id, revision});
+    for (const auto* slot : {&snapshot.progress, &snapshot.backup}) {
+        if (!slot->has_value()) continue;
+        const auto parsed = decode(slot->value(), ProgressIdentity{book_id, revision});
         if (parsed.status != StoreStatus::Ok && parsed.status != StoreStatus::Cleared &&
             parsed.status != StoreStatus::Invalid) return parsed.status;
     }
@@ -1188,6 +1208,7 @@ StoreStatus FileStore::manage_book(const BookSnapshot& snapshot, bool delete_ori
     cJSON_free(printed);
     const auto path = snapshot.path + ".picopage/progress.json";
     std::string error;
+    if (!try_begin_commit()) return StoreStatus::Cancelled;
     auto committed = store_internal::commit_file(root_, path + ".bak", snapshot.backup, bytes, progress_limit, error, true);
     if (committed != StoreStatus::Ok) return committed;
     return store_internal::commit_file(root_, path, snapshot.progress, bytes, progress_limit, error, true);

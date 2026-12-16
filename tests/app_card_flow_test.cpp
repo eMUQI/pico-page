@@ -1021,8 +1021,9 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(*app.saved_record() == saved);
     }
     {
+        const std::string managed = "Manage/sample.picopage.epub";
         fs::create_directories(card / "Manage");
-        fs::copy_file(fixtures / "valid.epub", card / "Manage/sample.picopage.epub");
+        fs::copy_file(fixtures / "valid.epub", card / managed);
         write(card / "PicoPage/settings.toml", "schema_version=1\n[library]\nroots=['Manage']\n");
         use_unified_footer_layout(card);
         fs::create_directories(card / "Manage/hidden.epub.PICOPAGE");
@@ -1034,10 +1035,10 @@ void card_refresh_and_parts(const Context& ctx) {
         fs::remove(card / "Manage/archive.picopage.2026");
         fs::remove(card / "Manage/notes.picopage.txt");
         ReaderApp app(card.string()); Driver driver{app};
-        assert(app.initialize()); driver.present(); opened(app, "Manage/sample.picopage.epub"); driver.present();
+        assert(app.initialize()); driver.present(); opened(app, managed); driver.present();
         driver.key(Input::K3); driver.present();
         const auto saved = *app.saved_record();
-        const auto sidecar = card / "Manage/sample.picopage.epub.picopage/progress.json";
+        const auto sidecar = card / (managed + ".picopage/progress.json");
         driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present();
         driver.hold(300, 220); driver.present();
         assert(app.view() == View::BookDetails);
@@ -1047,10 +1048,11 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(!app.pending_frame() && *app.saved_record() == saved);
         driver.tap(100, 1120); driver.present();
         assert(app.view() == View::BookDetails && *app.saved_record() == saved);
-        driver.tap(342, 918); driver.present(); driver.complete_content(); driver.tap(500, 1120); driver.present(); driver.complete_content();
+        driver.tap(342, 918); driver.present(); driver.complete_content();
+        driver.tap(500, 1120); driver.present(); driver.complete_content();
         assert(app.view() == View::BookDetails && !app.saved_record());
         FileStore store(card.string());
-        assert(store.load_progress("Manage/sample.picopage.epub", saved.book_id, saved.content_revision).status == StoreStatus::Cleared);
+        assert(store.load_progress(managed, saved.book_id, saved.content_revision).status == StoreStatus::Cleared);
         const auto cleared = read(sidecar);
         fs::remove(sidecar);
         driver.tap(342, 670); driver.present();
@@ -1060,10 +1062,10 @@ void card_refresh_and_parts(const Context& ctx) {
         driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.hold(300, 220); driver.present();
         driver.tap(342, 1010); driver.present(); driver.complete_content(); driver.refresh();
         driver.drag(358, 1120, {320, 1120, 358, 1120});
-        assert(!app.pending_frame() && fs::exists(card / "Manage/sample.picopage.epub"));
+        assert(!app.pending_frame() && fs::exists(card / managed));
         driver.tap(500, 1120); driver.present(); driver.complete_content();
         assert(app.view() == View::Library && !app.saved_record());
-        assert(!fs::exists(card / "Manage/sample.picopage.epub") && read(sidecar) == reset_record);
+        assert(!fs::exists(card / managed) && read(sidecar) == reset_record);
     }
     {
         fs::create_directories(card / "Count");

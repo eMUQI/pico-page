@@ -582,6 +582,7 @@ diagnostics::Outcome ContentJob::measurement_outcome() const {
     if (!result.error.empty() || !result.failed_images.empty() ||
         (request.kind == Kind::SaveProgress && result.progress.status != StoreStatus::Ok) ||
         (request.kind == Kind::SaveBookmarks && result.bookmark_status != StoreStatus::Ok) ||
+        (request.management && request.management->status != StoreStatus::Ok) ||
         (request.statistics && request.statistics->status != StoreStatus::Ok) ||
         (request.kind == Kind::ClearCache && result.cache_status != StoreStatus::Ok)) return Outcome::Failure;
     if (request.kind == Kind::LibraryCovers && result.failure_kind == ContentFailureKind::NoCover) return Outcome::NoCover;
@@ -637,6 +638,25 @@ void ContentJob::run() {
     } finish{*this, borrowed_epub};
     result.offset = request.offset;
     const auto stop = [this] { return checkpoint(); };
+    if (request.kind == Kind::PrepareManagement) {
+        auto& work = *request.management;
+        Sha256Digest identity;
+        work.status = FileStore(request.root).book_snapshot(request.relative_path, work.snapshot, stop,
+            [&](std::string_view block) { return identity.update(block); });
+        if (work.status != StoreStatus::Ok) return;
+        const auto digest = identity.finish();
+        if (digest.empty()) work.status = StoreStatus::IoError;
+        else if ((!work.delete_original || !request.identity.book_id.empty()) && digest != request.identity.book_id)
+            work.status = StoreStatus::ExternalChange;
+        return;
+    }
+    if (request.kind == Kind::ManageBook) {
+        auto& work = *request.management;
+        work.status = FileStore(request.root).manage_book(work.snapshot, work.delete_original,
+            request.identity.book_id, request.content_revision, stop,
+            [&] { return work.leave_checking(BookManagementWork::Phase::Committing); });
+        return;
+    }
     if (request.kind == Kind::LibraryScan) {
         auto& work = *request.library_scan;
         FileStore store(request.root);

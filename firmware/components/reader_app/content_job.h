@@ -125,6 +125,20 @@ struct DictionaryItem {
     dictionary::Result status;
 };
 
+struct BookManagementWork {
+    BookSnapshot snapshot;
+    StoreStatus status = StoreStatus::IoError;
+    bool delete_original = false;
+
+    enum class Phase { Checking, Cancelled, Committing };
+    bool leave_checking(Phase next) {
+        auto expected = Phase::Checking;
+        return phase.compare_exchange_strong(expected, next);
+    }
+private:
+    std::atomic<Phase> phase{Phase::Checking};
+};
+
 struct LibraryScanWork {
     ReaderSettings settings;
     app_detail::LibraryListing listing;
@@ -135,7 +149,7 @@ struct LibraryScanWork {
 
 class ContentJob {
 public:
-    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan };
+    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan, PrepareManagement, ManageBook };
     static bool dictionary_kind(Kind kind) {
         return kind == Kind::DictionaryList || kind == Kind::DictionaryPrepare ||
                kind == Kind::DictionaryLookup || kind == Kind::DictionaryRead || kind == Kind::DictionaryPage;
@@ -152,6 +166,7 @@ public:
         std::string sleep_image;
         std::shared_ptr<StatisticsWork> statistics;
         std::shared_ptr<LibraryScanWork> library_scan;
+        std::shared_ptr<BookManagementWork> management;
         bool sleep_overlay = false;
         std::shared_ptr<graphics::Canvas> lock_background;
         std::string lock_screen_shown;

@@ -826,8 +826,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         overlay(full);
     }
     std::string detail_path, detail_position, detail_error;
-    BookSnapshot management_snapshot;
-    bool delete_original = false, drawing_error = false;
+    std::shared_ptr<BookManagementWork> management;
+    bool drawing_error = false;
     DocumentMetadata detail_metadata;
     std::unique_ptr<graphics::Canvas> detail_cover;
     ProgressResult detail_progress;
@@ -1015,7 +1015,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                            view == View::Refresh || view == View::Sync || view == View::Confirmation;
         if (panel && body_canvas) canvas = *body_canvas;
         else if (panel || view == View::Error) canvas.fill_rect(0, 104, 684, 1112, 15);
-        const int top = view == View::StorageSettings ? 1080 :
+        const int top = view == View::StorageSettings || view == View::BookManagement ? 1080 :
             panel || view == View::Reading || view == View::Error ? footer_top : footer_zone;
         content_loading = true;
         view = View::Loading;
@@ -3326,18 +3326,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
         wrapped(consequence, 36, y, 612, 28);
     }
-    void confirm_management(bool remove) {
-        if (!persist()) { error(message); return; }
-        EpubDocument inspected;
-        std::string detail;
-        if (!remove && (!inspected.open(root + "/" + detail_path, detail) ||
-                        inspected.metadata().book_id != detail_metadata.book_id)) {
-            error(tr("原书已变化，请重新打开详情。")); return;
-        }
-        if (store.book_snapshot(detail_path, management_snapshot) != StoreStatus::Ok) {
-            error(tr("无法读取文件状态，请检查 TF 卡后重新打开详情。")); return;
-        }
-        delete_original = remove;
+    void begin_management(ContentJob::Kind kind);
+    void draw_management() {
+        const bool remove = management->delete_original;
         view = View::BookManagement;
         confirm_page(tr("书籍管理"), remove ? tr("删除这本书？") : tr("清除本地进度？"),
                      detail_metadata.title.empty() ? basename(detail_path) : detail_metadata.title, detail_path,
@@ -3346,7 +3337,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         button(Back, tr("取消"), 24, 1080, 306, 96, true);
         danger_button(ManageConfirm, remove ? tr("删除原书") : tr("清除进度"), 354, 1080, 306);
     }
-    void manage_book();
+    void finish_management(const ContentJob::Request& request);
     void draw_detail_statistics_row();
     void redraw_detail_statistics_row();
     void cover_title(const std::string &title, int x, int top, int width, int height, int initial_size) {

@@ -137,7 +137,7 @@ void ReaderApp::Impl::back() {
     if (view == View::LockScreens || view == View::LockScreenPreview) { draw_power(); overlay(); return; }
     if (view == View::PowerMenu) { close_power_menu(); return; }
     if (view == View::Portal) return;
-    if (view == View::BookManagement) { draw_details(); overlay(); return; }
+    if (view == View::BookManagement) { management.reset(); draw_details(); overlay(); return; }
     if (usb_prepared) {
         if (usb_confirm) { usb_confirm = false; draw_usb(); overlay(); }
         return;
@@ -924,11 +924,13 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         break;
     case DetailReset:
     case DetailDelete:
-        confirm_management(id == DetailDelete);
-        if (view == View::BookManagement) overlay();
+        if (!persist()) { error(message); return; }
+        management = std::make_shared<BookManagementWork>();
+        management->delete_original = id == DetailDelete;
+        begin_management(ContentJob::Kind::PrepareManagement);
         return;
     case ManageConfirm:
-        manage_book();
+        if (bookmark_io_ready()) begin_management(ContentJob::Kind::ManageBook);
         return;
     case DetailOpen:
         if (async_content) { open(detail_path); return; }
@@ -1377,6 +1379,11 @@ void ReaderApp::Impl::input(const AppInput &input) {
                  })))) {
             const auto& request = pending_content ? *pending_content : foreground_job->request;
             const auto kind = request.kind;
+            if (request.management) {
+                if (!request.management->leave_checking(BookManagementWork::Phase::Cancelled)) return;
+                abandon_content();
+                draw_details(); overlay(); return;
+            }
             const bool preview = request.preview;
             const bool mapping = kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload;
             const bool resume_reading = kind == ContentJob::Kind::Chapter && (sync_return || confirmed_sync_return);

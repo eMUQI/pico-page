@@ -26,7 +26,7 @@ TF 根目录/
     └── cache/                        # 可重建数据：covers/、positions/、pages/、lockscreens/、dictionaries/、update-v2.json
 ```
 
-默认扫描 `Books/`，不存在时由 store 创建；自定义扫描根（`library.roots`，最多 16 项）不自动创建。单一扫描根的内容直接显示在书库首页，多个扫描根时显示各根目录入口。扫描跳过产品数据、伴随目录、临时文件与缓存；目录不可读不等于空书库。移动书籍时必须一并移动同名的 `.picopage/` 目录。
+默认扫描 `Books/`，不存在时由 store 创建；自定义扫描根（`library.roots`，最多 16 项）不自动创建。单一扫描根的内容直接显示在书库首页，多个扫描根时显示各根目录入口。扫描跳过产品数据、临时文件、缓存和以 `.picopage` 结尾的伴随目录，后缀不区分大小写。`sample.picopage.epub` 等书名和 `archive.picopage.2026` 等文件夹名正常显示。目录不可读不等于空书库。移动书籍时必须一并移动同名的 `.picopage/` 目录。
 
 ## 2. 数据等级
 
@@ -61,11 +61,13 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 `progress.json`：普通记录 schema 1，包含 `book_id`、`content_revision`、`writer_id`、`local_revision`（十进制字符串，避免丢失 uint64 精度）和 `anchor`（偏移为 Unicode 标量）；读取上限 16 KiB。同一写入者不能回写更低的修订，不同写入者之间不比较计数。store 不从文件名推断身份，调用者传入已核实的 `book_id`。存储格式有效不代表位置可精确同步，兼容范围见[内容后端](document-runtime.md)和[同步实现](sync-runtime.md)。
 
+书籍管理沿用[阅读大小限制](document-runtime.md)，EPUB 上限为 256 MiB，TXT 上限为 64 MiB。无线导入的单书上限仍为 64 MiB。确认前，内容任务按 4 KiB 分块读取原书，同时计算 SHA-256 和 CRC32，核对详情中的内容身份，并记录原书大小和进度主文件、备份的原始内容。无法解析的书仍可按路径确认删除。确认后，内容任务再次核对大小、全书 CRC32 和两份进度，发现变化则拒绝操作。两轮读取均可取消。提交开始后，删除原书或写入清除记录的过程不可中断。
+
 清除进度写入 schema 2 的墓碑记录（`state: "cleared"`）：先提交墓碑备份，再提交主记录；主记录损坏时，墓碑备份返回无阅读位置，不恢复旧记录。旧固件遇到 schema 2 会拒绝开书，降级前须知悉。
 
 `bookmarks.json`：schema 1，包含 `book_id`、`content_revision`、`next_sequence` 和 `bookmarks`；每条有 `sequence`、与进度同格式的 `anchor`、`chapter`、`excerpt`，可选 `percent`，以及只在时间可信时成对出现的 `created_at`／`time_source`。序号删除后不复用。提交前比较主文件和 `.bak` 是否与读取时一致。文件损坏、schema 较新或身份不符时不使用、不修改；为当前书第一次加书签时，先把属于其他内容的旧文件改名为 `bookmarks.<旧 book_id 前 8 位>.<n>.json` 再创建新文件。清缓存、保存进度和清除进度都不修改书签。
 
-原文件变化或同名替换时重新验证身份，不按路径和大小沿用旧进度；同内容的多个副本不静默合并记录。删除原书只删除选中的 EPUB 或 TXT，保留伴随目录，不触碰远端。书籍管理确认时捕获原书大小、CRC32 和进度文件内容，提交前再次比较，发现外部修改即拒绝；操作当前书前结束其会话，阻止旧回包恢复已清除的位置。伴随数据不使用 KOReader 的 `.sdr`，不读写 `metadata.epub.lua`。
+原文件变化或同名替换时重新验证身份，不按路径和大小沿用旧进度；同内容的多个副本不静默合并记录。删除原书只删除选中的 EPUB 或 TXT，保留伴随目录，不触碰远端。操作当前书前结束其会话，阻止旧回包恢复已清除的位置。伴随数据不使用 KOReader 的 `.sdr`，不读写 `metadata.epub.lua`。
 
 ## 5. 配置
 

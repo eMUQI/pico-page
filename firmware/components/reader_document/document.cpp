@@ -1,3 +1,4 @@
+#include "pico_page/book_limits.h"
 #include "pico_page/stage_timer.h"
 #include "pico_page/host_work_probe.h"
 #include "pico_page/document.h"
@@ -62,7 +63,6 @@ char32_t named_html_entity(std::string_view name) {
 
 namespace {
 std::atomic<std::uint64_t> identity_scans{0}, epub_opens{0};
-constexpr std::uint64_t kMaxBook = 256ULL * 1024 * 1024;
 constexpr std::uint32_t kMaxXmlBytes = 16 * 1024 * 1024;
 constexpr std::uint32_t kMaxCoverPageXmlBytes = 256 * 1024;
 constexpr std::uint32_t kNoHtmlRepair = std::numeric_limits<std::uint32_t>::max();
@@ -1896,7 +1896,7 @@ struct EpubDocument::Impl {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const auto started = ZipTiming::Clock::now();
 #endif
-        const bool positioned = offset <= kMaxBook && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0;
+        const bool positioned = offset <= kMaxEpubBytes && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0;
         const auto count = positioned ? std::fread(buffer, 1, size, self->file) : 0;
         if (!positioned || count != size) self->zip_read_failed = true;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
@@ -2129,7 +2129,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
         if (!next->file) return fail(error, "无法打开 TXT 文件");
         if (std::fseek(next->file, 0, SEEK_END) != 0) return fail(error, "无法读取 TXT 文件");
         const auto length = std::ftell(next->file);
-        if (length <= 0 || static_cast<std::uint64_t>(length) > 64ULL * 1024 * 1024)
+        if (length <= 0 || static_cast<std::uint64_t>(length) > kMaxTxtBytes)
             return fail(error, "TXT 文件为空或超过 64 MiB");
         next->txt = parsed->txt = true;
         next->txt_bytes = static_cast<std::uint32_t>(length);
@@ -2348,7 +2348,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
     if (std::fseek(next->file, 0, SEEK_END) != 0) return fail(error, "Cannot seek EPUB", ContentFailureKind::IoError);
     const auto length = std::ftell(next->file);
     if (length < 0) return fail(error, "Cannot seek EPUB", ContentFailureKind::IoError);
-    if (length < 22 || static_cast<std::uint64_t>(length) > kMaxBook) return fail(error, "EPUB file size is invalid or exceeds 256 MiB");
+    if (length < 22 || static_cast<std::uint64_t>(length) > kMaxEpubBytes) return fail(error, "EPUB file size is invalid or exceeds 256 MiB");
     std::vector<unsigned char> tail(static_cast<std::size_t>(std::min<long>(length, 65557)));
     if (Impl::read(next.get(), length - tail.size(), tail.data(), tail.size()) != tail.size()) return fail(error, "Cannot read ZIP directory", ContentFailureKind::IoError);
     bool directory_ok = false;

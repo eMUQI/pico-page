@@ -518,6 +518,11 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
     auto job = std::move(foreground_job);
     const auto& request = job->request;
     if ((!content_loading && !inline_image_pending) || request.generation != foreground_generation) return;
+    if (request.management) {
+        content_loading = false;
+        finish_management(request);
+        return;
+    }
     if (request.kind == ContentJob::Kind::StorageScan || request.kind == ContentJob::Kind::ClearCache) {
         content_loading = false;
         storage_usage = std::move(job->result.storage);

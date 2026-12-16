@@ -1043,6 +1043,7 @@ const char *ReaderApp::background_state() const {
     if (impl_->content_loading) {
         const auto kind = impl_->pending_content ? impl_->pending_content->kind : impl_->foreground_job->request.kind;
         return kind == ContentJob::Kind::Open ? "opening" : kind == ContentJob::Kind::Inspect ? "details" :
+            kind == ContentJob::Kind::PrepareManagement || kind == ContentJob::Kind::ManageBook ? "management" :
             kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload ? "mapping" :
             kind == ContentJob::Kind::Chapter ? "chapter" : "image";
     }
