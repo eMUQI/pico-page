@@ -1486,10 +1486,22 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             driver.hold(300, 220); driver.present(); driver.complete_content();
             assert(app.view() == View::BookDetails);
             if (scenario == "management") {
-                driver.tap(342, 918); driver.present(); assert(app.view() == View::BookManagement);
+                driver.tap(342, 1010); driver.present();
+                assert(app.view() == View::Loading);
+                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookDetails);
+                driver.tap(342, 1010); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookManagement);
+                driver.tap(500, 1120); driver.present();
+                assert(app.view() == View::Loading);
+                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookDetails && app.saved_record() == saved);
+                driver.tap(342, 918); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookManagement);
                 for (int i = 0; i < 10; ++i)
                     write(root / ("Books/Sub/a" + std::to_string(i) + ".epub"), "changed");
-                driver.tap(500, 1120);
+                driver.tap(500, 1120); driver.present();
+                driver.complete_content();
                 assert(app.view() == View::Error);
             }
         }
@@ -1538,7 +1550,8 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             return;
         } else if (scenario.rfind("card-", 0) == 0) app.card_unavailable(CardIssue::Removed);
         else if (scenario != "management") app.show_error("测试错误。请返回。");
-        driver.present(); assert(app.view() == View::Error); driver.refresh();
+        if (scenario != "management") driver.present();
+        assert(app.view() == View::Error); driver.refresh();
         driver.close();
     }
     driver.present(); driver.complete_content();

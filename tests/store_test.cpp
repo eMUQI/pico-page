@@ -982,9 +982,9 @@ int main() {
     assert(store.manage_book(book_state, false, first.book_id, first.content_revision) == StoreStatus::ExternalChange);
     assert(get(managed_progress) == first_bytes);
     assert(store.book_snapshot(managed, book_state) == StoreStatus::Ok);
-    put(root / managed, "external replacement");
+    put(root / managed, "replaced content");
     assert(store.manage_book(book_state, true, first.book_id, first.content_revision) == StoreStatus::ExternalChange);
-    assert(get(root / managed) == "external replacement");
+    assert(get(root / managed) == "replaced content");
     put(root / managed, "managed original");
     assert(store.book_snapshot(managed, book_state) == StoreStatus::Ok);
     assert(store.manage_book(book_state, false, first.book_id, first.content_revision) == StoreStatus::Ok);
