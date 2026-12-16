@@ -4,6 +4,42 @@ namespace pico_page::app_test {
 
 namespace {
 
+static void empty_chapter_test(const fs::path& root, const fs::path& fixtures, bool async, bool original) {
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "linear-empty.epub", root / "Books/book.epub");
+    if (!original) use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "empty-test", true, async);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/book.epub"); driver.present();
+    assert(app.saved_record());
+    const auto start = *app.saved_record();
+    assert(start.anchor.resource == "EPUB/chapter1.xhtml");
+    driver.key(Input::K1); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() == start);
+    driver.tap(342, 500); driver.present();
+    driver.tap(68, 1140); driver.present();
+    driver.tap(300, 550); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.saved_record());
+    const auto first = *app.saved_record();
+    assert(first.anchor.node == "/html[1]/body[1]/p[2]/text()[1]");
+    driver.frame_observer = [&](const Frame&) { assert(app.saved_record() == first); };
+    driver.key(Input::K3); driver.present();
+    driver.frame_observer = {};
+    assert(app.view() == View::Reading && app.saved_record());
+    const auto second = *app.saved_record();
+    assert(second.anchor.resource == "EPUB/chapter2.xhtml");
+    driver.key(Input::K3); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() == second);
+    driver.key(Input::K1); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == first.anchor);
+
+    fs::copy_file(fixtures / "all-empty.epub", root / "Books/empty.epub");
+    app.open_book("Books/empty.epub");
+    driver.present(); driver.complete_content();
+    assert(app.view() == View::Error && !fs::exists(root / "Books/empty.epub.picopage/progress.json"));
+}
+
 static void network_setup_test(const fs::path& root, const fs::path& fixtures, bool async) {
     fs::create_directories(root / "Books");
     fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
@@ -1958,6 +1994,22 @@ void run_effects_and_library_roots(const Context& ctx) {
 void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
+    if (filter.empty()) {
+        EpubDocument linear;
+        Chapter chapter;
+        std::string error;
+        assert(linear.open((fixtures / "linear-empty.epub").string(), error));
+        assert(linear.load_chapter(0, chapter, error, ChapterLoad::OriginalLayout));
+        assert(chapter.runs.empty() && prepare_counted_chapter_cache(linear, 0, chapter, {}).bytes.empty());
+        std::size_t index = 2;
+        assert(!load_reading_content(FileStore(card.string()), linear, index, chapter, error, ChapterLoad::Reading,
+                                     0, ChapterNavigation::Turn, [&] { return index == 3; }));
+        assert(error == kChapterCancelled && chapter.text.empty());
+        for (bool async : {false, true})
+            for (bool original : {false, true})
+                empty_chapter_test(card / (std::string("Empty") + (async ? "Async" : "Sync") +
+                                            (original ? "Original" : "Unified")), fixtures, async, original);
+    }
     const bool card_removal_only = filter == "card-removal-during-refresh";
     if (filter.empty() || card_removal_only) card_removal_during_refresh_test(card / "CardRemoval", fixtures);
     if (card_removal_only) return;

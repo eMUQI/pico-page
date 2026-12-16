@@ -23,6 +23,11 @@
 #endif
 
 namespace pico_page {
+enum class ChapterNavigation { Exact, Open, Turn };
+bool load_reading_content(const FileStore& store, EpubDocument& document, std::size_t& index, Chapter& chapter,
+                          std::string& error, ChapterLoad detail, std::uint32_t part, ChapterNavigation navigation,
+                          const std::function<bool()>& stop = {}, ContentCacheEntry* cache = nullptr,
+                          bool cache_checked = false, bool sequential = false);
 bool safe_existing(const std::string& root, const std::string& relative, struct stat* info = nullptr);
 unsigned long long path_hash(const std::string& relative);
 struct CoverEntry {
@@ -152,6 +157,7 @@ public:
         std::string lock_screen_shown;
         Kind kind = Kind::Pagination;
         Target target = Target::Start;
+        ChapterNavigation navigation = ChapterNavigation::Exact;
         PageTurnOrigin page_turn_origin = PageTurnOrigin::Middle;
         Anchor anchor;
         std::string fragment, xpointer;

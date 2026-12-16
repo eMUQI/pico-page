@@ -1535,6 +1535,28 @@ void ContentJob::prepare_cover() {
         result.cache_finished = store.save_cache(request.cache_name, request.cache_header + cover_failure_payload(identity, result.failure_kind)) == StoreStatus::Ok;
     if (!stop() && request.kind == Kind::SleepCover) result.error = std::move(error);
 }
+
+bool load_reading_content(const FileStore& store, EpubDocument& document, std::size_t& index, Chapter& chapter,
+                          std::string& error, ChapterLoad detail, std::uint32_t part, ChapterNavigation navigation,
+                          const std::function<bool()>& stop, ContentCacheEntry* cache, bool cache_checked, bool sequential) {
+    const auto& spine = document.spine();
+    while (!load_content(store, document, index, chapter, error, detail, part, stop, cache, cache_checked, sequential)) {
+        if (error != kEmptyChapter || navigation == ChapterNavigation::Exact) return false;
+        do {
+            if (stop && stop()) { error = kChapterCancelled; return false; }
+            if (part == kLastChapterPart) {
+                if (!index) return false;
+                --index;
+            } else {
+                if (index + 1 >= spine.size()) return false;
+                ++index;
+            }
+        } while (!spine[index].linear);
+        cache_checked = false;
+    }
+    return true;
+}
+
 void ContentJob::open_book() {
     const StageTimer timer{"book_open_worker", 0};
     const auto stop = [this] { return cancelled_.load(std::memory_order_relaxed); };
@@ -1590,7 +1612,8 @@ void ContentJob::open_book() {
         drop_parked_stream();
         while (result.chapter_index + 1 < document.spine().size() && !document.spine()[result.chapter_index].linear)
             ++result.chapter_index;
-        if (!load_content(store, document, result.chapter_index, result.chapter, result.error, detail, 0, stop, &result.content_cache, false, !!request.chapter_session)) return;
+        if (!load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+                                  0, ChapterNavigation::Open, stop, &result.content_cache, false, !!request.chapter_session)) return;
     }
     if (!inspect)
         result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
@@ -1700,14 +1723,15 @@ void ContentJob::load_chapter() {
         result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
         return;
     }
-    if (!cached && !load_content(store, document, request.chapter, result.chapter, result.error, detail,
-        request.part, stop, &result.content_cache, request.chapter < document.spine().size() &&
+    if (!cached && !load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+        request.part, request.navigation, stop, &result.content_cache, request.chapter < document.spine().size() &&
         request.chapter_resource == document.spine()[request.chapter].resource,
         request.chapter_session && request.target == Target::Start)) return;
     result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
     if (stop()) return;
     if (request.target == Target::Start) return;
-    if (result.author_fonts_stable && request.known_start && *request.known_start < result.chapter.text.size() &&
+    if (result.chapter_index == request.chapter && result.author_fonts_stable && request.known_start &&
+        *request.known_start < result.chapter.text.size() &&
         (!request.known_end || *request.known_end == result.chapter.text.size())) { result.offset = *request.known_start; return; }
     graphics::Font font;
     if (!(request.font.empty() ? font.open_fallback() : font.open(request.font))) { result.error = font.error(); return; }

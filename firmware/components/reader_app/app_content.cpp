@@ -326,6 +326,9 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
     release_counting();
     ContentJob::Request request;
     request.kind = ContentJob::Kind::Chapter; request.target = target; request.page_turn_origin = origin;
+    if (view == View::Reading && index != chapter_index &&
+        (target == ContentJob::Target::Start || target == ContentJob::Target::End))
+        request.navigation = ChapterNavigation::Turn;
     chapter_session = continuing_session ? std::move(continuing_session) : std::make_shared<ChapterSession>();
     chapter_stream_bytes = continuing_bytes;
     request.chapter_session = chapter_session;
@@ -648,15 +651,21 @@ void ReaderApp::Impl::finish_chapter(ContentJob& job, PageTurnOrigin origin) {
     }
     chapter_stream_bytes = job.request.chapter_session == chapter_session ? job.result.chapter_stream_bytes : 0;
     content_loading = false; chapter_feedback_after.reset();
+    if (job.result.error == kEmptyChapter && job.request.navigation == ChapterNavigation::Turn) {
+        restore_after_empty_turn(job.request.target == ContentJob::Target::Start);
+        return;
+    }
     if (!job.result.error.empty()) { error(chapter_error(job.result.error)); return; }
     if (job.result.retained_cache_hit) {
         chapter_cache = job.request.content_cache;
         chapter_cache_write_needed = job.request.content_cache_write_needed;
     } else adopt_chapter_cache(std::move(job.result.content_cache));
-    chapter = std::move(job.result.chapter); chapter_index = job.request.chapter;
+    chapter = std::move(job.result.chapter); chapter_index = job.result.chapter_index;
     author_fonts = std::move(job.result.author_fonts); author_fonts_stable = job.result.author_fonts_stable;
     author_fonts_released = false;
     offset = job.result.offset;
+    if (job.request.target == ContentJob::Target::End && chapter_index != job.request.chapter && author_fonts_stable)
+        offset = previous_page(chapter.text.size()).value_or(offset);
     for (const auto& span : job.result.history) record_boundary(computed_pages, span.first, span.second);
     if (job.request.target == ContentJob::Target::SourceByte) show_source_byte_jump(offset);
     else show_page(offset, job.request.target == ContentJob::Target::End || job.request.target == ContentJob::Target::Before, origin);

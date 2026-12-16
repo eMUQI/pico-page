@@ -323,7 +323,7 @@ bool decode(std::string_view bytes, const std::string& book_id, const std::strin
         const auto entry = r.bounded(kMaxEpubTocEntries);
         if (entry) v.preceding_toc_entry = entry - 1;
     }
-    if (!r.okay || r.at != bytes.size() || v.text.empty() || (stop && stop())) return false;
+    if (!r.okay || r.at != bytes.size() || v.text.empty() || v.runs.empty() || (stop && stop())) return false;
     c = std::move(v);
     return true;
 }
@@ -342,7 +342,7 @@ void save_missing(const FileStore& store, const EpubDocument& doc, std::size_t i
 }
 ContentCacheEntry prepare_counted_chapter_cache(const EpubDocument& document, std::size_t index,
                                                 const Chapter& chapter, const std::function<bool()>& stop) {
-    if (chapter.part != 0 || !chapter.last_part || chapter.text.empty() || chapter.author_body_hidden ||
+    if (chapter.part != 0 || !chapter.last_part || chapter.runs.empty() || chapter.author_body_hidden ||
         chapter.author_style_fallback || !chapter.author_fonts.empty()) return {};
     return prepare(document, index, chapter, stop, true);
 }

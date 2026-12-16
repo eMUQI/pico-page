@@ -80,6 +80,11 @@ def generate(directory: Path) -> None:
                          '<style>#target {font-size: 41px;}</style></head>'
                          '<body><p id="target">内联</p></body></html>'),
         "image": '<html><body><img src="missing.png" alt="插图"/></body></html>',
+        "breaks": "<html><body><p><br/><br/></p></body></html>",
+        "unresolved": '<html><body style="background-image:URL(https://example.org/cover.png)"/></html>',
+        "styled": "<html><head><style>body {background:url(cover.png)}</style></head><body/></html>",
+        "script": "<html><body><script>" + "x " * 121000 + "</script><p>正文</p></body></html>",
+        "style": "<html><head><style>/*" + "x " * 121000 + "*/</style></head><body><p>正文</p></body></html>",
     }
     pagination["EPUB/package.opf"] = pagination["EPUB/package.opf"].replace(
         "</manifest>", "".join(f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>'
@@ -96,6 +101,21 @@ def generate(directory: Path) -> None:
     pagination["EPUB/pagination.ttf"] = (Path(__file__).resolve().parents[1] /
         "firmware/components/reader_graphics/fonts/PicoPageWelcome.ttf").read_bytes()
     write_fixture(directory / "pagination-empty-body.epub", pagination)
+    linear = fixture_entries()
+    blanks = ["leading", "middle", "adjacent", "trailing"]
+    for name in blanks:
+        linear[f"EPUB/{name}.xhtml"] = pagination_items["blank" if name == "middle" else "breaks"]
+    linear["EPUB/chapter1.xhtml"] = '<html><body><p>甲</p><p id="last">乙</p></body></html>'
+    linear["EPUB/nav.xhtml"] = linear["EPUB/nav.xhtml"].replace('href="chapter1.xhtml"', 'href="chapter1.xhtml#last"')
+    linear["EPUB/chapter2.xhtml"] = "<html><body><p>乙</p></body></html>"
+    linear["EPUB/package.opf"] = linear["EPUB/package.opf"].split("</manifest>")[0] + "".join(
+        f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>' for name in blanks
+    ) + "</manifest><spine>" + "".join(f'<itemref idref="{name}"/>' for name in (
+        "leading", "one", "middle", "adjacent", "two", "trailing")) + "</spine></package>"
+    write_fixture(directory / "linear-empty.epub", linear)
+    linear["EPUB/chapter1.xhtml"] = pagination_items["blank"]
+    linear["EPUB/chapter2.xhtml"] = "<html><body><p/></body></html>"
+    write_fixture(directory / "all-empty.epub", linear)
     without_navigation = fixture_entries()
     del without_navigation["EPUB/nav.xhtml"]
     without_navigation["EPUB/package.opf"] = without_navigation["EPUB/package.opf"].replace(
@@ -486,6 +506,8 @@ def generate(directory: Path) -> None:
     background = '<html xmlns="http://www.w3.org/1999/xhtml"><body style="background-image:url(\'cover.png\');background-size: contain;">\n%s</body></html>'
     entries["EPUB/chapter1.xhtml"] = background % ""
     write_fixture(directory / "background-page.epub", entries)
+    write_fixture(directory / "background-upper.epub", {
+        **entries, "EPUB/chapter1.xhtml": (background % "<br/>").replace("background-image:url", "BACKGROUND-IMAGE:URL")})
     entries["EPUB/chapter1.xhtml"] = background % "<p>有正文的页面。</p>"
     write_fixture(directory / "background-text.epub", entries)
     xhtml11 = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd"><html xmlns="http://www.w3.org/1999/xhtml"><body><p>%s</p></body></html>'

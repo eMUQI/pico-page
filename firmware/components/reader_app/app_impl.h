@@ -1916,8 +1916,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::string chapter_error(const std::string &detail) const {
         return memory_error(detail) ? tr("本章内容过大，设备内存不足，无法显示。") : trf("章节读取失败。{reason}。", {{"reason", reason(detail, tr("无法解析文件内容"))}});
     }
-    bool load_with(std::size_t index, const std::function<bool(Chapter &, std::string &)> &load,
-                   const std::string &missing = "") {
+    void restore_after_empty_turn(bool forward) {
+        if (forward) message = tr("已到全书末尾");
+        link_return = confirmed_link_return;
+        sync_return = confirmed_sync_return;
+        view = View::Reading;
+        recover_body();
+    }
+    bool load_with(const std::size_t& index, const std::function<bool(Chapter &, std::string &)> &load,
+                   const std::string &missing = "", bool turning = false) {
         clear_body_cache();
         clear_prefetch();
         std::string detail;
@@ -1926,6 +1933,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (!loaded && memory_error(detail) && !chapter.text.empty()) {
             release(chapter);
             loaded = load(candidate, detail);
+        }
+        if (!loaded && turning && detail == kEmptyChapter) {
+            restore_after_empty_turn(index > chapter_index);
+            return false;
         }
         if (!loaded) {
             error(!missing.empty() && detail.rfind("Chapter part is not available", 0) == 0 ? missing : chapter_error(detail));
@@ -1941,11 +1952,11 @@ struct ReaderApp::Impl final : DisplayBackend {
     ChapterLoad reading_detail() const {
         return settings.original_epub && !txt_name(book_path) ? ChapterLoad::Original : ChapterLoad::Reading;
     }
-    bool load_chapter(std::size_t index, std::uint32_t part = 0) {
+    bool load_chapter(std::size_t index, std::uint32_t part = 0, ChapterNavigation action = ChapterNavigation::Exact) {
         const StageTimer timer{"chapter_reading", 0};
         return load_with(index, [&](Chapter &loaded, std::string &detail) {
-            return load_content(store, document, index, loaded, detail, reading_detail(), part);
-        });
+            return load_reading_content(store, document, index, loaded, detail, reading_detail(), part, action);
+        }, "", action == ChapterNavigation::Turn);
     }
     bool seek(const Anchor &anchor, std::uint32_t &position, const std::string &missing) {
         std::size_t index;
