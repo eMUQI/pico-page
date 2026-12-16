@@ -2,10 +2,28 @@
 
 #include "pico_page/platform_input.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+
 namespace pico_page::input {
 
 using platform::Event;
 using platform::EventKind;
+
+class AutoSleepTimer {
+public:
+    bool due(int minutes, std::int64_t now_us, std::int64_t last_activity_us) {
+        if (minutes <= 0) {
+            enabled_since_us_.reset();
+            return false;
+        }
+        if (!enabled_since_us_) enabled_since_us_ = now_us;
+        return now_us - std::max(*enabled_since_us_, last_activity_us) >= minutes * 60'000'000LL;
+    }
+private:
+    std::optional<std::int64_t> enabled_since_us_ = 0;
+};
 
 class SleepInput {
 public:

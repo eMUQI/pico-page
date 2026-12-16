@@ -8,6 +8,37 @@ void run_sleep_worker_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
     {
+        const auto root = card / "SleepSaveFailure";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "multi-part.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-save", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto saved = *app.saved_record();
+        driver.key(Input::K3);
+        assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Body);
+        const auto next = app.pending_frame()->anchor;
+        assert(next != saved.anchor);
+        app.complete_frame(true);
+        assert(app.view() == View::Reading && app.save_due());
+        const auto temporary = root / "Books/book.epub.picopage/progress.json.tmp";
+        fs::create_directory(temporary);
+        assert(!sleep_frame(app) && *app.saved_record() == saved);
+        app.cancel_sleep();
+        assert(app.view() == View::Error && app.pending_frame());
+        driver.present();
+        driver.tap(500, 1120); driver.present();
+        assert(app.view() == View::Error && app.status().find("进度未保存") != std::string::npos);
+        FileStore store(root.string());
+        assert(store.load_progress("Books/book.epub", saved.book_id, saved.content_revision).record == saved);
+        fs::remove(temporary);
+        driver.tap(500, 1120); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor == next);
+        assert(store.load_progress("Books/book.epub", saved.book_id, saved.content_revision).record == app.saved_record());
+        assert(sleep_frame(app));
+    }
+    {
         using namespace pico_page::platform;
         using namespace pico_page::input;
         const auto root = card / "SleepInput";

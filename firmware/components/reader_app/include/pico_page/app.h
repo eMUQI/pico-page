@@ -221,7 +221,7 @@ class ReaderApp {
     PageEffect page_effect() const;
     /** Selects an effect without saving configuration; redraws an open selection page. */
     void set_page_effect(PageEffect effect);
-    /** Idle minutes before sleep from the global settings loaded at start or book open; 0 disables. */
+    /** Returns the configured idle minutes, or zero when disabled or while a Wi-Fi transfer is pending or active. */
     int auto_sleep_minutes() const;
     i18n::Language language() const;
     /** Reloads global settings when idle; uses the admitted network state, and rejects access during a bookmark commit. */
