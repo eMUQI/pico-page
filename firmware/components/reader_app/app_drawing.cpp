@@ -152,10 +152,13 @@ void ReaderApp::Impl::reading_header(bool panel) {
                column_left, top_for_middle(ui, 22, top_row_center),
                device_column_width, 22, 3);
         draw_battery_icon(column_left + device_column_width / 2, bottom_row_center);
-        const bool present = !page_bookmarks().empty();
+        const auto bookmark_count = page_bookmarks().size();
+        const auto bookmark_label = bookmark_count > 1
+            ? trf("删 {count} 个", {{"count", std::to_string(bookmark_count)}})
+            : (bookmark_count ? tr("删书签") : tr("加书签"));
         canvas.line(bookmark_cell_left, 16, bookmark_cell_left, 87, 12, 2);
-        bookmark_ribbon(bookmark_cell_left + 50, 14, 38, present);
-        center(present ? tr("删书签") : tr("加书签"), bookmark_cell_left, 62, 684 - bookmark_cell_left, 20);
+        bookmark_ribbon(bookmark_cell_left + 50, 14, 38, bookmark_count != 0);
+        center(bookmark_label, bookmark_cell_left, 62, 684 - bookmark_cell_left, 20);
         hits.push_back({bookmark_cell_left, 0, 684 - bookmark_cell_left, 104, BookmarkToggle});
     }
     canvas.line(0, 103, 683, 103, 1, 3);
