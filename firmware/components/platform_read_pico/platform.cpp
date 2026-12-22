@@ -245,7 +245,7 @@ bool suspend_sleep_io_locked(bool host_off, std::string& error) {
     }
 }
 
-void observe_card() {
+esp_err_t observe_card() {
     read_pico_sd_info_t info{};
     const auto result = read_pico_sd_get_info(&info);
     mounted = result == ESP_OK && info.mounted;
@@ -254,6 +254,7 @@ void observe_card() {
         info.needs_format ? pico_page::CardIssue::NoFilesystem : pico_page::CardIssue::Unreadable;
     mount_error = mounted ? "" : confirmed_absent ? "TF card not inserted" :
         std::string("TF card unavailable: ") + esp_err_to_name(result);
+    return info.detect_error;
 }
 
 bool await_mount(std::string& error) {
@@ -612,6 +613,25 @@ const char* card_mount_path() { return "/sdcard"; }
 const char* card_root() { return mounted ? card_mount_path() : nullptr; }
 pico_page::CardIssue card_start_issue() { return card_issue; }
 const std::string& card_error() { return mount_error; }
+
+std::optional<pico_page::CardIssue> check_card_after_sleep() {
+    if (!mounted) return std::nullopt;
+    xSemaphoreTake(touch_lock, portMAX_DELAY);
+    const auto detection = observe_card();
+    xSemaphoreGive(touch_lock);
+    if (!mounted) {
+        if (card_issue == pico_page::CardIssue::NotInserted) card_issue = pico_page::CardIssue::Removed;
+        return card_issue;
+    }
+    const auto result = read_pico_sd_verify_session(detection);
+    if (result == ESP_OK) return std::nullopt;
+    mounted = false;
+    card_issue = pico_page::CardIssue::Unreadable;
+    mount_error = std::string("SD check after sleep: ") + esp_err_to_name(result);
+    ESP_LOGW(tag, "%s", mount_error.c_str());
+    return card_issue;
+}
+
 Battery battery() { return battery_state; }
 
 bool shutdown_panel(std::string& error) {

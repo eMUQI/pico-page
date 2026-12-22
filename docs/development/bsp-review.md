@@ -37,8 +37,8 @@ ESP-IDF 锁为 v6.1，完整提交见 `firmware/board/esp-idf-revision.txt`。ID
 | 补丁 | 修改对象 | 作用 | 许可 |
 |---|---|---|---|
 | `read-pico-sd-release.patch` | `read_pico_sd.c` | 新增 `read_pico_sd_release()`：调用方关闭全部文件后卸载并释放卡，返回卸载错误；卸载失败时保持挂载状态 | Apache-2.0 |
-| `read-pico-sd-busy.patch` | `read_pico_sd.c` | 在 `state_lock` 内暴露探卡、挂载或卸载是否进行中；浅睡在忙时拒绝交接。不代表应用文件工作已停止 | Apache-2.0 |
-| `read-pico-sd-detect.patch` | `read_pico_board.c`、`read_pico_sd.c` | 卡检测读取错误保留最近一次有效的挂载快照，只有确认移除才锁存介质失效；无有效检测结果时不开始探卡或格式化 | Apache-2.0 |
+| `read-pico-sd-busy.patch` | `read_pico_sd.c` | 浅睡前检查探卡、挂载和卸载忙状态。恢复文件访问前由挂载所有者在临界区外调用 `sdmmc_read_sectors()` 读一个扇区，检测或读取失败时锁存失效 | Apache-2.0 |
+| `read-pico-sd-detect.patch` | `read_pico_board.c`、`read_pico_sd.c` | 普通轮询时，卡检测读取错误保留最近一次有效的挂载快照，确认移除才锁存介质失效；无有效检测结果时不开始探卡或格式化 | Apache-2.0 |
 | `read-pico-rtc-response.patch` | `read_pico_pmu.c` | 每次 `TIME_GET` 先清除 `time_ok`，只有恰为 8 字节的成功响应才更新快照，否则返回 `ESP_ERR_INVALID_RESPONSE`，避免旧快照或长度不足的响应被当作有效时间 | Apache-2.0 |
 | `read-pico-touch-reset-selftest.patch` | `read_pico_board.c` | 扩展器自检改为翻转 MODE、保持 TP_RST 为高，避免在正式复位前额外复位触摸控制器；SY_EN、VCOM_EN 保持低，正式复位时序不变 | Apache-2.0 |
 | `sy7636a-power-off.patch`、`read-pico-panel-power-off.patch` | `sy7636a.c`、`read_pico_board.c` | 面板关电仍依次尝试各步骤并保留放电等待。板级入口返回驱动错误，成功后才清除面板上电标记 | Apache-2.0 |

@@ -192,7 +192,7 @@ enum Control {
     WifiSavedBase = 50100, WifiModeBase = 50200, WifiNearbyBase = 50300,
     SleepCustom = 51000, SleepRotation, SleepChoose, SleepRefresh, SleepOverlay, SleepPreview, LockScreenBase = 52000,
     UpdateOpen = 53000, UpdateCheck, UpdateNotes, UpdateStart, UpdateConfirm, UpdateCancel,
-    UpdateRetry, UpdateLater, UpdateRestart, UpdateDismiss,
+    UpdateRetry, UpdateLater, UpdateRestart, UpdateDismiss, UpdateSkip,
     FontEntryBase = 54000, FontAccept = 54300, FontCancel,
     DictionaryOpen = 55000, DictionaryScan, DictionaryClose, DictionaryExpand, DictionaryRetry,
     DictionarySources, DictionaryNextEntry, DictionaryStart = 55008, DictionaryEnd, DictionaryManage,
@@ -428,11 +428,25 @@ struct ReaderApp::Impl final : DisplayBackend {
     int help_zone = HelpTools, help_key = HelpKey2, help_position = 0, help_device = 0;
     SettingsSnapshot edit_snapshot;
     View view = View::Library;
-    std::optional<graphics::Canvas> power_return_canvas;
-    std::vector<Hit> power_return_hits;
+    struct PowerReturn {
+        struct FreePixels {
+            void operator()(void* pixels) const {
+                PP_HOST_WORK(--host_work::power_canvas_live_blocks;)
+                std::free(pixels);
+            }
+        };
+        std::array<std::unique_ptr<void, FreePixels>, 8> blocks;
+        std::size_t block_count;
+        std::vector<Hit> hits;
+        std::string message;
+
+        PowerReturn() noexcept : block_count(0) {}
+    };
+    std::optional<PowerReturn> power_return;
     View power_return_view = View::Library;
     std::optional<View> power_menu_wait;
-    std::string power_return_message;
+    bool capture_power_return();
+    bool request_power_menu();
     PowerAction power_selected = PowerAction::None;
     PowerRequest power_request;
     bool power_save_failed = false;
@@ -455,15 +469,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             danger_button(PowerForce, restart ? tr("仍然重启") : tr("仍然关机"), 354, 1080, 306, 96);
         }
     }
-    void close_power_menu() {
-        if (!power_return_canvas) return;
-        canvas = std::move(*power_return_canvas); power_return_canvas.reset();
-        hits = std::move(power_return_hits); view = power_return_view;
-        message = power_return_message; power_selected = PowerAction::None;
-        power_save_failed = false; power_request = {};
-        if (view == View::Library) draw_library();
-        overlay();
-    }
+    void close_power_menu();
     std::string power_saved_note() const {
         if (!power_reading) return "";
         return power_progress_saved ? tr("阅读位置已保存。") : tr("阅读位置没有完整保存。");
@@ -591,9 +597,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::vector<ContentJob::CoverSource> visible_requests;
     std::optional<std::string> library_resume_position;
     ContentJob::CoverSource& request_library_item(const std::string& path);
-    void clear_library_labels() {
-        library_resume_position.reset();
-        const auto clear_label = [](Entry& entry) {
+    void clear_library_labels(std::string_view path = {}) {
+        if (path.empty() || path == last_book) library_resume_position.reset();
+        const auto clear_label = [path](Entry& entry) {
+            if (!path.empty() && path != entry.path) return;
             entry.described = false;
             entry.status.clear();
         };
@@ -819,8 +826,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         overlay(full);
     }
     std::string detail_path, detail_position, detail_error;
-    BookSnapshot management_snapshot;
-    bool delete_original = false, drawing_error = false;
+    std::shared_ptr<BookManagementWork> management;
+    bool drawing_error = false;
     DocumentMetadata detail_metadata;
     std::unique_ptr<graphics::Canvas> detail_cover;
     ProgressResult detail_progress;
@@ -1008,7 +1015,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                            view == View::Refresh || view == View::Sync || view == View::Confirmation;
         if (panel && body_canvas) canvas = *body_canvas;
         else if (panel || view == View::Error) canvas.fill_rect(0, 104, 684, 1112, 15);
-        const int top = view == View::StorageSettings ? 1080 :
+        const int top = view == View::StorageSettings || view == View::BookManagement ? 1080 :
             panel || view == View::Reading || view == View::Error ? footer_top : footer_zone;
         content_loading = true;
         view = View::Loading;
@@ -1121,6 +1128,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return begin_chapter(index, 0, ContentJob::Target::Anchor, 0, PageTurnOrigin::Middle, anchor);
     }
     void complete_inline_image(const ContentJob& job);
+    std::unique_ptr<ContentJob> take_foreground_job();
     void poll_content(bool allow_inline = true);
 
     void stop_counting_job() {
@@ -1470,14 +1478,11 @@ struct ReaderApp::Impl final : DisplayBackend {
             draft.paragraph_gap_lines != applied.paragraph_gap_lines || draft.indent_chars != applied.indent_chars;
     }
     std::string chapter_label() const {
-        if (txt_name(book_path) && document.metadata().txt_headings.empty()) return tr("正文");
-        if (!document.metadata().txt_headings.empty()) {
-            const auto current = current_toc();
-            return current < document.toc().size() ?
-                reading_footer::chapter_label(document.toc()[current].label, current) : tr("正文");
-        }
-        for (const auto &item : document.toc())
-            if (item.resource == chapter.resource && !item.label.empty()) return reading_footer::chapter_label(item.label, chapter_index);
+        const auto current = current_toc();
+        if (txt_name(book_path) && (document.metadata().txt_headings.empty() || current >= document.toc().size()))
+            return tr("正文");
+        if (current < document.toc().size() && !document.toc()[current].label.empty())
+            return reading_footer::chapter_label(document.toc()[current].label, chapter_index);
         return trf("第 {chapter} 章", {{"chapter", std::to_string(chapter_index + 1)}});
     }
     std::uint32_t total_pages() const {
@@ -1702,6 +1707,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             fonts.push_back(settings.font);
     }
     bool initialize() {
+        if (card_available && !provision::recover_credentials(root)) message = tr("文件无法读取，请检查 TF 卡");
         const bool first_boot = store.needs_onboarding();
         last_clock_sync_at = store.last_clock_sync();
         refresh_badge_config();
@@ -1909,8 +1915,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::string chapter_error(const std::string &detail) const {
         return memory_error(detail) ? tr("本章内容过大，设备内存不足，无法显示。") : trf("章节读取失败。{reason}。", {{"reason", reason(detail, tr("无法解析文件内容"))}});
     }
-    bool load_with(std::size_t index, const std::function<bool(Chapter &, std::string &)> &load,
-                   const std::string &missing = "") {
+    void restore_after_empty_turn(bool forward) {
+        if (forward) message = tr("已到全书末尾");
+        link_return = confirmed_link_return;
+        sync_return = confirmed_sync_return;
+        view = View::Reading;
+        recover_body();
+    }
+    bool load_with(const std::size_t& index, const std::function<bool(Chapter &, std::string &)> &load,
+                   const std::string &missing = "", bool turning = false) {
         clear_body_cache();
         clear_prefetch();
         std::string detail;
@@ -1919,6 +1932,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (!loaded && memory_error(detail) && !chapter.text.empty()) {
             release(chapter);
             loaded = load(candidate, detail);
+        }
+        if (!loaded && turning && detail == kEmptyChapter) {
+            restore_after_empty_turn(index > chapter_index);
+            return false;
         }
         if (!loaded) {
             error(!missing.empty() && detail.rfind("Chapter part is not available", 0) == 0 ? missing : chapter_error(detail));
@@ -1934,11 +1951,11 @@ struct ReaderApp::Impl final : DisplayBackend {
     ChapterLoad reading_detail() const {
         return settings.original_epub && !txt_name(book_path) ? ChapterLoad::Original : ChapterLoad::Reading;
     }
-    bool load_chapter(std::size_t index, std::uint32_t part = 0) {
+    bool load_chapter(std::size_t index, std::uint32_t part = 0, ChapterNavigation action = ChapterNavigation::Exact) {
         const StageTimer timer{"chapter_reading", 0};
         return load_with(index, [&](Chapter &loaded, std::string &detail) {
-            return load_content(store, document, index, loaded, detail, reading_detail(), part);
-        });
+            return load_reading_content(store, document, index, loaded, detail, reading_detail(), part, action);
+        }, "", action == ChapterNavigation::Turn);
     }
     bool seek(const Anchor &anchor, std::uint32_t &position, const std::string &missing) {
         std::size_t index;
@@ -2297,31 +2314,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_toolbar();
     void draw_tools();
     std::size_t current_toc() const {
-        const auto &toc = document.toc();
-        std::size_t current = toc.size();
-        const auto& txt_headings = document.metadata().txt_headings;
-        if (!txt_headings.empty()) {
-            const auto next = std::upper_bound(txt_headings.begin(), txt_headings.end(),
-                std::make_pair(chapter.part, offset), [](const auto& position, const TxtHeading& heading) {
-                    return position.first < heading.part ||
-                        (position.first == heading.part && position.second < heading.offset);
-                });
-            return next == txt_headings.begin() ? toc.size() : static_cast<std::size_t>(next - txt_headings.begin() - 1);
-        }
-        std::size_t resource_entry = toc.size();
-        std::uint32_t best = 0;
-        for (std::size_t i = 0; i < toc.size(); ++i) {
-            if (toc[i].resource != chapter.resource) continue;
-            if (toc[i].fragment.empty()) { resource_entry = i; continue; }
-            std::uint32_t target = 0;
-            if (!chapter.fragment_offset(toc[i].fragment, target)) continue;
-            if (target <= offset && (current == toc.size() || target >= best)) { current = i; best = target; }
-        }
-        if (current < toc.size()) return current;
-        const auto preceding = chapter.preceding_toc_entry.value_or(toc.size());
-        if (preceding < toc.size() && toc[preceding].resource == chapter.resource && !toc[preceding].fragment.empty())
-            return preceding;
-        return resource_entry;
+        if (!document.metadata().txt_headings.empty())
+            return chapter_jump::txt_entry_at(document.metadata().txt_headings, chapter.part, offset)
+                .value_or(document.toc().size());
+        return chapter_jump::epub_entry_at(document.toc(), chapter, offset).value_or(document.toc().size());
     }
     bool toc_parent(std::size_t index) const {
         const auto &toc = document.toc();
@@ -2804,7 +2800,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                          field && keys ? RefreshRegion{0, 104, 684, 1112} : field ? entry_field_region : entry_keys_region});
     }
     void entry_done();
-    enum class UpdatePage { Home, Checking, Notes, Schema, Downloading, Failed, Ready, Result };
+    enum class UpdatePage { Home, Checking, Notes, Schema, Downloading, Failed, Ready, Result, RecordFailed, SkipFailed };
     struct NoteLine {
         std::u32string text;
         std::vector<bool> bold;
@@ -2813,11 +2809,12 @@ struct ReaderApp::Impl final : DisplayBackend {
         std::size_t block_rows = 0;
     };
     update::State update_state;
+    std::optional<std::size_t> update_cache_hash;
     UpdatePage update_page = UpdatePage::Home, notes_return = UpdatePage::Home;
     std::optional<UpdateOperation> update_request;
     network::Hold update_hold;
     std::uint64_t update_sequence = 0, update_request_id = 0, update_worker_id = 0;
-    bool update_cancelling = false, update_ready = false, update_rolled_back = false, battery_charging = false;
+    bool update_cancelling = false, update_ready = false, battery_charging = false;
     bool update_layout_supported = true;
     bool update_fresh = false;
     bool update_confirming = false;
@@ -2830,24 +2827,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     CheckResult update_check;
     std::uint32_t update_bytes = 0;
     int update_step = 0;
-    std::string update_notice, update_from, update_to, running_version = firmware_version();
+    std::string update_notice, update_to, running_version = firmware_version();
     std::vector<NoteLine> note_lines;
     std::vector<std::size_t> note_starts;
     std::size_t note_page = 0;
     i18n::Language note_layout_language = i18n::Language::SimplifiedChinese;
     int note_layout_first_top = 0;
     static constexpr int notes_top = 132, notes_first_top = 184, notes_bottom = 984;
-    void load_update_state() {
-        std::string cached;
-        update_state = {};
-        update_fresh = false;
-        if (update_layout_supported && card_available && store.load_cache(update::state_cache, update::state_limit, cached) == StoreStatus::Ok)
-            update::decode_state(cached, update_state);
-    }
-    bool save_update_state() {
-        const auto encoded = update::encode_state(update_state);
-        return card_available && !encoded.empty() && store.save_cache(update::state_cache, encoded) == StoreStatus::Ok;
-    }
+    std::string load_update_state();
+    bool save_update_state();
     update::Offer update_offer() const {
         return update_layout_supported && update_state.manifest
             ? update::evaluate(*update_state.manifest, running_version, update_state.skipped) : update::Offer::Current;
@@ -2986,21 +2974,25 @@ struct ReaderApp::Impl final : DisplayBackend {
     void update_complete(std::uint64_t id, UpdateFailure failure, int status, const std::string& body, const std::string& detail,
                          LinkFailure link, const std::string& ssid);
     void update_boot() {
-        load_update_state();
-        if (update_state.pending_to.empty()) return;
-        update_from = update_state.pending_from;
-        update_to = update_state.pending_to;
-        update_rolled_back = running_version != update_to;
+        update_to = load_update_state();
+        if (update_to.empty()) return;
         update_page = UpdatePage::Result;
         note_lines.clear(); note_page = 0;
         draw_update();
     }
     void update_open() {
         if (view != View::Settings || !bookmark_io_ready()) return;
+        if (foreground_job && foreground_job->request.kind == ContentJob::Kind::ClearCache) {
+            if (foreground_job->started() && !foreground_job->done()) {
+                message = tr("正在结束后台任务，请稍后重试。");
+                draw_settings(); overlay();
+                return;
+            }
+            take_foreground_job();
+        }
         message.clear(); update_notice.clear();
         if (update_check.stage != CheckStage::None) update_notice = update_check.body;
         if (!update_waiting()) {
-            if (!update_ready && !update_fresh) load_update_state();
             update_page = UpdatePage::Home;
             note_lines.clear(); note_page = 0;
         }
@@ -3014,7 +3006,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         text(update_to, 72, 474, update_to.size() > 18 ? 34 : 48, 540, 1, true);
         canvas.line(72, 566, 611, 566, 1, 3);
         text(tr("请勿断电"), 72, 598, 34, 540, 1, true);
-        wrapped(tr("屏幕会停在这一页，直到新固件画出首屏。如果安装没有完成，设备会自动回到原来的版本。"), 72, 664, 540, 26);
+        wrapped(tr("重启后，请在「设置 → 固件更新」核对当前版本。TF 卡上没有安装记录时，设备不会显示更新结果。"), 72, 664, 540, 26);
     }
     void draw_settings();
     void draw_language_timezone_settings();
@@ -3099,6 +3091,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::optional<std::chrono::steady_clock::time_point> custom_sleep_deadline;
     std::unique_ptr<std::uint8_t, decltype(&std::free)> sleep_wait_footer{nullptr, &std::free};
     bool sleep_wait_restore_pending = false;
+    std::uint16_t wait_notice_top = footer_top;
     View sleep_wait_view = View::Library;
     static constexpr unsigned kCustomPrepareAttempts = 3;
     unsigned custom_prepare_attempts = 0;
@@ -3158,9 +3151,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         counting_job->cancel();
         return true;
     }
-    void present_sleep_wait_footer() {
+    void present_wait_notice() {
         display.present({{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay,
-            RefreshIntent::Content, RefreshRegion{0, footer_top, 684, 1216 - footer_top}});
+            RefreshIntent::Content, RefreshRegion{0, wait_notice_top, 684, 1216 - footer_top}});
     }
     void restore_sleep_wait() {
         if (view != sleep_wait_view) {
@@ -3178,22 +3171,28 @@ struct ReaderApp::Impl final : DisplayBackend {
             overlay();
             return;
         }
-        std::memcpy(canvas.data() + 342 * footer_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+        std::memcpy(canvas.data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
         sleep_wait_footer.reset();
-        present_sleep_wait_footer();
+        present_wait_notice();
     }
-    void show_sleep_wait() {
-        if (display.busy() || sleep_wait_footer) return;
+    void show_wait_notice(const char* hint, std::uint16_t top = footer_top) {
+        if (display.busy() || sleep_wait_footer || top > footer_top) return;
 #ifdef ESP_PLATFORM
-        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < kSleepWaitFooterBytes + 64U * 1024) return;
-#endif
+        constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+        const auto available = sleep_destination_captured ? heap_caps_get_largest_free_block(caps)
+                                                          : heap_caps_get_free_size(caps);
+        if (available < kSleepWaitFooterBytes + 64U * 1024) return;
+        sleep_wait_footer.reset(static_cast<std::uint8_t*>(heap_caps_malloc(kSleepWaitFooterBytes, caps)));
+#else
         sleep_wait_footer.reset(static_cast<std::uint8_t*>(std::malloc(kSleepWaitFooterBytes)));
+#endif
         if (!sleep_wait_footer) return;
         sleep_wait_view = view;
-        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * footer_top, kSleepWaitFooterBytes);
-        canvas.fill_rect(0, footer_top, 684, 1216 - footer_top, 15);
-        text(tr("正在准备休眠，按电源键取消"), 36, footer_top + 28, 24, 612, 1);
-        present_sleep_wait_footer();
+        wait_notice_top = top;
+        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * wait_notice_top, kSleepWaitFooterBytes);
+        canvas.fill_rect(0, top, 684, 1216 - footer_top, 15);
+        text(hint, 36, top + 28, 24, 612, 1);
+        present_wait_notice();
     }
     bool custom_prepare_due() const {
         return settings.sleep_screen == "custom" && !custom_prepare_finished &&
@@ -3259,7 +3258,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         next.endpoint = account.endpoint;
         next.username = account.username;
         if (!account.password.empty()) next.userkey = md5_hex(account.password);
-        else if (!had || saved.username != account.username) next.userkey.clear();
+        else if (!had || saved.endpoint != next.endpoint || saved.username != next.username) next.userkey.clear();
         if (next.device_id.empty()) next.device_id = writer;
         return sync::valid_config(next);
     }
@@ -3308,6 +3307,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         else std::snprintf(value, sizeof(value), "%.1f GiB", bytes / 1073741824.0);
         return value;
     }
+    void set_detail_position(const EpubDocument& source, std::optional<std::size_t> entry);
     void inspect_book(const std::string &path, bool keep_message = false);
     void draw_details();
     void confirm_page(const std::string &origin, const std::string &question, const std::string &object,
@@ -3323,18 +3323,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
         wrapped(consequence, 36, y, 612, 28);
     }
-    void confirm_management(bool remove) {
-        if (!persist()) { error(message); return; }
-        EpubDocument inspected;
-        std::string detail;
-        if (!remove && (!inspected.open(root + "/" + detail_path, detail) ||
-                        inspected.metadata().book_id != detail_metadata.book_id)) {
-            error(tr("原书已变化，请重新打开详情。")); return;
-        }
-        if (store.book_snapshot(detail_path, management_snapshot) != StoreStatus::Ok) {
-            error(tr("无法读取文件状态，请检查 TF 卡后重新打开详情。")); return;
-        }
-        delete_original = remove;
+    void begin_management(ContentJob::Kind kind);
+    void draw_management() {
+        const bool remove = management->delete_original;
         view = View::BookManagement;
         confirm_page(tr("书籍管理"), remove ? tr("删除这本书？") : tr("清除本地进度？"),
                      detail_metadata.title.empty() ? basename(detail_path) : detail_metadata.title, detail_path,
@@ -3343,7 +3334,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         button(Back, tr("取消"), 24, 1080, 306, 96, true);
         danger_button(ManageConfirm, remove ? tr("删除原书") : tr("清除进度"), 354, 1080, 306);
     }
-    void manage_book();
+    void finish_management(const ContentJob::Request& request);
     void draw_detail_statistics_row();
     void redraw_detail_statistics_row();
     void cover_title(const std::string &title, int x, int top, int width, int height, int initial_size) {

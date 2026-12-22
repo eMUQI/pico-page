@@ -202,6 +202,9 @@ private:
 /** Frees all memory held by a chapter; assigning an empty chapter may keep string capacity. */
 void release(Chapter& chapter);
 
+/** Reading or Original parsed a complete, supported EPUB body with no content. */
+inline constexpr char kEmptyChapter[] = "Chapter body is empty";
+
 /** Exact load_chapter error when its stop callback requests cancellation. */
 inline constexpr char kChapterCancelled[] = "Chapter load cancelled";
 

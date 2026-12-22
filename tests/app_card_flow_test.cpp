@@ -825,6 +825,8 @@ void card_sync_and_mapping(const Context& ctx) {
         if (app.pending_frame()) driver.present();
         assert(!app.prepare_usb_transfer() && *app.saved_record() == saved);
         assert(!app.prepare_sleep() && *app.saved_record() == saved);
+        assert(app.view() == View::Error && app.pending_frame());
+        driver.present();
         fs::remove(progress.string() + ".tmp");
         app.save_progress();
         assert(app.saved_record()->local_revision > saved.local_revision);
@@ -855,6 +857,8 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.close(); driver.present();
         assert(app.take_usb_transfer_action() == UsbTransferAction::None);
         driver.tap(342, 1100); driver.present();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(app.take_usb_transfer_action() == UsbTransferAction::None && !app.pending_frame());
         driver.tap(500, 1100);
         assert(app.take_usb_transfer_action() == UsbTransferAction::Exit);
         assert(app.take_usb_transfer_action() == UsbTransferAction::None);
@@ -1017,26 +1021,38 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(*app.saved_record() == saved);
     }
     {
+        const std::string managed = "Manage/sample.picopage.epub";
         fs::create_directories(card / "Manage");
-        fs::copy_file(fixtures / "valid.epub", card / "Manage/only.epub");
+        fs::copy_file(fixtures / "valid.epub", card / managed);
         write(card / "PicoPage/settings.toml", "schema_version=1\n[library]\nroots=['Manage']\n");
         use_unified_footer_layout(card);
+        fs::create_directories(card / "Manage/hidden.epub.PICOPAGE");
+        fs::create_directories(card / "Manage/archive.picopage.2026");
+        write(card / "Manage/notes.picopage.txt", "Text");
+        auto listing = app_detail::scan_library_directory(FileStore(card.string()), card.string(), ReaderSettings{}, "Manage", "");
+        assert(listing.folder_count == 1 && listing.entries.size() == 3);
+        assert(listing.entries.front().name == "archive.picopage.2026");
+        fs::remove(card / "Manage/archive.picopage.2026");
+        fs::remove(card / "Manage/notes.picopage.txt");
         ReaderApp app(card.string()); Driver driver{app};
-        assert(app.initialize()); driver.present(); opened(app, "Manage/only.epub"); driver.present();
+        assert(app.initialize()); driver.present(); opened(app, managed); driver.present();
         driver.key(Input::K3); driver.present();
         const auto saved = *app.saved_record();
-        const auto sidecar = card / "Manage/only.epub.picopage/progress.json";
+        const auto sidecar = card / (managed + ".picopage/progress.json");
         driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present();
         driver.hold(300, 220); driver.present();
         assert(app.view() == View::BookDetails);
-        driver.tap(342, 918); driver.present();
+        driver.tap(342, 918); driver.present(); driver.complete_content();
         assert(app.view() == View::BookManagement); driver.refresh();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(!app.pending_frame() && *app.saved_record() == saved);
         driver.tap(100, 1120); driver.present();
         assert(app.view() == View::BookDetails && *app.saved_record() == saved);
-        driver.tap(342, 918); driver.present(); driver.tap(500, 1120); driver.present();
+        driver.tap(342, 918); driver.present(); driver.complete_content();
+        driver.tap(500, 1120); driver.present(); driver.complete_content();
         assert(app.view() == View::BookDetails && !app.saved_record());
         FileStore store(card.string());
-        assert(store.load_progress("Manage/only.epub", saved.book_id, saved.content_revision).status == StoreStatus::Cleared);
+        assert(store.load_progress(managed, saved.book_id, saved.content_revision).status == StoreStatus::Cleared);
         const auto cleared = read(sidecar);
         fs::remove(sidecar);
         driver.tap(342, 670); driver.present();
@@ -1044,10 +1060,12 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(read(sidecar.string() + ".bak") == cleared);
         const auto reset_record = read(sidecar);
         driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.hold(300, 220); driver.present();
-        driver.tap(342, 1010); driver.present(); driver.refresh();
-        driver.tap(500, 1120); driver.present();
+        driver.tap(342, 1010); driver.present(); driver.complete_content(); driver.refresh();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(!app.pending_frame() && fs::exists(card / managed));
+        driver.tap(500, 1120); driver.present(); driver.complete_content();
         assert(app.view() == View::Library && !app.saved_record());
-        assert(!fs::exists(card / "Manage/only.epub") && read(sidecar) == reset_record);
+        assert(!fs::exists(card / managed) && read(sidecar) == reset_record);
     }
     {
         fs::create_directories(card / "Count");
@@ -1731,11 +1749,18 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.initialize()); driver.present();
         driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
         driver.tap(300, 180); driver.present(); assert(app.view() == View::Import);
+        const int sleep_minutes = app.auto_sleep_minutes();
+        assert(sleep_minutes > 0);
+        input::AutoSleepTimer timer;
+        const auto interval_us = sleep_minutes * 60'000'000LL;
         driver.tap(342, 660);
         assert(!app.pending_frame() && app.view() == View::Import);
+        assert(app.auto_sleep_minutes() == 0);
         assert(app.take_portal_action() == PortalAction::Upload && app.take_portal_action() == PortalAction::None);
+        assert(app.auto_sleep_minutes() == 0);
         driver.portal({PortalPhase::Closed, "", "", "", "设备热点没有启动，请重试。", "", 0, ""}); driver.present();
         assert(app.view() == View::Import && app.status() == "设备热点没有启动，请重试。");
+        assert(app.auto_sleep_minutes() == sleep_minutes);
         driver.tap(342, 660);
         assert(app.take_portal_action() == PortalAction::Upload);
         assert(app.prepare_portal()); driver.present(); assert(app.view() == View::Portal);
@@ -1751,6 +1776,7 @@ void card_workers_and_power(const Context& ctx) {
         driver.key(Input::K1); driver.key(Input::K3); driver.tap(60, 50); driver.tap(342, 500);
         assert(!app.pending_frame() && app.view() == View::Portal);
         assert(app.take_portal_action() == PortalAction::None && !app.prepare_sleep());
+        assert(app.auto_sleep_minutes() == 0);
         const auto idle = app.canvas().pixels();
         status.phase = PortalPhase::Receiving;
         driver.portal(status);
@@ -1758,16 +1784,26 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.pending_frame()->region && app.pending_frame()->region->y == 820 &&
                app.pending_frame()->region->height == 252 && app.pending_frame()->region->width == 684);
         driver.present();
+        assert(app.auto_sleep_minutes() == 0);
+        assert(!timer.due(app.auto_sleep_minutes(), interval_us, 0));
         const auto stride = app.canvas().stride();
         assert(std::equal(idle.begin(), idle.begin() + 820 * stride, app.canvas().pixels().begin()));
         assert(std::equal(idle.begin() + 1072 * stride, idle.end(), app.canvas().pixels().begin() + 1072 * stride));
         assert(!std::equal(idle.begin() + 820 * stride, idle.begin() + 1072 * stride, app.canvas().pixels().begin() + 820 * stride));
         driver.tap(342, 1120);
         assert(app.take_portal_action() == PortalAction::Stop); driver.present();
+        assert(app.auto_sleep_minutes() == 0);
         driver.tap(342, 1120);
         assert(app.take_portal_action() == PortalAction::None && !app.pending_frame());
         driver.portal({PortalPhase::Closed, "", "", "", "", "", 0, ""}); driver.present();
         assert(app.view() == View::Library && app.status().empty());
+        assert(app.auto_sleep_minutes() == sleep_minutes);
+        const auto closed_us = 2 * interval_us;
+        assert(!timer.due(app.auto_sleep_minutes(), closed_us, 0));
+        assert(!timer.due(app.auto_sleep_minutes(), closed_us + interval_us - 1, 0));
+        assert(timer.due(app.auto_sleep_minutes(), closed_us + interval_us, 0));
+        const auto next_input_us = closed_us + interval_us + 1;
+        assert(!timer.due(app.auto_sleep_minutes(), next_input_us + interval_us - 1, next_input_us));
         driver.portal(status);
         assert(!app.pending_frame() && app.view() == View::Library);
         opened(app, "Books/book.epub"); driver.present();
@@ -1800,9 +1836,11 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.take_portal_action() == PortalAction::UploadStation);
         assert(app.prepare_portal(true)); driver.present();
         assert(app.view() == View::Portal && !app.prepare_sleep());
+        assert(app.auto_sleep_minutes() == 0);
         const std::string refused = "无法连接「home」，密码可能不正确。可以改用设备热点传书。";
         driver.portal({PortalPhase::Closed, "", "", "", refused, "", 0, ""}); driver.present();
         assert(app.view() == View::Import && app.status() == refused && *app.saved_record() == saved);
+        assert(app.auto_sleep_minutes() == sleep_minutes);
         driver.tap(342, 760);
         assert(app.take_portal_action() == PortalAction::UploadStation);
         assert(app.prepare_portal(true)); driver.present();
@@ -1826,6 +1864,15 @@ void card_workers_and_power(const Context& ctx) {
         const std::string lost = "与已保存的 Wi-Fi 连接已断开。可以改用设备热点传书。";
         driver.portal({PortalPhase::Closed, "", "", "", lost, "", 0, ""}); driver.present();
         assert(app.view() == View::Import && app.status() == lost && *app.saved_record() == saved);
+        driver.tap(342, 760);
+        assert(app.take_portal_action() == PortalAction::UploadStation);
+        assert(app.prepare_portal(true)); driver.present();
+        driver.portal(station); driver.present();
+        assert(app.begin_sleep()); driver.present();
+        app.stop_wifi(true);
+        assert(app.take_portal_action() == PortalAction::Stop && !app.prepare_sleep());
+        driver.portal({PortalPhase::Closed, "", "", "", "", "", 0, ""}); driver.present();
+        assert(app.prepare_sleep() && app.view() == View::Sleeping);
         fs::remove(card / "PicoPage/network.toml");
     }
     {

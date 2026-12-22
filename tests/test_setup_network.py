@@ -49,6 +49,20 @@ class SetupNetworkTest(unittest.TestCase):
         self.assertFalse(path.with_name("sync.toml.tmp").exists())
         self.assertEqual(tool.existing_identity(self.card / "PicoPage/missing.toml"), (None, None))
 
+    def test_interrupted_replacement_blocks_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("network.toml", "sync.toml"):
+                path = Path(directory) / name
+                previous = Path(directory) / (name + ".swap")
+                staged = Path(directory) / (name + ".tmp")
+                previous.write_bytes(b"old")
+                staged.write_bytes(b"pending")
+                with self.assertRaisesRegex(ValueError, r"\.swap"):
+                    tool.write(path, "new")
+                self.assertFalse(path.exists())
+                self.assertEqual(previous.read_bytes(), b"old")
+                self.assertEqual(staged.read_bytes(), b"pending")
+
     def test_wifi_file_round_trips(self):
         for ssid, password in [('家 "2.4G"\\', "p\"a\\ss 密码"), ("open", ""), ("psk", "a" * 64)]:
             parsed = tomllib.loads(tool.wifi_toml(ssid, password))

@@ -19,6 +19,7 @@ struct Config {
 
 /** Read only PicoPage/sync.toml. Diagnostics never contain credentials or source lines. */
 bool load_config(const std::string& card_root, Config& config, std::string& error);
+bool parse_config(const std::string& bytes, Config& config, std::string& error);
 bool valid_config(const Config& config);
 std::string account_scope(const Config& config);
 

@@ -709,6 +709,7 @@ void pico_page::runtime::run() {
     std::int64_t last_activity = esp_timer_get_time();
     pico_page::platform::Event sleep_input;
     pico_page::input::SleepInput resume_input;
+    pico_page::input::AutoSleepTimer auto_sleep;
     const auto dispatch_contact = [&](pico_page::Phase phase, int x, int y, bool hold = false, bool queued = false) {
         pico_page::AppInput input{{physical_sequence, phase, pico_page::Input::TouchCenter}, true, x, y, queued, hold};
         input.continuous = true;
@@ -748,7 +749,9 @@ void pico_page::runtime::run() {
             }
             if (sleep_input.kind == pico_page::platform::EventKind::Power) sleep_input = {};
             if (!slept) resume_input.begin();
-            app->wake(slept);
+            if (sleep_input.kind == pico_page::platform::EventKind::SdRemoved) return true;
+            if (const auto issue = pico_page::platform::check_card_after_sleep()) app->card_unavailable(*issue);
+            else app->wake(slept);
             present(*app);
         } else {
             app->cancel_sleep();
@@ -800,8 +803,10 @@ void pico_page::runtime::run() {
                 }
                 if (power_request.install) {
                     const bool activated = pico_page::platform::activate_firmware(error);
-                    app->complete_install_activation(activated);
-                    if (!activated) {
+                    const auto result = app->complete_install_activation(activated);
+                    if (result == pico_page::InstallResult::RecordFailed)
+                        ESP_LOGW(tag, "Boot slot selected, installation record not saved; restarting");
+                    if (result == pico_page::InstallResult::ActivationFailed) {
                         ESP_LOGE(tag, "Firmware activation: %s", error.c_str());
                         pending_power = {};
                         power_prepared = false;
@@ -1076,6 +1081,7 @@ void pico_page::runtime::run() {
         if (event.kind == EventKind::InputReset) {
             reset_contact();
         } else if (event.kind == EventKind::SdRemoved) {
+            sleep_requested = false;
             reset_contact();
             usb_start.reset();
             app->cancel_usb_start();
@@ -1200,7 +1206,8 @@ void pico_page::runtime::run() {
             pico_page::platform::set_performance(true);
         }
         app->set_diagnostic_transfer(pico_page::console::transfer_active());
-        const auto idle = esp_timer_get_time() - last_activity;
+        const auto now_us = esp_timer_get_time();
+        const auto idle = now_us - last_activity;
         const bool reading_content_pending = app->view() == pico_page::View::Reading && app->content_busy();
         if (!usb_mode && !sleep_requested && app->view() != pico_page::View::PowerMenu && app->view() != pico_page::View::PowerOff &&
             idle >= idle_save_us && !reading_content_pending && !physical_source && !app->pending_frame() &&
@@ -1246,9 +1253,9 @@ void pico_page::runtime::run() {
         }
         else if (!usb_mode && !sleep_requested && idle >= idle_slow_us && !app->pending_frame() && !app->content_busy() && !app->save_busy())
             pico_page::platform::set_performance(false);
-        const std::int64_t sleep_after = app->auto_sleep_minutes() * 60'000'000LL;
+        const bool sleep_due = auto_sleep.due(app->auto_sleep_minutes(), now_us, last_activity);
         if (!usb_mode && app->view() != pico_page::View::PowerMenu && app->view() != pico_page::View::PowerOff &&
-            !sleep_requested && !resume_input.active() && sleep_after > 0 && idle >= sleep_after) {
+            !sleep_requested && !resume_input.active() && sleep_due) {
             reset_contact();
             begin_sleep();
         }

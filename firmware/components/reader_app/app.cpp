@@ -146,7 +146,7 @@ void ReaderApp::invalidate_identity_cache() {
     impl_->library_listing_dirty = impl_->card_available;
     impl_->library_listing_refresh = Impl::LibraryListingRefresh::Scan;
     impl_->invalidate_library_metadata();
-    impl_->abandon_content(); impl_->foreground_job.reset(); impl_->drain_save(); impl_->stop_covers();
+    impl_->abandon_content(); impl_->take_foreground_job(); impl_->drain_save(); impl_->stop_covers();
     impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
     impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
     impl_->reset_dictionary_contact();
@@ -202,7 +202,7 @@ void ReaderApp::complete_update(std::uint64_t id, UpdateFailure failure, int sta
     impl_->update_complete(id, failure, status, body, detail, link, ssid);
 }
 bool ReaderApp::update_busy() const { return impl_->update_waiting(); }
-void ReaderApp::complete_install_activation(bool success) {
+InstallResult ReaderApp::complete_install_activation(bool success) {
     if (!success) {
         impl_->power_selected = PowerAction::None;
         impl_->update_ready = false;
@@ -211,11 +211,11 @@ void ReaderApp::complete_install_activation(bool success) {
         impl_->update_page = Impl::UpdatePage::Failed;
         impl_->draw_update();
         impl_->overlay(true);
-        return;
+        return InstallResult::ActivationFailed;
     }
     impl_->update_state.pending_from = impl_->running_version;
     impl_->update_state.pending_to = impl_->update_to;
-    impl_->save_update_state();
+    return impl_->save_update_state() ? InstallResult::Recorded : InstallResult::RecordFailed;
 }
 void ReaderApp::input(const AppInput &event) {
     if (event.event.phase == Phase::Begin) {
@@ -339,7 +339,7 @@ void ReaderApp::complete_frame(bool success, bool full_clean) {
             impl_->draw_usb(); impl_->overlay(true);
         } else if (impl_->view == View::Error) {
             return;
-        } else if (impl_->view == View::PowerMenu && impl_->power_return_canvas) {
+        } else if (impl_->view == View::PowerMenu && impl_->power_return) {
             impl_->close_power_menu();
         } else {
             const auto origin = impl_->origin_for(impl_->view);
@@ -376,7 +376,7 @@ void ReaderApp::set_page_effect(PageEffect effect) {
 }
 i18n::Language ReaderApp::language() const { return impl_->settings.language; }
 int ReaderApp::auto_sleep_minutes() const {
-    return impl_->settings.auto_sleep_minutes;
+    return impl_->portal_requested || impl_->portal_live ? 0 : impl_->settings.auto_sleep_minutes;
 }
 UsbTransferAction ReaderApp::take_usb_transfer_action() {
     if (impl_->display.busy()) return UsbTransferAction::None;
@@ -709,8 +709,7 @@ bool ReaderApp::show_power_menu() {
     if (impl_->display.busy()) { impl_->power_menu_wait = impl_->view; return true; }
     if (impl_->view == View::Dictionary) impl_->draw_dictionary();
     else if (impl_->view == View::DictionarySettings) impl_->draw_dictionary_settings();
-    impl_->control(PowerMenu);
-    return impl_->view == View::PowerMenu || impl_->power_menu_wait.has_value();
+    return impl_->request_power_menu();
 }
 PowerRequest ReaderApp::take_power_request() {
     if (impl_->power_request.action != PowerAction::None && !impl_->statistics_worker_idle()) return {};
@@ -766,9 +765,9 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     }
     impl_->remember_position();
     impl_->cancel_sync();
-    impl_->drain_save(); impl_->abandon_content(); impl_->foreground_job.reset();
+    impl_->drain_save(); impl_->abandon_content(); impl_->take_foreground_job();
     impl_->stop_covers(); impl_->clear_prefetch(); impl_->stop_counting_job();
-    impl_->power_return_canvas.reset(); impl_->power_return_hits.clear();
+    impl_->power_return.reset();
     impl_->power_request = {};
     if (install) impl_->draw_installing();
     else impl_->draw_power_off(impl_->power_saved_note());
@@ -799,7 +798,7 @@ bool ReaderApp::begin_sleep() {
     impl_->sleep_onboarding = impl_->view == View::Onboarding;
     impl_->sleep_origin = impl_->origin_for(impl_->view);
     impl_->sleep_destination_captured = true;
-    impl_->show_sleep_wait();
+    impl_->show_wait_notice(impl_->tr("正在准备休眠，按电源键取消"));
     return true;
 }
 bool ReaderApp::sleep_pending() const {
@@ -872,7 +871,10 @@ bool ReaderApp::prepare_sleep() {
     invalidate_identity_cache();
     impl_->link_return = impl_->confirmed_link_return;
     impl_->sync_return = impl_->confirmed_sync_return;
-    if (!impl_->persist()) return false;
+    if (!impl_->persist()) {
+        impl_->error(impl_->message);
+        return false;
+    }
     if (impl_->has_book() && !impl_->session.visible_record()) return false;
     if (!impl_->statistics_sleep_flushed) {
         if (!impl_->flush_statistics_for_handoff()) return false;
@@ -945,10 +947,15 @@ void ReaderApp::wake(bool slept) {
 }
 void ReaderApp::card_unavailable(CardIssue issue) {
     const bool had_card = std::exchange(impl_->card_available, false);
+    impl_->sleep_destination_captured = false;
+    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_cover_deadline.reset();
+    impl_->sleep_wait_footer.reset();
+    impl_->sleep_wait_restore_pending = false;
     impl_->pause_statistics();
     impl_->retire_statistics_mount();
     stop_wifi();
-    impl_->power_return_canvas.reset(); impl_->power_request = {};
+    impl_->power_return.reset(); impl_->power_request = {};
     if (const auto frame = std::exchange(impl_->pending, std::nullopt)) {
         if (const auto result = impl_->display.finish(frame->token, false)) impl_->session.presented(*result);
         impl_->deferred = nullptr;
@@ -1036,6 +1043,7 @@ const char *ReaderApp::background_state() const {
     if (impl_->content_loading) {
         const auto kind = impl_->pending_content ? impl_->pending_content->kind : impl_->foreground_job->request.kind;
         return kind == ContentJob::Kind::Open ? "opening" : kind == ContentJob::Kind::Inspect ? "details" :
+            kind == ContentJob::Kind::PrepareManagement || kind == ContentJob::Kind::ManageBook ? "management" :
             kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload ? "mapping" :
             kind == ContentJob::Kind::Chapter ? "chapter" : "image";
     }

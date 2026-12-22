@@ -21,6 +21,13 @@ enum class StoreStatus {
     StatisticsCleanupIncomplete
 };
 
+enum class FilePublication { Unchanged, Removed, Renamed };
+
+struct CacheRemoval {
+    std::string_view name;
+    bool removed = false;
+};
+
 struct ProgressResult {
     StoreStatus status = StoreStatus::Missing;
     std::optional<ReadingRecord> record;
@@ -407,29 +414,38 @@ public:
     StoreStatus read_asset_head(const std::string& path, std::uint64_t& size,
                                std::string& bytes, std::string& error) const;
 
-    /** Captures the original book digest and exact progress slots before a management confirmation. */
-    StoreStatus book_snapshot(const std::string& path, BookSnapshot& snapshot) const;
+    /**
+     * Captures the original book digest and exact progress slots before confirmation.
+     * observe receives each borrowed block of the original in order and may reject it.
+     */
+    StoreStatus book_snapshot(const std::string& path, BookSnapshot& snapshot,
+                              const std::function<bool()>& stop = {},
+                              const std::function<bool(std::string_view)>& observe = {}) const;
 
     /**
      * Revalidates the snapshot, then deletes only the original book or commits a
      * cleared marker to both progress slots. The caller must first stop the book
      * session and its asynchronous work. Remote records and book settings remain.
+     * Returning false from begin_commit vetoes publication. After it succeeds,
+     * cancellation is deferred until the operation finishes.
      * Failure may leave a published slot; reload before retrying.
      */
     StoreStatus manage_book(const BookSnapshot& snapshot, bool delete_original,
-                            const std::string& book_id, const std::string& revision) const;
+                            const std::string& book_id, const std::string& revision,
+                            const std::function<bool()>& stop = {},
+                            const std::function<bool()>& begin_commit = {}) const;
 
     /**
      * Replaces PicoPage/network.toml or PicoPage/sync.toml with exact bytes of at most 8 KiB.
-     * The previous contents are not kept as a backup because they hold credentials.
+     * Success requires removal of the temporary copy of the previous credentials.
      * Any other name is rejected. The caller validates the contents.
      */
     StoreStatus save_private(const std::string& name, const std::string& bytes,
                              std::string& error) const;
 
     /**
-     * Deletes PicoPage/network.toml or PicoPage/sync.toml; any other name is rejected. Missing
-     * when the file does not exist. No backup is kept because the file holds credentials.
+     * Removes replacement files before deleting PicoPage/network.toml or PicoPage/sync.toml.
+     * Returns Missing if none exist. Any other name is rejected.
      */
     StoreStatus remove_private(const std::string& name) const;
 
@@ -444,8 +460,10 @@ public:
     /** Deletes only PicoPage/cache children after all users of those files stop.
      * Checks stop between directory entries; cancellation returns Cancelled and may leave
      * some children deleted. A single filesystem operation cannot be interrupted.
+     * If supplied, tracked reports whether this call unlinked the named top-level
+     * cache file, including on failure or cancellation.
      */
-    StoreStatus clear_cache(const std::function<bool()>& stop = {}) const;
+    StoreStatus clear_cache(const std::function<bool()>& stop = {}, CacheRemoval* tracked = nullptr) const;
     /**
      * Creates a missing top-level directory such as Books or Fonts; never replaces an existing
      * entry. error_number reports a failed mkdir call (EROFS, ENOSPC, ...); otherwise it is 0.
@@ -501,9 +519,12 @@ public:
      * An interrupted call may leave the entry missing; it never holds user data.
      * Prefix, payload and suffix are written in order without concatenation.
      * All input buffers are borrowed until this synchronous call returns.
+     * publication reports the last successful change to the target by this call,
+     * even on failure. Renamed does not imply a successful directory sync.
      */
     StoreStatus save_cache(const std::string& name, const std::string& bytes,
-                           std::string_view prefix = {}, std::string_view suffix = {}) const;
+                           std::string_view prefix = {}, std::string_view suffix = {},
+                           FilePublication* publication = nullptr) const;
 
 private:
     std::pair<std::string, std::string> read_cached_position(const std::string& path,

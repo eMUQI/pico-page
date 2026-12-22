@@ -1,3 +1,4 @@
+#include "pico_page/book_limits.h"
 #include "pico_page/stage_timer.h"
 #include "pico_page/host_work_probe.h"
 #include "pico_page/document.h"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -61,7 +63,6 @@ char32_t named_html_entity(std::string_view name) {
 
 namespace {
 std::atomic<std::uint64_t> identity_scans{0}, epub_opens{0};
-constexpr std::uint64_t kMaxBook = 256ULL * 1024 * 1024;
 constexpr std::uint32_t kMaxXmlBytes = 16 * 1024 * 1024;
 constexpr std::uint32_t kMaxCoverPageXmlBytes = 256 * 1024;
 constexpr std::uint32_t kNoHtmlRepair = std::numeric_limits<std::uint32_t>::max();
@@ -1042,7 +1043,7 @@ struct ChapterParser {
     std::size_t css_bytes = 0;
     std::vector<std::string> css_links;
     bool pending_space = false, seen_body = false;
-    bool check_empty_body_markup = false, unsupported_body_markup = false;
+    bool unsupported_body_markup = false, unverified_styles = false;
     bool keep_mapping = true, keep_anchors = true;
     std::string last_run_node;
     std::uint64_t next_node_id = 1, last_run_node_id = 0, pending_node_id = 0;
@@ -1098,6 +1099,15 @@ struct ChapterParser {
             }
         };
         xml.complex_markup = [this]() { if (!frames.empty() && frames.back().body) chapter.plain_dom = false; };
+    }
+    const char* body_error(ChapterLoad detail) const {
+        const bool empty = part == 0 && !captured && chapter.runs.empty();
+        if (!seen_body || (empty && detail == ChapterLoad::Mapping))
+            return "Chapter contains no supported body content";
+        if (empty && (unsupported_body_markup || unverified_styles || xml.html))
+            return "Unsupported chapter body or style";
+        if (empty && (detail == ChapterLoad::Original || detail == ChapterLoad::Reading)) return kEmptyChapter;
+        return nullptr;
     }
     bool require_memory_room(std::size_t bytes) {
         if (bytes == 0 && memory_room == platform_memory_room) {
@@ -1357,6 +1367,31 @@ struct ChapterParser {
         else { chapter.runs.push_back({begin, static_cast<std::uint32_t>(chapter.text.size()), {}, true}); last_run_node = path; }
         return true;
     }
+    void check_background(Frame& frame, std::string_view style) {
+        const auto keyword = [](std::string_view css, std::string_view lower) {
+            const auto found = std::search(css.begin(), css.end(), lower.begin(), lower.end(),
+                [](unsigned char c, char expected) { return std::tolower(c) == expected; });
+            return css.substr(static_cast<std::size_t>(found - css.begin()));
+        };
+        const auto background = keyword(style, "background");
+        if (background.empty()) {
+            if (!keyword(style, "url(").empty() || !keyword(style, "content").empty() ||
+                style.find('\\') != std::string_view::npos)
+                unverified_styles = true;
+            return;
+        }
+        unverified_styles = true;
+        if (frame.name != "body") return;
+        const auto function = keyword(background, "url(");
+        const auto close = function.find(')');
+        if (close == std::string_view::npos) return;
+        const auto url = function.substr(4, close - 4);
+        const auto first = url.find_first_not_of(" \t\r\n'\""), last = url.find_last_not_of(" \t\r\n'\"");
+        std::string fragment;
+        if (first != std::string_view::npos &&
+            (!resolve(chapter.resource, url.substr(first, last - first + 1), frame.background, fragment) || !fragment.empty()))
+            frame.background.clear();
+    }
     void start(std::string_view name, const char** attrs) {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const ChapterCallbackTiming::Scope callback{callback_timing, ChapterCallbackTiming::Phase::Markup};
@@ -1378,7 +1413,7 @@ struct ChapterParser {
             "meta", "nav", "ol", "p", "q", "s", "section", "small", "span", "strong",
             "style", "sub", "sup", "title", "u", "ul"
         };
-        const bool plain_element = (chapter.plain_dom || (check_empty_body_markup && !unsupported_body_markup)) &&
+        const bool plain_element = (chapter.plain_dom || !unsupported_body_markup) &&
             std::binary_search(std::begin(plain_elements), std::end(plain_elements), name);
         if (chapter.plain_dom && (xml.foreign_namespace || !attr_view(attrs, "space").empty() || !plain_element))
             chapter.plain_dom = false;
@@ -1427,24 +1462,18 @@ struct ChapterParser {
             } else if (!direct || (name != "title" && name != "desc")) ancestor.simple_svg = false;
         }
         if (name == "body") { frame.body = true; seen_body = true; }
-        if (check_empty_body_markup && frame.body && (xml.foreign_namespace || !plain_element || name == "hr"))
+        if (frame.body && (xml.foreign_namespace || !plain_element || name == "hr"))
             unsupported_body_markup = true;
         if (name == "head" || name == "script" || name == "style") frame.hidden = true;
         const auto inline_css = attr_view(attrs, "style");
         if (author && inline_css.size() > 4096) { xml.stop(kAuthorUnavailable); return; }
         if (!author && !inline_css.empty()) retain_css("_ {" + std::string(inline_css) + "}");
-        if (name == "body") {
-            auto at = inline_css.find("background");
-            if (at != std::string::npos) at = inline_css.find("url(", at);
-            const auto close = at == std::string::npos ? at : inline_css.find(')', at);
-            if (close != std::string::npos) {
-                auto url = inline_css.substr(at + 4, close - at - 4);
-                const auto first = url.find_first_not_of(" \t'\""), last = url.find_last_not_of(" \t'\"");
-                std::string fragment;
-                if (first != std::string::npos && (!resolve(chapter.resource, url.substr(first, last - first + 1), frame.background, fragment) || !fragment.empty()))
-                    frame.background.clear();
-            }
-        }
+        if (!unverified_styles && chapter.runs.empty() &&
+            (name == "style" || (name == "link" && !attr_view(attrs, "href").empty()) ||
+             (frame.body && !attr_view(attrs, "background").empty())))
+            unverified_styles = true;
+        if (!inline_css.empty() && chapter.runs.empty() && (name == "body" || !unverified_styles))
+            check_background(frame, inline_css);
         if (!author && name == "style" && retain_css("")) frame.css = chapter.css_sources.size() - 1;
         if (!author && name == "link" && token(attr_view(attrs, "rel"), "stylesheet")) {
             std::string resource, fragment;
@@ -1535,7 +1564,7 @@ struct ChapterParser {
             if (!frame.simple_svg || frame.svg_images != 1) chapter.images[frame.image].resource.clear();
         }
         if (frame.link != std::numeric_limits<std::size_t>::max()) chapter.links[frame.link].end = static_cast<std::uint32_t>(chapter.text.size());
-        if (!frame.background.empty() && part == 0 && !captured && chapter.text.empty()) {
+        if (!frame.background.empty() && part == 0 && !captured && chapter.runs.empty()) {
             std::uint32_t begin;
             if (!place_media("[图片：未渲染]", frame.path, begin, author ? &author->ancestors[frames.size()].style : nullptr)) return;
             chapter.images.push_back({begin, static_cast<std::uint32_t>(chapter.text.size()), frame.background, "", {chapter.resource, frame.path, 0}});
@@ -1590,12 +1619,12 @@ struct ChapterParser {
         }
         auto& scalars = decoded_scratch;
         if (!decode(bytes, size, scalars)) { xml.stop("Invalid UTF-8 XML text"); return; }
-        source_count += static_cast<std::uint32_t>(scalars.size());
-        if (source_count > kMaxText * 2) { xml.stop("Chapter source scalar limit exceeded"); return; }
         if (!frame.body || frame.hidden) {
             frame.source_offset += static_cast<std::uint32_t>(scalars.size());
             return;
         }
+        source_count += static_cast<std::uint32_t>(scalars.size());
+        if (source_count > kMaxText * 2) { xml.stop("Chapter source scalar limit exceeded"); return; }
         if (new_node || frame.source_node == std::numeric_limits<std::size_t>::max()) {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
             const ChapterCallbackTiming::Scope anchor_timing{callback_timing, ChapterCallbackTiming::Phase::Anchors};
@@ -1867,7 +1896,7 @@ struct EpubDocument::Impl {
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
         const auto started = ZipTiming::Clock::now();
 #endif
-        const bool positioned = offset <= kMaxBook && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0;
+        const bool positioned = offset <= kMaxEpubBytes && std::fseek(self->file, static_cast<long>(offset), SEEK_SET) == 0;
         const auto count = positioned ? std::fread(buffer, 1, size, self->file) : 0;
         if (!positioned || count != size) self->zip_read_failed = true;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
@@ -2100,7 +2129,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
         if (!next->file) return fail(error, "无法打开 TXT 文件");
         if (std::fseek(next->file, 0, SEEK_END) != 0) return fail(error, "无法读取 TXT 文件");
         const auto length = std::ftell(next->file);
-        if (length <= 0 || static_cast<std::uint64_t>(length) > 64ULL * 1024 * 1024)
+        if (length <= 0 || static_cast<std::uint64_t>(length) > kMaxTxtBytes)
             return fail(error, "TXT 文件为空或超过 64 MiB");
         next->txt = parsed->txt = true;
         next->txt_bytes = static_cast<std::uint32_t>(length);
@@ -2319,7 +2348,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
     if (std::fseek(next->file, 0, SEEK_END) != 0) return fail(error, "Cannot seek EPUB", ContentFailureKind::IoError);
     const auto length = std::ftell(next->file);
     if (length < 0) return fail(error, "Cannot seek EPUB", ContentFailureKind::IoError);
-    if (length < 22 || static_cast<std::uint64_t>(length) > kMaxBook) return fail(error, "EPUB file size is invalid or exceeds 256 MiB");
+    if (length < 22 || static_cast<std::uint64_t>(length) > kMaxEpubBytes) return fail(error, "EPUB file size is invalid or exceeds 256 MiB");
     std::vector<unsigned char> tail(static_cast<std::size_t>(std::min<long>(length, 65557)));
     if (Impl::read(next.get(), length - tail.size(), tail.data(), tail.size()) != tail.size()) return fail(error, "Cannot read ZIP directory", ContentFailureKind::IoError);
     bool directory_ok = false;
@@ -2924,7 +2953,6 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
         auto stream = std::make_unique<ChapterStream>(index, resource, detail, book().toc);
         stream->author = std::move(author);
         stream->parser.author = stream->author.get();
-        stream->parser.check_empty_body_markup = original;
         if (index < html_repair_offsets.size() && html_repair_offsets[index] != kNoHtmlRepair) {
             stream->parser.xml.html_fallback = true;
             stream->parser.xml.html_prefix_bytes = html_repair_offsets[index];
@@ -2986,9 +3014,7 @@ bool EpubDocument::Impl::read_chapter_stream(std::size_t index, Chapter& chapter
         if (stream.input_finished) {
             parser.finish_block();
             if (!parser.xml.error.empty()) return abort(parser.xml.error);
-            const bool empty_body = parser.part == 0 && parser.chapter.text.empty();
-            if (!parser.seen_body || (empty_body && (detail != ChapterLoad::OriginalLayout || parser.unsupported_body_markup)))
-                return abort("Chapter contains no supported body content");
+            if (const auto* problem = parser.body_error(detail)) return abort(problem);
             if (!parser.selected()) return abort(kPartUnavailable + parser.chapter.resource);
             parser.capture(true);
             break;
@@ -3041,7 +3067,7 @@ bool EpubDocument::load_chapter(std::size_t index, Chapter& chapter, std::string
     if (sequential && (detail == ChapterLoad::Original || detail == ChapterLoad::OriginalLayout) &&
         part != kLastChapterPart && !impl_->txt) {
         if (impl_->read_chapter_stream(index, chapter, error, detail, stop, part)) return true;
-        if (error == kChapterCancelled || error.rfind(kPartUnavailable, 0) == 0) return false;
+        if (error == kChapterCancelled || error == kEmptyChapter || error.rfind(kPartUnavailable, 0) == 0) return false;
     }
     if (sequential && detail == ChapterLoad::Reading && part != kLastChapterPart && !impl_->txt) {
         if (impl_->chapter_stream && (impl_->chapter_stream->index != index ||
@@ -3052,7 +3078,7 @@ bool EpubDocument::load_chapter(std::size_t index, Chapter& chapter, std::string
             if (chapter.part == part) return true;
             if (chapter.last_part) break;
         }
-        if (error == kChapterCancelled) return false;
+        if (error == kChapterCancelled || error == kEmptyChapter) return false;
         release(chapter); error.clear();
     }
     reset_chapter_stream();
@@ -3297,7 +3323,6 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
         ChapterParser parser(chapter, spine[index].resource, toc);
         if (author) author->begin_chapter(stop);
         parser.author = author.get();
-        parser.check_empty_body_markup = original || detail == ChapterLoad::Layout;
         if (index < html_repair_offsets.size() && html_repair_offsets[index] != kNoHtmlRepair) {
             parser.xml.html_fallback = true;
             parser.xml.html_prefix_bytes = html_repair_offsets[index];
@@ -3340,11 +3365,9 @@ bool EpubDocument::Impl::load(std::size_t index, Chapter& chapter, std::string& 
                 pico_page::release(chapter);
                 return fail(error, parser.xml.error);
             }
-            const bool empty_body = parser.part == 0 && !parser.captured && parser.chapter.text.empty();
-            const bool pagination = detail == ChapterLoad::Layout || detail == ChapterLoad::OriginalLayout;
-            if (!parser.seen_body || (empty_body && (!pagination || parser.unsupported_body_markup))) {
+            if (const auto* problem = parser.body_error(detail)) {
                 pico_page::release(chapter);
-                return fail(error, "Chapter contains no supported body content");
+                return fail(error, problem);
             }
             parser.visit_part(true);
             if (!parser.captured && (wanted == kLastChapterPart || parser.selected(true))) parser.capture(true);

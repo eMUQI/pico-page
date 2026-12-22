@@ -21,7 +21,7 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
         case CardIssue::NoFilesystem:
             return {tr("无法识别 TF 卡"), tr("卡上没有可识别的文件系统。"), {tr("在电脑上检查这张卡"), tr("插回设备后重启")}, PowerMenu, tr("关机 / 重启")};
         case CardIssue::Unreadable:
-            return {tr("TF 卡无法读取"), tr("挂载 TF 卡时出错。"), {tr("取出 TF 卡，重新插好"), tr("重启设备"), tr("仍然无法读取时，在电脑上检查这张卡")},
+            return {tr("TF 卡无法读取"), tr("重启后设备才能重新读取 TF 卡。"), {tr("取出 TF 卡，重新插好"), tr("重启设备"), tr("仍然无法读取时，在电脑上检查这张卡")},
                     PowerMenu, tr("关机 / 重启")};
         case CardIssue::Removed: break;
         }
@@ -464,6 +464,12 @@ void ReaderApp::Impl::schedule_library_details() {
     request.return_cached_library_covers_first = cover_attempts == 0;
 }
 
+void ReaderApp::Impl::set_detail_position(const EpubDocument& source, std::optional<std::size_t> entry) {
+    if (entry && *entry < source.toc().size()) detail_position = source.toc()[*entry].label;
+    else if (source.txt_part_for_anchor(detail_progress.record->anchor)) detail_position = tr("正文");
+    if (detail_position.empty()) detail_position = tr("已保存阅读位置");
+}
+
 void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
     if (!keep_message) message.clear();
     ++detail_generation;
@@ -482,15 +488,10 @@ void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
         detail_size = st.st_size;
         EpubDocument inspected;
         if (inspected.open(root + "/" + path, detail_error)) {
-            const auto *source = &inspected;
-            detail_metadata = source->metadata();
+            detail_metadata = inspected.metadata();
             detail_progress = store.load_progress(path, detail_metadata.book_id, revision_for(path, detail_metadata));
-            if (detail_progress.record) {
-                const auto &anchor = detail_progress.record->anchor;
-                for (const auto &item : source->toc())
-                    if (item.resource == anchor.resource) { detail_position = item.label; break; }
-                if (detail_position.empty()) detail_position = tr("已保存阅读位置");
-            }
+            if (detail_progress.record)
+                set_detail_position(inspected, chapter_jump::saved_entry(inspected, detail_progress.record->anchor));
         }
     }
     draw_details();
@@ -558,9 +559,8 @@ void ReaderApp::Impl::draw_details() {
     footer_bar(notice());
 }
 
-void ReaderApp::Impl::manage_book() {
-    if (!bookmark_io_ready()) return;
-    if (detail_path == book_path) {
+void ReaderApp::Impl::begin_management(ContentJob::Kind kind) {
+    if (kind == ContentJob::Kind::ManageBook && detail_path == book_path) {
         cancel_sync();
         session.open("", "", writer);
         document.close(); book_path.clear(); release_author_fonts(); release(chapter); page = {};
@@ -568,11 +568,33 @@ void ReaderApp::Impl::manage_book() {
         sync_return = confirmed_sync_return = false;
         last_recorded.clear();
     }
-    abandon_content(); foreground_job.reset(); stop_covers(); clear_prefetch();
-    stop_counting_job();
+    abandon_content();
+    if (counting_job) counting_job->cancel();
+    counting_session.reset(); clear_prefetch();
     identities.clear();
     font_identity.clear(); font_scan.reset(); effective_font.clear();
-    const auto result = store.manage_book(management_snapshot, delete_original, detail_metadata.book_id, revision_for(detail_path, detail_metadata));
+    ContentJob::Request request;
+    request.kind = kind;
+    request.generation = foreground_generation;
+    request.root = root; request.relative_path = detail_path;
+    request.identity.book_id = detail_metadata.book_id;
+    request.content_revision = revision_for(detail_path, detail_metadata);
+    request.management = std::move(management);
+    pending_content = std::move(request);
+    loading(tr("正在校验"));
+}
+
+void ReaderApp::Impl::finish_management(const ContentJob::Request& request) {
+    const auto result = request.management->status;
+    if (request.kind == ContentJob::Kind::PrepareManagement) {
+        if (result != StoreStatus::Ok) {
+            error(result == StoreStatus::ExternalChange ? tr("原书已变化，请重新打开详情。") :
+                  tr("无法读取文件状态，请检查 TF 卡后重新打开详情。"));
+            return;
+        }
+        management = request.management;
+        draw_management(); overlay(); return;
+    }
     if (result != StoreStatus::Ok) {
         error(result == StoreStatus::ExternalChange ? tr("文件已被外部修改，操作未执行。请重新打开书籍详情。") :
               tr("操作未完成，请检查 TF 卡并重新打开详情核实文件状态。"));
@@ -581,16 +603,13 @@ void ReaderApp::Impl::manage_book() {
     if (acknowledged_record && acknowledged_record->book_id == detail_metadata.book_id) acknowledged_record.reset();
     if (unconfirmed_upload && unconfirmed_upload->record.book_id == detail_metadata.book_id) unconfirmed_upload.reset();
     covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return cover.path == detail_path; }), covers.end());
-    if (delete_original) {
+    if (request.management->delete_original) {
         if (last_book == detail_path) last_book.clear();
         message = tr("原书已删除，阅读记录保留");
         scan_library(); draw_library();
     } else {
         store.save_cache(FileStore::position_cache_name(detail_path), "");
-        if (last_book == detail_path) library_resume_position.reset();
-        for (auto& entry : library_listing.entries) {
-            if (entry.path == detail_path) { entry.described = false; entry.status.clear(); break; }
-        }
+        clear_library_labels(detail_path);
         message = tr("本地进度已清除，云端记录未修改");
         inspect_book(detail_path, true);
     }

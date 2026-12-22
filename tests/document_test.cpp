@@ -661,11 +661,32 @@ int main(int argc, char** argv) {
             assert(pagination.chapter_index_for(resource, index));
             return index;
         };
+        EpubDocument background;
+        assert(background.open(fixture_dir + "background-upper.epub", error));
         const auto empty = spine_for("EPUB/blank.xhtml");
         const auto hidden = spine_for("EPUB/hidden.xhtml");
         Chapter counted;
-        assert(!pagination.load_chapter(empty, counted, error, ChapterLoad::Reading));
-        assert(!pagination.load_chapter(empty, counted, error, ChapterLoad::Original));
+        for (const auto detail : {ChapterLoad::Reading, ChapterLoad::Original}) {
+            for (const bool sequential : {false, true}) {
+                for (const auto index : {empty, spine_for("EPUB/breaks.xhtml")}) {
+                    assert(!pagination.load_chapter(index, counted, error, detail, 0, {}, {}, sequential));
+                    assert(error == kEmptyChapter);
+                }
+                for (const auto* name : {"EPUB/script.xhtml", "EPUB/style.xhtml"}) {
+                    assert(pagination.load_chapter(spine_for(name), counted, error, detail, 0, {}, {}, sequential));
+                    assert(counted.text == U"正文" && counted.runs.size() == 1);
+                }
+                for (const auto* name : {"EPUB/unsupported.xhtml", "EPUB/invalid.xhtml",
+                                         "EPUB/unresolved.xhtml", "EPUB/styled.xhtml"}) {
+                    assert(!pagination.load_chapter(spine_for(name), counted, error, detail, 0, {}, {}, sequential));
+                    assert(!error.empty() && error != kEmptyChapter);
+                }
+                assert(pagination.load_chapter(spine_for("EPUB/image.xhtml"), counted, error, detail, 0, {}, {}, sequential));
+                assert(!counted.text.empty() && counted.images.size() == 1);
+                assert(background.load_chapter(0, counted, error, detail, 0, {}, {}, sequential));
+                assert(counted.images.size() == 1 && counted.images.front().resource == "EPUB/cover.png");
+            }
+        }
         assert(pagination.load_chapter(empty, counted, error, ChapterLoad::Layout));
         assert(counted.text.empty() && counted.runs.empty() && counted.last_part);
         assert(pagination.load_chapter(hidden, counted, error, ChapterLoad::Layout) && !counted.runs.empty());

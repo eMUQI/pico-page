@@ -23,6 +23,11 @@
 #endif
 
 namespace pico_page {
+enum class ChapterNavigation { Exact, Open, Turn };
+bool load_reading_content(const FileStore& store, EpubDocument& document, std::size_t& index, Chapter& chapter,
+                          std::string& error, ChapterLoad detail, std::uint32_t part, ChapterNavigation navigation,
+                          const std::function<bool()>& stop = {}, ContentCacheEntry* cache = nullptr,
+                          bool cache_checked = false, bool sequential = false);
 bool safe_existing(const std::string& root, const std::string& relative, struct stat* info = nullptr);
 unsigned long long path_hash(const std::string& relative);
 struct CoverEntry {
@@ -120,6 +125,20 @@ struct DictionaryItem {
     dictionary::Result status;
 };
 
+struct BookManagementWork {
+    BookSnapshot snapshot;
+    StoreStatus status = StoreStatus::IoError;
+    bool delete_original = false;
+
+    enum class Phase { Checking, Cancelled, Committing };
+    bool leave_checking(Phase next) {
+        auto expected = Phase::Checking;
+        return phase.compare_exchange_strong(expected, next);
+    }
+private:
+    std::atomic<Phase> phase{Phase::Checking};
+};
+
 struct LibraryScanWork {
     ReaderSettings settings;
     app_detail::LibraryListing listing;
@@ -130,7 +149,7 @@ struct LibraryScanWork {
 
 class ContentJob {
 public:
-    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan };
+    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan, PrepareManagement, ManageBook };
     static bool dictionary_kind(Kind kind) {
         return kind == Kind::DictionaryList || kind == Kind::DictionaryPrepare ||
                kind == Kind::DictionaryLookup || kind == Kind::DictionaryRead || kind == Kind::DictionaryPage;
@@ -147,11 +166,13 @@ public:
         std::string sleep_image;
         std::shared_ptr<StatisticsWork> statistics;
         std::shared_ptr<LibraryScanWork> library_scan;
+        std::shared_ptr<BookManagementWork> management;
         bool sleep_overlay = false;
         std::shared_ptr<graphics::Canvas> lock_background;
         std::string lock_screen_shown;
         Kind kind = Kind::Pagination;
         Target target = Target::Start;
+        ChapterNavigation navigation = ChapterNavigation::Exact;
         PageTurnOrigin page_turn_origin = PageTurnOrigin::Middle;
         Anchor anchor;
         std::string fragment, xpointer;
@@ -216,6 +237,7 @@ public:
         bool pagination_style_unavailable = false;
         StorageUsage storage;
         StoreStatus cache_status = StoreStatus::IoError;
+        bool update_cache_removed = false;
         std::vector<std::uint32_t> starts;
         std::size_t offset = 0;
         bool part_done = false, last_part = false;
@@ -255,6 +277,7 @@ public:
         std::size_t chapter_index = 0;
         ConfigResult configuration;
         ProgressResult progress;
+        std::optional<std::size_t> detail_toc_entry;
         StoreStatus bookmark_status = StoreStatus::IoError;
         BookmarkList bookmarks;
         bool last_book_saved = false;

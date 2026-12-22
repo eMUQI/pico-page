@@ -4,6 +4,42 @@ namespace pico_page::app_test {
 
 namespace {
 
+static void empty_chapter_test(const fs::path& root, const fs::path& fixtures, bool async, bool original) {
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "linear-empty.epub", root / "Books/book.epub");
+    if (!original) use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "empty-test", true, async);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/book.epub"); driver.present();
+    assert(app.saved_record());
+    const auto start = *app.saved_record();
+    assert(start.anchor.resource == "EPUB/chapter1.xhtml");
+    driver.key(Input::K1); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() == start);
+    driver.tap(342, 500); driver.present();
+    driver.tap(68, 1140); driver.present();
+    driver.tap(300, 550); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.saved_record());
+    const auto first = *app.saved_record();
+    assert(first.anchor.node == "/html[1]/body[1]/p[2]/text()[1]");
+    driver.frame_observer = [&](const Frame&) { assert(app.saved_record() == first); };
+    driver.key(Input::K3); driver.present();
+    driver.frame_observer = {};
+    assert(app.view() == View::Reading && app.saved_record());
+    const auto second = *app.saved_record();
+    assert(second.anchor.resource == "EPUB/chapter2.xhtml");
+    driver.key(Input::K3); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() == second);
+    driver.key(Input::K1); driver.present();
+    assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == first.anchor);
+
+    fs::copy_file(fixtures / "all-empty.epub", root / "Books/empty.epub");
+    app.open_book("Books/empty.epub");
+    driver.present(); driver.complete_content();
+    assert(app.view() == View::Error && !fs::exists(root / "Books/empty.epub.picopage/progress.json"));
+}
+
 static void network_setup_test(const fs::path& root, const fs::path& fixtures, bool async) {
     fs::create_directories(root / "Books");
     fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
@@ -157,10 +193,11 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     auto check = app.take_network_request();
     assert(check && check->request.method == "GET" && check->request.url == std::string(provision::default_endpoint) + "/users/auth");
     assert(check->targets.automatic && check->targets.networks.size() == 1 && check->targets.networks[0].ssid == "Office-2.4");
-    bool keyed = false;
-    for (const auto& header : check->request.headers)
-        keyed |= header.first == "x-auth-key" && header.second == "5ebe2294ecd0e0f08eab7690d2a6ee69";
-    assert(keyed && !fs::exists(account_file));
+    const auto has_header = [&](const std::string& name, const std::string& value) {
+        const auto& headers = check->request.headers;
+        return std::find(headers.begin(), headers.end(), std::make_pair(name, value)) != headers.end();
+    };
+    assert(has_header("x-auth-key", "5ebe2294ecd0e0f08eab7690d2a6ee69") && !fs::exists(account_file));
     app.complete_network(check->id, 401, "{}", ""); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file) && !network::live(check->session));
     driver.tap(300, 620); driver.present();
@@ -175,10 +212,53 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
            account.username == "reader" && account.userkey == "5ebe2294ecd0e0f08eab7690d2a6ee69" &&
            account.device_id == "setup-test");
     const auto account_bytes = read(account_file);
+    const auto append_slashes = [&] {
+        driver.tap(300, 210); driver.present();
+        driver.tap(379, 1160); driver.tap(379, 1160);
+        app.poll_background(); driver.present();
+        driver.tap(579, 1160); driver.present();
+    };
+    append_slashes();
     driver.tap(300, 620); driver.present();
     check = app.take_network_request(); assert(check);
     app.complete_network(check->id, 200, "{}", ""); driver.present();
     assert(read(account_file) == account_bytes);
+
+    constexpr int endpoint_y = 210, username_y = 310;
+    for (const int field_y : {endpoint_y, username_y}) {
+        const auto require_password_after_change = [&] {
+            driver.tap(300, field_y); driver.present();
+            type("x");
+            driver.tap(579, 1160); driver.present();
+            assert(app.view() == View::SyncSettings);
+            driver.tap(300, 620);
+            if (app.pending_frame()) driver.present();
+            assert(!app.take_network_request());
+            assert(read(account_file) == account_bytes);
+        };
+        require_password_after_change();
+        driver.tap(300, 410); driver.present();
+        type("newpassword");
+        driver.tap(579, 1160); driver.present();
+        append_slashes();
+        driver.tap(300, 620); driver.present();
+        check = app.take_network_request();
+        const auto endpoint = account.endpoint + (field_y == endpoint_y ? "x" : "");
+        assert(check && check->request.url == endpoint + "/users/auth");
+        assert(has_header("x-auth-user", field_y == username_y ? "readerx" : "reader"));
+        assert(has_header("x-auth-key", "5e9d11a14ad1c8dd77e98ef9b53fd1ba"));
+        driver.tap(300, 1040); driver.present();
+        assert(check->cancelled->load() && app.view() == View::NetworkClosing);
+        app.complete_network(check->id, 200, "{}", ""); driver.present();
+        assert(app.view() == View::SyncSettings && read(account_file) == account_bytes);
+        driver.tap(300, 620); driver.present();
+        check = app.take_network_request(); assert(check);
+        app.complete_network(check->id, 401, "", ""); driver.present();
+        assert(read(account_file) == account_bytes);
+        require_password_after_change();
+        driver.tap(60, 50); driver.present();
+        driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
+    }
 
     opened(app, "Books/book.epub"); driver.present();
     const auto reading = *app.saved_record();
@@ -204,6 +284,9 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.tap(60, 50); driver.present(); driver.tap(300, 490); driver.present();
     driver.tap(300, 230); driver.present(); driver.tap(300, 420); driver.present();
     driver.refresh();
+    const auto saved_networks = read(network_file);
+    driver.drag(358, 1120, {320, 1120, 358, 1120});
+    assert(!app.pending_frame() && read(network_file) == saved_networks);
     driver.tap(500, 1120); driver.present();
     assert(provision::load_networks(root.string(), saved, error) && saved.empty());
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
@@ -212,6 +295,8 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(app.view() == View::Settings);
     driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
     driver.tap(300, 740); driver.present(); assert(fs::exists(account_file));
+    driver.drag(358, 1120, {320, 1120, 358, 1120});
+    assert(!app.pending_frame() && read(account_file) == account_bytes);
     driver.tap(500, 1120); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file));
 
@@ -674,6 +759,46 @@ static void library_recent_ranking_test(const fs::path& card) {
     fs::rename(card / "moved", card / "Shelf/A");
     auto recovered = app_detail::scan_library_directory(store, card.string(), options, "Shelf/A", "");
     assert(recovered.recent && !recovered.history_error && recovered.entries[0].opened_at == 99);
+}
+
+static void library_saved_heading_test(const fs::path& root, const fs::path& fixtures, bool async,
+                                       const std::string& fixture, const std::string& title) {
+    const auto path = "Books/" + fixture;
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / fixture, root / path);
+    {
+        ReaderApp app(root.string(), "heading", true, async);
+        Driver driver{app};
+        assert(app.initialize()); driver.present();
+        opened(app, path); driver.present();
+        open_contents(driver);
+        driver.tap(200, 660); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record());
+        driver.tap(342, 500); driver.present();
+        driver.tap(60, 50); driver.present(); driver.complete_content();
+        assert(app.view() == View::Library);
+    }
+    FileStore store(root.string());
+    assert(store.recalled_position(path, i18n::Language::SimplifiedChinese).first == title);
+    assert(store.clear_cache() == StoreStatus::Ok);
+    ReaderApp app(root.string(), "heading", true, async);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    driver.hold(200, 250); driver.present(); driver.complete_content();
+    assert(app.view() == View::BookDetails);
+    graphics::Canvas expected;
+    graphics::Font font;
+    assert(font.open_fallback() && font.set_pixel_size(24));
+    int above = 0, rows = 0;
+    assert(font.ink_rows(U'中', above, rows));
+    int x = 186;
+    for (const auto scalar : graphics::decode_utf8(title)) {
+        font.draw(expected, scalar, x, 430 + above - rows / 2, 1);
+        x += font.advance(scalar);
+    }
+    for (int y = 408; y < 452; ++y)
+        for (int column = 186; column < 648; ++column)
+            assert(app.canvas().pixel(column, y) == expected.pixel(column, y));
 }
 
 static void library_navigation_cover_cache_test(const fs::path& root, const fs::path& fixtures) {
@@ -1361,10 +1486,35 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             driver.hold(300, 220); driver.present(); driver.complete_content();
             assert(app.view() == View::BookDetails);
             if (scenario == "management") {
-                driver.tap(342, 918); driver.present(); assert(app.view() == View::BookManagement);
+                driver.tap(342, 1010); driver.present();
+                assert(app.view() == View::Loading);
+                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookDetails);
+                driver.tap(342, 1010); driver.present(); driver.complete_content();
+                assert(app.view() == View::BookManagement);
+                ContentJob::delay_starts_for_test(ContentJob::Kind::ManageBook, std::chrono::seconds(1));
+                driver.tap(500, 1120); driver.present(); app.poll_background();
+                assert(app.view() == View::Loading);
+                driver.refresh();
+                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                ContentJob::delay_starts_for_test(ContentJob::Kind::ManageBook, std::chrono::milliseconds(0));
+                assert(app.view() == View::BookDetails && app.saved_record() == saved);
+                for (int i = 0; i < 10; ++i)
+                    assert(fs::exists(root / ("Books/Sub/a" + std::to_string(i) + ".epub")));
+                driver.tap(342, 918);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                unsigned spins = 0;
+                while (!app.pending_frame()) {
+                    app.poll_background();
+                    assert(std::chrono::steady_clock::now() < deadline);
+                    poll_pause(spins);
+                }
+                driver.present(); driver.complete_content();
+                assert(app.view() == View::BookManagement);
                 for (int i = 0; i < 10; ++i)
                     write(root / ("Books/Sub/a" + std::to_string(i) + ".epub"), "changed");
-                driver.tap(500, 1120);
+                driver.tap(500, 1120); driver.present();
+                driver.complete_content();
                 assert(app.view() == View::Error);
             }
         }
@@ -1413,7 +1563,8 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             return;
         } else if (scenario.rfind("card-", 0) == 0) app.card_unavailable(CardIssue::Removed);
         else if (scenario != "management") app.show_error("测试错误。请返回。");
-        driver.present(); assert(app.view() == View::Error); driver.refresh();
+        if (scenario != "management") driver.present();
+        assert(app.view() == View::Error); driver.refresh();
         driver.close();
     }
     driver.present(); driver.complete_content();
@@ -1909,6 +2060,22 @@ void run_effects_and_library_roots(const Context& ctx) {
 void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
+    if (filter.empty()) {
+        EpubDocument linear;
+        Chapter chapter;
+        std::string error;
+        assert(linear.open((fixtures / "linear-empty.epub").string(), error));
+        assert(linear.load_chapter(0, chapter, error, ChapterLoad::OriginalLayout));
+        assert(chapter.runs.empty() && prepare_counted_chapter_cache(linear, 0, chapter, {}).bytes.empty());
+        std::size_t index = 2;
+        assert(!load_reading_content(FileStore(card.string()), linear, index, chapter, error, ChapterLoad::Reading,
+                                     0, ChapterNavigation::Turn, [&] { return index == 3; }));
+        assert(error == kChapterCancelled && chapter.text.empty());
+        for (bool async : {false, true})
+            for (bool original : {false, true})
+                empty_chapter_test(card / (std::string("Empty") + (async ? "Async" : "Sync") +
+                                            (original ? "Original" : "Unified")), fixtures, async, original);
+    }
     const bool card_removal_only = filter == "card-removal-during-refresh";
     if (filter.empty() || card_removal_only) card_removal_during_refresh_test(card / "CardRemoval", fixtures);
     if (card_removal_only) return;
@@ -1975,6 +2142,12 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
 #endif
     library_recent_ranking_test(card / "LibraryRecentRanking");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
+    for (bool async : {false, true}) {
+        library_saved_heading_test(card / (async ? "TxtDetailsAsync" : "TxtDetailsSync"), fixtures, async,
+                                   "toc-utf-8.txt", "第一章 边界😀");
+        library_saved_heading_test(card / (async ? "EpubDetailsAsync" : "EpubDetailsSync"), fixtures, async,
+                                   "multi-part.epub", "后段");
+    }
     library_navigation_cover_cache_test(card / "LibraryNavigationCoverCache", fixtures);
     for (bool async : {false, true})
         for (bool grid : {false, true})

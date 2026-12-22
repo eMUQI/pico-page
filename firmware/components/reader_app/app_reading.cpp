@@ -103,7 +103,7 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
         std::size_t first = 0;
         while (first + 1 < document.spine().size() && !document.spine()[first].linear)
             ++first;
-        if (!load_chapter(first))
+        if (!load_chapter(first, 0, ChapterNavigation::Open))
             return false;
     }
     return show_page(offset);
@@ -666,7 +666,7 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
                 ++next;
             if (next < document.spine().size()) expire_sync_return();
             if (async_content && next < document.spine().size()) { begin_chapter(next, 0, ContentJob::Target::Start, 0, origin); return; }
-            if (next < document.spine().size() && load_chapter(next))
+            if (next < document.spine().size() && load_chapter(next, 0, ChapterNavigation::Turn))
                 show_page(0, false, origin);
         } else {
             message = tr("已到全书末尾");
@@ -695,11 +695,11 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
             if (async_content) { begin_chapter(previous_chapter, kLastChapterPart, ContentJob::Target::End, 0, origin); return; }
             if (document.spine()[previous_chapter].bytes > announced_bytes) {
                 defer(tr("正在排版…"), [this, previous_chapter, origin] {
-                    if (load_chapter(previous_chapter, kLastChapterPart)) show_page_before(chapter.text.size(), origin);
+                    if (load_chapter(previous_chapter, kLastChapterPart, ChapterNavigation::Turn)) show_page_before(chapter.text.size(), origin);
                 });
                 return;
             }
-            if (!load_chapter(previous_chapter, kLastChapterPart))
+            if (!load_chapter(previous_chapter, kLastChapterPart, ChapterNavigation::Turn))
                 return;
             turn_back_to(chapter.text.size(), origin);
         } else {

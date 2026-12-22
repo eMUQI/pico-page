@@ -1,7 +1,9 @@
 #include "content_job.h"
+#include "chapter_jump.h"
 #include "content_cache.h"
 #include "pico_page/sync.h"
 #include "pico_page/stage_timer.h"
+#include "pico_page/update.h"
 #include <sys/stat.h>
 #include <chrono>
 #include "pico_page/store.h"
@@ -581,6 +583,7 @@ diagnostics::Outcome ContentJob::measurement_outcome() const {
     if (!result.error.empty() || !result.failed_images.empty() ||
         (request.kind == Kind::SaveProgress && result.progress.status != StoreStatus::Ok) ||
         (request.kind == Kind::SaveBookmarks && result.bookmark_status != StoreStatus::Ok) ||
+        (request.management && request.management->status != StoreStatus::Ok) ||
         (request.statistics && request.statistics->status != StoreStatus::Ok) ||
         (request.kind == Kind::ClearCache && result.cache_status != StoreStatus::Ok)) return Outcome::Failure;
     if (request.kind == Kind::LibraryCovers && result.failure_kind == ContentFailureKind::NoCover) return Outcome::NoCover;
@@ -636,6 +639,25 @@ void ContentJob::run() {
     } finish{*this, borrowed_epub};
     result.offset = request.offset;
     const auto stop = [this] { return checkpoint(); };
+    if (request.kind == Kind::PrepareManagement) {
+        auto& work = *request.management;
+        Sha256Digest identity;
+        work.status = FileStore(request.root).book_snapshot(request.relative_path, work.snapshot, stop,
+            [&](std::string_view block) { return identity.update(block); });
+        if (work.status != StoreStatus::Ok) return;
+        const auto digest = identity.finish();
+        if (digest.empty()) work.status = StoreStatus::IoError;
+        else if ((!work.delete_original || !request.identity.book_id.empty()) && digest != request.identity.book_id)
+            work.status = StoreStatus::ExternalChange;
+        return;
+    }
+    if (request.kind == Kind::ManageBook) {
+        auto& work = *request.management;
+        work.status = FileStore(request.root).manage_book(work.snapshot, work.delete_original,
+            request.identity.book_id, request.content_revision, stop,
+            [&] { return work.leave_checking(BookManagementWork::Phase::Committing); });
+        return;
+    }
     if (request.kind == Kind::LibraryScan) {
         auto& work = *request.library_scan;
         FileStore store(request.root);
@@ -656,7 +678,9 @@ void ContentJob::run() {
         FileStore store(request.root);
         if (request.kind == Kind::ClearCache) {
             const StageTimer timer{"cache_clear"};
-            result.cache_status = store.clear_cache(stop);
+            CacheRemoval tracked{update::state_cache};
+            result.cache_status = store.clear_cache(stop, &tracked);
+            result.update_cache_removed = tracked.removed;
         }
         if (!stop()) {
             const StageTimer timer{"storage_scan"};
@@ -1535,6 +1559,28 @@ void ContentJob::prepare_cover() {
         result.cache_finished = store.save_cache(request.cache_name, request.cache_header + cover_failure_payload(identity, result.failure_kind)) == StoreStatus::Ok;
     if (!stop() && request.kind == Kind::SleepCover) result.error = std::move(error);
 }
+
+bool load_reading_content(const FileStore& store, EpubDocument& document, std::size_t& index, Chapter& chapter,
+                          std::string& error, ChapterLoad detail, std::uint32_t part, ChapterNavigation navigation,
+                          const std::function<bool()>& stop, ContentCacheEntry* cache, bool cache_checked, bool sequential) {
+    const auto& spine = document.spine();
+    while (!load_content(store, document, index, chapter, error, detail, part, stop, cache, cache_checked, sequential)) {
+        if (error != kEmptyChapter || navigation == ChapterNavigation::Exact) return false;
+        do {
+            if (stop && stop()) { error = kChapterCancelled; return false; }
+            if (part == kLastChapterPart) {
+                if (!index) return false;
+                --index;
+            } else {
+                if (index + 1 >= spine.size()) return false;
+                ++index;
+            }
+        } while (!spine[index].linear);
+        cache_checked = false;
+    }
+    return true;
+}
+
 void ContentJob::open_book() {
     const StageTimer timer{"book_open_worker", 0};
     const auto stop = [this] { return cancelled_.load(std::memory_order_relaxed); };
@@ -1575,7 +1621,9 @@ void ContentJob::open_book() {
         result.error = "Reading progress cannot be read; original record preserved"; return;
     }
     if (inspect) {
-        if (!document.txt_index()) prepare_cover();
+        if (result.progress.record)
+            result.detail_toc_entry = chapter_jump::saved_entry(document, result.progress.record->anchor, stop);
+        if (!stop() && !document.txt_index()) prepare_cover();
     } else if (result.progress.record) {
         const auto& anchor = result.progress.record->anchor;
         std::uint32_t offset = 0;
@@ -1590,7 +1638,8 @@ void ContentJob::open_book() {
         drop_parked_stream();
         while (result.chapter_index + 1 < document.spine().size() && !document.spine()[result.chapter_index].linear)
             ++result.chapter_index;
-        if (!load_content(store, document, result.chapter_index, result.chapter, result.error, detail, 0, stop, &result.content_cache, false, !!request.chapter_session)) return;
+        if (!load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+                                  0, ChapterNavigation::Open, stop, &result.content_cache, false, !!request.chapter_session)) return;
     }
     if (!inspect)
         result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
@@ -1700,14 +1749,15 @@ void ContentJob::load_chapter() {
         result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
         return;
     }
-    if (!cached && !load_content(store, document, request.chapter, result.chapter, result.error, detail,
-        request.part, stop, &result.content_cache, request.chapter < document.spine().size() &&
+    if (!cached && !load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+        request.part, request.navigation, stop, &result.content_cache, request.chapter < document.spine().size() &&
         request.chapter_resource == document.spine()[request.chapter].resource,
         request.chapter_session && request.target == Target::Start)) return;
     result.author_fonts = prepare_embedded_fonts(store, document, result.chapter, result.author_fonts_stable, stop);
     if (stop()) return;
     if (request.target == Target::Start) return;
-    if (result.author_fonts_stable && request.known_start && *request.known_start < result.chapter.text.size() &&
+    if (result.chapter_index == request.chapter && result.author_fonts_stable && request.known_start &&
+        *request.known_start < result.chapter.text.size() &&
         (!request.known_end || *request.known_end == result.chapter.text.size())) { result.offset = *request.known_start; return; }
     graphics::Font font;
     if (!(request.font.empty() ? font.open_fallback() : font.open(request.font))) { result.error = font.error(); return; }

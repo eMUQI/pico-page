@@ -137,7 +137,7 @@ void ReaderApp::Impl::back() {
     if (view == View::LockScreens || view == View::LockScreenPreview) { draw_power(); overlay(); return; }
     if (view == View::PowerMenu) { close_power_menu(); return; }
     if (view == View::Portal) return;
-    if (view == View::BookManagement) { draw_details(); overlay(); return; }
+    if (view == View::BookManagement) { management.reset(); draw_details(); overlay(); return; }
     if (usb_prepared) {
         if (usb_confirm) { usb_confirm = false; draw_usb(); overlay(); }
         return;
@@ -778,18 +778,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         return;
     }
     case PowerMenu:
-        if (!display.busy() && !active_network && !update_waiting() && !content_loading && !foreground_job && !usb_prepared && view != View::Portal) {
-            if (counting_job && (counting_job->request.kind == ContentJob::Kind::SleepCover || counting_job->request.kind == ContentJob::Kind::LockScreen)) {
-                counting_job->cancel();
-                power_menu_wait = view;
-                return;
-            }
-            drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
-            power_return_canvas = canvas; power_return_hits = hits; power_return_view = view;
-            power_return_message = message; power_selected = PowerAction::None; power_save_failed = false;
-            draw_power_menu(); overlay();
-        }
-        return;
+        request_power_menu(); return;
     case PowerShutdown:
     case PowerRestart:
         if (view == View::PowerMenu && !power_save_failed) {
@@ -935,11 +924,13 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         break;
     case DetailReset:
     case DetailDelete:
-        confirm_management(id == DetailDelete);
-        if (view == View::BookManagement) overlay();
+        if (!persist()) { error(message); return; }
+        management = std::make_shared<BookManagementWork>();
+        management->delete_original = id == DetailDelete;
+        begin_management(ContentJob::Kind::PrepareManagement);
         return;
     case ManageConfirm:
-        manage_book();
+        if (bookmark_io_ready()) begin_management(ContentJob::Kind::ManageBook);
         return;
     case DetailOpen:
         if (async_content) { open(detail_path); return; }
@@ -1335,15 +1326,32 @@ void ReaderApp::Impl::input(const AppInput &input) {
     if (!accepted || display.busy() || view == View::Sleeping || view == View::PowerOff)
         return;
     if (view == View::Onboarding) { onboarding_input(input); return; }
+    const auto touched_control = [&]() -> std::optional<int> {
+        for (const auto& hit : hits) {
+            if (!hit.contains(input.x, input.y)) continue;
+            const int id = hit.id;
+            const bool require_inside = view == View::PowerMenu ||
+                (id >= ContentsJumpOpen && id <= ContentsJumpDigit9) ||
+                id == ManageConfirm || id == StatisticsConfirm || id == SyncConfirm ||
+                id == AccountRemoveConfirm || id == WifiForgetConfirm || id == UsbExitConfirm ||
+                id == UpdateStart || id == UpdateConfirm || id == UpdateRetry || id == UpdateRestart ||
+                id == UpdateSkip || id == UpdateDismiss;
+            if (require_inside && input.touch_bounds) {
+                const auto& bounds = *input.touch_bounds;
+                if (!hit.contains(bounds.min_x, bounds.min_y) || !hit.contains(bounds.max_x, bounds.max_y))
+                    return std::nullopt;
+            }
+            return id;
+        }
+        return std::nullopt;
+    };
     if (view == View::Statistics) {
         if (input.queued) return;
         if (!input.touch) {
             if (input.event.input == Input::K2) force_refresh();
             else if (input.event.input == Input::K1 || input.event.input == Input::Previous) statistics_control(Prev);
             else if (input.event.input == Input::K3 || input.event.input == Input::Next) statistics_control(Next);
-        } else for (const auto& hit : hits) {
-            if (hit.contains(input.x, input.y)) { statistics_control(hit.id); break; }
-        }
+        } else if (const auto id = touched_control()) statistics_control(*id);
         return;
     }
     if (view == View::Dictionary || view == View::DictionarySettings) {
@@ -1372,6 +1380,11 @@ void ReaderApp::Impl::input(const AppInput &input) {
                  })))) {
             const auto& request = pending_content ? *pending_content : foreground_job->request;
             const auto kind = request.kind;
+            if (request.management) {
+                if (!request.management->leave_checking(BookManagementWork::Phase::Cancelled)) return;
+                abandon_content();
+                draw_details(); overlay(); return;
+            }
             const bool preview = request.preview;
             const bool mapping = kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload;
             const bool resume_reading = kind == ContentJob::Kind::Chapter && (sync_return || confirmed_sync_return);
@@ -1481,25 +1494,14 @@ void ReaderApp::Impl::input(const AppInput &input) {
                 draw_tools();
                 overlay();
             }
-        } else {
-            for (const auto &hit : hits)
-                if (hit.contains(input.x, input.y)) {
-                    const int action = hit.id;
-                    if (queued_jump_key && (action < ContentsJumpClear || action > ContentsJumpDigit9)) return;
-                    if (input.touch_bounds && (view == View::PowerMenu ||
-                            (action >= ContentsJumpOpen && action <= ContentsJumpDigit9))) {
-                        const auto& bounds = *input.touch_bounds;
-                        if (!hit.contains(bounds.min_x, bounds.min_y) ||
-                            !hit.contains(bounds.max_x, bounds.max_y)) return;
-                    }
-                    int id = action;
-                    if (input.long_press && view == View::Library && id == Tools) id = ResumeDetails;
-                    if (input.long_press && view == View::Library && id >= EntryBase && id < TocBase &&
-                        !library_listing.entries[static_cast<std::size_t>(id - EntryBase)].directory)
-                        id += DetailBase - EntryBase;
-                    control(id);
-                    break;
-                }
+        } else if (const auto action = touched_control()) {
+            int id = *action;
+            if (queued_jump_key && (id < ContentsJumpClear || id > ContentsJumpDigit9)) return;
+            if (input.long_press && view == View::Library && id == Tools) id = ResumeDetails;
+            if (input.long_press && view == View::Library && id >= EntryBase && id < TocBase &&
+                !library_listing.entries[static_cast<std::size_t>(id - EntryBase)].directory)
+                id += DetailBase - EntryBase;
+            control(id);
         }
         return;
     }

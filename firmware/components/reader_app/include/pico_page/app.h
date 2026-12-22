@@ -111,6 +111,7 @@ struct NetworkOperation {
     network::Hold session = {};
     WifiTargets targets = {};
 };
+enum class InstallResult { ActivationFailed, RecordFailed, Recorded };
 /** Why a firmware update check, download or activation failed. */
 enum class UpdateFailure {
     None,
@@ -221,7 +222,7 @@ class ReaderApp {
     PageEffect page_effect() const;
     /** Selects an effect without saving configuration; redraws an open selection page. */
     void set_page_effect(PageEffect effect);
-    /** Idle minutes before sleep from the global settings loaded at start or book open; 0 disables. */
+    /** Returns the configured idle minutes, or zero when disabled or while a Wi-Fi transfer is pending or active. */
     int auto_sleep_minutes() const;
     i18n::Language language() const;
     /** Reloads global settings when idle; uses the admitted network state, and rejects access during a bookmark commit. */
@@ -285,8 +286,9 @@ class ReaderApp {
     void cancel_sleep();
     /**
      * Requests a modal menu without changing the underlying page or draft. A canceled cover
-     * worker and a pending wait-footer restoration are polled before opening; true means opened
-     * or queued. Other busy tasks reject it.
+     * worker and a pending wait-footer restoration are polled before opening. Returns false for
+     * conflicting tasks. An accepted request can still run out of snapshot memory and stay on
+     * the original page. Check view() before acting on the menu.
      */
     bool show_power_menu();
     /** True until the requested menu can replace its source page after resource handoff. */
@@ -391,9 +393,8 @@ class ReaderApp {
                          const std::string& detail, LinkFailure link = LinkFailure::None, const std::string& ssid = "");
     /** True from a check or download request until its completion; the device stays awake meanwhile. */
     bool update_busy() const;
-    /** After the platform attempts the boot slot switch, restores the update UI on failure.
-     * On success, attempts to save a record for the next startup before releasing the card. */
-    void complete_install_activation(bool success);
+    /** Only ActivationFailed returns to the update UI. Both other results require restart. */
+    InstallResult complete_install_activation(bool success);
     bool keyboard_visible() const;
 
   private:

@@ -1,10 +1,4 @@
-#include <cassert>
-#include <cerrno>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <sys/stat.h>
-#include <unistd.h>
+#include "app_test_support.h"
 
 namespace fs = std::filesystem;
 
@@ -13,10 +7,40 @@ static unsigned directory_syncs = 0;
 static unsigned fail_from_sync = 0;
 static bool fail_file_sync = false;
 static bool fail_unlink = false;
+static fs::path failed_publication, corrupt_publication, blocked_removal, failed_rollback;
+
+static int checked_rename(const char* from, const char* to) {
+    if (failed_publication == from || failed_rollback == from) { errno = EIO; return -1; }
+    const int result = rename(from, to);
+    if (!result && corrupt_publication == from) std::ofstream(to) << "corrupt";
+    return result;
+}
+
+static fs::path interrupt_after_removal;
+static std::atomic<bool> pause_removal;
+static thread_local bool fail_next_read;
+
+static dirent* checked_readdir(DIR* directory) {
+    if (fail_next_read) {
+        fail_next_read = false;
+        errno = EIO;
+        return nullptr;
+    }
+    return readdir(directory);
+}
 
 static int checked_unlink(const char* path) {
-    if (fail_unlink) { errno = EIO; return -1; }
-    return unlink(path);
+    if (fail_unlink || blocked_removal == path) { errno = EIO; return -1; }
+    const int status = unlink(path);
+    if (!status && interrupt_after_removal == path) {
+        if (!pause_removal) fail_next_read = true;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (pause_removal) {
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::yield();
+        }
+    }
+    return status;
 }
 
 static int checked_fsync(int fd) {
@@ -31,17 +55,183 @@ static int checked_fsync(int fd) {
     return fsync(fd);
 }
 
+#define readdir checked_readdir
 #define unlink checked_unlink
 #define fsync checked_fsync
+#define rename checked_rename
 #include "../firmware/components/reader_store/store.cpp"
+#undef rename
 #undef fsync
 #undef unlink
+#undef readdir
+
+static void update_record_retry(const fs::path& root) {
+    using namespace pico_page;
+    FileStore store(root.string());
+    const auto cache = root / "PicoPage/cache";
+    const auto record = cache / update::state_cache;
+    update::State pending;
+    pending.pending_from = "0.1.0";
+    pending.pending_to = "0.2.0";
+    for (bool fail_rename : {true, false}) {
+        for (bool skip : {true, false}) {
+            assert(store.save_cache(update::state_cache, update::encode_state(pending)) == StoreStatus::Ok);
+            ReaderApp app(root.string());
+            app.set_firmware_version(pending.pending_from);
+            assert(app.initialize() && app.view() == View::Update);
+            app_test::Driver driver{app};
+            driver.present();
+            const auto tap = [&](int x, int y) {
+                driver.tap(x, y);
+                driver.present();
+            };
+            if (fail_rename) failed_publication = record.string() + ".tmp";
+            else {
+                failing_directory = cache;
+                directory_syncs = 0;
+                fail_from_sync = 1;
+            }
+            tap(300, skip ? 1130 : 1020);
+            assert(app.view() == View::Update);
+            if (fail_rename) assert(!fs::exists(record) && fs::exists(failed_publication));
+            else assert(directory_syncs == 1 && fs::exists(record));
+            failed_publication.clear();
+            fail_from_sync = 0;
+            failing_directory = cache;
+            directory_syncs = 0;
+            std::string bytes;
+            if (skip) {
+                const auto held = cache / "held";
+                if (fail_rename) std::ofstream(record) << "replacement";
+                else fs::rename(record, held);
+                tap(500, 1130);
+                assert(app.view() == View::Update && directory_syncs == 0);
+                if (fail_rename) {
+                    assert(std::ifstream(record) >> bytes && bytes == "replacement");
+                    assert(fs::remove(record));
+                } else {
+                    assert(!fs::exists(record));
+                    fs::rename(held, record);
+                }
+            }
+            tap(500, 1130);
+            assert(app.view() == View::Library && directory_syncs == 1);
+            failing_directory.clear();
+            directory_syncs = 0;
+            update::State saved;
+            assert(store.load_cache(update::state_cache, update::state_limit, bytes) == StoreStatus::Ok);
+            assert(update::decode_state(bytes, saved) && saved.pending_to.empty() && saved.pending_from.empty());
+            assert(saved.skipped == (skip ? pending.pending_to : ""));
+        }
+    }
+}
+
+static void update_after_cache_clear(const fs::path& root) {
+    using namespace pico_page;
+    enum class Fault { AfterRemoval, Cancel, BeforeRemoval, Replace, Delete, Fresh, FreshReplace };
+    const auto record = root / "PicoPage/cache" / update::state_cache;
+    const auto manifest = [](const std::string& version) {
+        return R"({"manifest":2,"board":"read_pico","layout":"ota7","version":")" + version +
+            R"(","published_at":"2026-10-18","url":"https://example.org/app.bin","size":1234,"sha256":")" +
+            std::string(64, 'a') + R"(","data_schema":{"progress":2,"config":1},"notes":"test"})";
+    };
+    for (auto fault : {Fault::AfterRemoval, Fault::Cancel, Fault::BeforeRemoval, Fault::Replace,
+                       Fault::Delete, Fault::Fresh, Fault::FreshReplace}) {
+        fs::remove_all(root);
+        app_test::write(root / "PicoPage/network.toml", provision::network_toml({{{"home", "password123"}, 0}}));
+        ReaderApp app(root.string(), "test", false, true);
+        app.set_firmware_version("0.1.0");
+        app.set_battery(80);
+        assert(app.initialize() && app.view() == View::Library);
+        app_test::Driver driver{app};
+        const auto tap = [&](int x, int y) {
+            driver.tap(x, y);
+            if (app.pending_frame()) driver.present();
+        };
+        const auto check = [&](const std::string& version) {
+            tap(300, 1130);
+            const auto request = app.take_update_request();
+            assert(request && request->kind == UpdateOperation::Kind::Check);
+            app.complete_update(request->id, UpdateFailure::None, 200, manifest(version), "");
+            driver.present();
+        };
+        driver.present();
+        tap(600, 50);
+        tap(300, 856);
+        const bool fresh = fault == Fault::Fresh || fault == Fault::FreshReplace;
+        const bool replaced = fault == Fault::Replace || fault == Fault::FreshReplace;
+        check(fresh ? "0.1.0" : "0.2.0");
+        assert(fs::exists(record));
+        if (fresh) tap(60, 50);
+        else {
+            tap(300, 1040);
+            const auto download = app.take_update_request();
+            assert(download && download->kind == UpdateOperation::Kind::Download);
+            app.complete_update(download->id, UpdateFailure::None, 0, "", "");
+            driver.present();
+            tap(300, 1130);
+        }
+        assert(app.view() == View::Settings);
+        tap(300, 760);
+        driver.complete_content();
+        const bool kept = fault == Fault::BeforeRemoval || fault == Fault::Delete;
+        if (kept) blocked_removal = record;
+        else interrupt_after_removal = record;
+        pause_removal = fault == Fault::Cancel;
+        tap(300, 1120);
+        if (fault == Fault::Cancel) {
+            app.poll_background();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (fs::exists(record)) {
+                assert(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::yield();
+            }
+            tap(550, 1160);
+            assert(app.view() == View::StorageSettings && app.status() == "已取消清理，部分缓存可能已删除");
+            tap(60, 50);
+            tap(300, 856);
+            assert(app.view() == View::Settings && !app.take_update_request());
+            pause_removal = false;
+        }
+        driver.complete_content();
+        assert(fs::exists(record) == kept);
+        if (fault != Fault::Cancel) {
+            assert(app.view() == View::StorageSettings && app.status() == "缓存未完全清理，请检查 TF 卡");
+            tap(60, 50);
+        }
+        interrupt_after_removal.clear();
+        blocked_removal.clear();
+        if (replaced) std::ofstream(record) << "external";
+        if (fault == Fault::Delete) assert(fs::remove(record));
+        tap(300, 856);
+        const bool external = replaced || fault == Fault::Delete;
+        if (fresh) check("0.2.0");
+        else {
+            driver.tap(300, 1020);
+            const auto install = app.take_power_request();
+            assert(install.install && app.prepare_power(install));
+            driver.present();
+            const auto expected = external ? InstallResult::RecordFailed : InstallResult::Recorded;
+            assert(app.complete_install_activation(true) == expected && app.close_power_files());
+        }
+        if (replaced) assert(app_test::read(record) == "external");
+        else if (fault == Fault::Delete) assert(!fs::exists(record));
+        else {
+            update::State state;
+            assert(update::decode_state(app_test::read(record), state) && state.manifest && state.manifest->version == "0.2.0");
+            assert(state.pending_from == (fresh ? "" : "0.1.0") && state.pending_to == (fresh ? "" : "0.2.0"));
+        }
+    }
+}
 
 int main() {
     char temporary[] = "/tmp/pico-store-sync-XXXXXX";
     const char* directory = mkdtemp(temporary);
     assert(directory);
     const fs::path root(directory);
+    fs::create_directory(root / "ota");
+    update_record_retry(root / "ota");
+    update_after_cache_clear(root / "clear");
     fs::create_directory(root / "Books");
     std::ofstream(root / "Books/book.epub") << "book";
     pico_page::FileStore store(root.string());
@@ -105,6 +295,43 @@ int main() {
 
     failing_directory.clear();
     fail_from_sync = 0;
+    for (const auto* name : {"sync.toml", "network.toml"}) {
+        using pico_page::StoreStatus;
+        const auto path = root / "PicoPage" / name;
+        const fs::path staged = path.string() + ".tmp", previous = path.string() + ".swap";
+        assert(store.save_private(name, "old", error) == StoreStatus::Ok);
+        failed_publication = staged;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        failed_publication.clear();
+        std::string value;
+        assert(std::ifstream(path) >> value && value == "old");
+        corrupt_publication = staged;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        corrupt_publication.clear();
+        assert(std::ifstream(path) >> value && value == "old");
+        assert(!fs::exists(previous) && !fs::exists(staged));
+
+        failed_publication = staged;
+        failed_rollback = previous;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        failed_publication.clear();
+        failed_rollback.clear();
+        assert(!fs::exists(path) && std::ifstream(previous) >> value && value == "old");
+        assert(store.save_private(name, "other", error) != StoreStatus::Ok);
+        assert(std::ifstream(staged) >> value && value == "new");
+        assert(store.remove_private(name) == StoreStatus::Ok);
+        assert(store.save_private(name, "old", error) == StoreStatus::Ok);
+
+        blocked_removal = previous;
+        assert(store.save_private(name, "new", error) == StoreStatus::IoError);
+        assert(std::ifstream(path) >> value && value == "new");
+        assert(std::ifstream(previous) >> value && value == "old");
+        assert(store.remove_private(name) == StoreStatus::IoError && fs::exists(path));
+        blocked_removal.clear();
+        std::ofstream(staged) << "pending";
+        assert(store.remove_private(name) == StoreStatus::Ok);
+        assert(!fs::exists(path) && !fs::exists(previous) && !fs::exists(staged));
+    }
     auto importing = store.begin_import("Books/unsynced.epub", 9, 0xcbf43926u, error);
     assert(importing && importing->append(0, "123456789", 9, error) == pico_page::StoreStatus::Ok);
     fail_file_sync = true;

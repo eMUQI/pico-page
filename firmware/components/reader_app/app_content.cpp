@@ -326,6 +326,9 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
     release_counting();
     ContentJob::Request request;
     request.kind = ContentJob::Kind::Chapter; request.target = target; request.page_turn_origin = origin;
+    if (view == View::Reading && index != chapter_index &&
+        (target == ContentJob::Target::Start || target == ContentJob::Target::End))
+        request.navigation = ChapterNavigation::Turn;
     chapter_session = continuing_session ? std::move(continuing_session) : std::make_shared<ChapterSession>();
     chapter_stream_bytes = continuing_bytes;
     request.chapter_session = chapter_session;
@@ -428,11 +431,25 @@ void ReaderApp::Impl::complete_inline_image(const ContentJob& job) {
     (void)submitted;
 }
 
+std::unique_ptr<ContentJob> ReaderApp::Impl::take_foreground_job() {
+    auto job = std::move(foreground_job);
+    if (!job || job->request.kind != ContentJob::Kind::ClearCache) return job;
+    job->wait();
+    if (!job->result.update_cache_removed && job->result.cache_status != StoreStatus::Ok) return job;
+    update_cache_hash.reset();
+    if (update_ready) update_state.skipped.clear();
+    else {
+        update_state = {};
+        update_fresh = false;
+    }
+    return job;
+}
+
 void ReaderApp::Impl::poll_content(bool allow_inline) {
     if (inline_image_pending && (view != View::Reading || image_viewing)) abandon_content();
     if (foreground_job && ((!content_loading && !inline_image_pending) || foreground_job->request.generation != foreground_generation)) {
         if (foreground_job->started() && !foreground_job->done()) return;
-        foreground_job.reset();
+        take_foreground_job();
     }
     if (!foreground_job && pending_content) {
         foreground_job = std::make_unique<ContentJob>(std::move(*pending_content));
@@ -512,14 +529,21 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
     if (!chapter_feedback_after && !display.busy()) foreground_job->resume();
     if (!foreground_job->done() || display.busy()) return;
     chapter_feedback_after.reset();
-    auto job = std::move(foreground_job);
+    auto job = take_foreground_job();
     const auto& request = job->request;
     if ((!content_loading && !inline_image_pending) || request.generation != foreground_generation) return;
+    if (request.management) {
+        content_loading = false;
+        finish_management(request);
+        return;
+    }
     if (request.kind == ContentJob::Kind::StorageScan || request.kind == ContentJob::Kind::ClearCache) {
         content_loading = false;
         storage_usage = std::move(job->result.storage);
-        if (request.kind == ContentJob::Kind::ClearCache)
-            message = job->result.cache_status == StoreStatus::Ok ? tr("缓存已清理，书籍、设置和阅读进度保留") : tr("缓存未完全清理，请检查 TF 卡");
+        if (request.kind == ContentJob::Kind::ClearCache) {
+            const bool cleared = job->result.cache_status == StoreStatus::Ok;
+            message = cleared ? tr("缓存已清理，书籍、设置和阅读进度保留") : tr("缓存未完全清理，请检查 TF 卡");
+        }
         draw_storage(); overlay(); return;
     }
     if (request.progressive) { complete_inline_image(*job); return; }
@@ -592,11 +616,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
         if (request.kind == ContentJob::Kind::Inspect) {
             detail_metadata = loaded.metadata(); detail_progress = job->result.progress;
             detail_size = job->result.file_size; detail_cover = std::move(job->result.image);
-            if (detail_progress.record) {
-                for (const auto& entry : loaded.toc())
-                    if (entry.resource == detail_progress.record->anchor.resource) { detail_position = entry.label; break; }
-                if (detail_position.empty()) detail_position = tr("已保存阅读位置");
-            }
+            if (detail_progress.record) set_detail_position(loaded, job->result.detail_toc_entry);
             draw_details(); overlay(); return;
         }
         document = std::move(*job->result.document);
@@ -648,15 +668,21 @@ void ReaderApp::Impl::finish_chapter(ContentJob& job, PageTurnOrigin origin) {
     }
     chapter_stream_bytes = job.request.chapter_session == chapter_session ? job.result.chapter_stream_bytes : 0;
     content_loading = false; chapter_feedback_after.reset();
+    if (job.result.error == kEmptyChapter && job.request.navigation == ChapterNavigation::Turn) {
+        restore_after_empty_turn(job.request.target == ContentJob::Target::Start);
+        return;
+    }
     if (!job.result.error.empty()) { error(chapter_error(job.result.error)); return; }
     if (job.result.retained_cache_hit) {
         chapter_cache = job.request.content_cache;
         chapter_cache_write_needed = job.request.content_cache_write_needed;
     } else adopt_chapter_cache(std::move(job.result.content_cache));
-    chapter = std::move(job.result.chapter); chapter_index = job.request.chapter;
+    chapter = std::move(job.result.chapter); chapter_index = job.result.chapter_index;
     author_fonts = std::move(job.result.author_fonts); author_fonts_stable = job.result.author_fonts_stable;
     author_fonts_released = false;
     offset = job.result.offset;
+    if (job.request.target == ContentJob::Target::End && chapter_index != job.request.chapter && author_fonts_stable)
+        offset = previous_page(chapter.text.size()).value_or(offset);
     for (const auto& span : job.result.history) record_boundary(computed_pages, span.first, span.second);
     if (job.request.target == ContentJob::Target::SourceByte) show_source_byte_jump(offset);
     else show_page(offset, job.request.target == ContentJob::Target::End || job.request.target == ContentJob::Target::Before, origin);

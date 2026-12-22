@@ -2,6 +2,42 @@
 
 namespace pico_page {
 
+std::string ReaderApp::Impl::load_update_state() {
+    update_state = {};
+    update_fresh = false;
+    update_cache_hash.reset();
+    std::string cached;
+    if (!update_layout_supported || !card_available ||
+        store.load_cache(update::state_cache, update::state_limit, cached) != StoreStatus::Ok) return {};
+    update_cache_hash = std::hash<std::string>{}(cached);
+    if (!update::decode_state(cached, update_state)) return {};
+    const auto from = std::exchange(update_state.pending_from, {});
+    auto to = std::exchange(update_state.pending_to, {});
+    if (to.empty() || (running_version != from && running_version != to) ||
+        (update_state.manifest && update_state.manifest->version != to)) return {};
+    const auto order = update::compare_versions(to, from);
+    if (!order || update::development_build(to) || (*order <= 0 && !update::development_build(from))) return {};
+    return to;
+}
+
+bool ReaderApp::Impl::save_update_state() {
+    if (!card_available) return false;
+    {
+        std::string cached;
+        const auto status = store.load_cache(update::state_cache, update::state_limit, cached);
+        if (status == StoreStatus::Ok) {
+            if (std::hash<std::string>{}(cached) != update_cache_hash) return false;
+        } else if (status != StoreStatus::Missing || update_cache_hash) return false;
+    }
+    const auto encoded = update::encode_state(update_state);
+    if (encoded.empty()) return false;
+    FilePublication publication;
+    const auto status = store.save_cache(update::state_cache, encoded, {}, {}, &publication);
+    if (publication == FilePublication::Removed) update_cache_hash.reset();
+    if (publication == FilePublication::Renamed) update_cache_hash = std::hash<std::string>{}(encoded);
+    return status == StoreStatus::Ok;
+}
+
 void ReaderApp::Impl::layout_notes(const update::Manifest* manifest, int first_top) {
     if (!note_lines.empty() && note_layout_language == settings.language && note_layout_first_top == first_top) return;
     note_layout_language = settings.language;
@@ -103,7 +139,7 @@ void ReaderApp::Impl::draw_update_home(update::Offer offer, int preview_bottom) 
             y += 80;
         }
         if (offer == update::Offer::Skipped)
-            y += wrapped(trf("{version} 上次没有启动成功，已跳过。服务器发布更高的版本后可以更新。", {{"version", manifest->version}}), 36, y, 612, 26) + 24;
+            y += wrapped(trf("已跳过 {version}。服务器发布更高的版本后可以更新。", {{"version", manifest->version}}), 36, y, 612, 26) + 24;
         if (manifest && manifest->version == running_version) value_row(UpdateNotes, tr("本版更新日志"), "", "", y, 96);
         wrapped(update_notice, 36, 940, 612, 24);
         check_button(1080, manifest ? tr("重新检查") : tr("检查更新"));
@@ -143,11 +179,21 @@ void ReaderApp::Impl::draw_update() {
     }
     const auto& manifest = update_state.manifest;
     const auto offer = update_offer();
-    if (update_page == UpdatePage::Result && update_rolled_back) {
-        int y = update_sheet(700, tr("更新没有完成"));
-        y += wrapped(trf("{failed} 没有启动成功，已回到 {current}。阅读进度没有变化。", {{"failed", update_to}, {"current", running_version}}), 36, y, 612, 26) + 16;
-        wrapped(tr("设备会跳过这个版本，直到服务器发布更高的版本。"), 36, y, 612, 24, true, 3);
-        button(UpdateDismiss, tr("知道了"), 24, 1088, 636, 96, true);
+    if (update_page == UpdatePage::RecordFailed || update_page == UpdatePage::SkipFailed) {
+        const bool skip = update_page == UpdatePage::SkipFailed;
+        const int y = update_sheet(620, tr("更新记录未保存"));
+        wrapped(skip
+            ? tr("无法在 TF 卡上保存跳过的版本。下次开机可能再次提示。")
+            : tr("无法清除 TF 卡上的安装记录。下次开机可能再次提示。"), 36, y, 612, 26);
+        button(UpdateLater, tr("回到书库"), 24, 1088, 306, 96);
+        button(skip ? UpdateSkip : UpdateDismiss, tr("重试"), 354, 1088, 306, 96, true);
+        return;
+    }
+    if (update_page == UpdatePage::Result && running_version != update_to) {
+        const int y = update_sheet(620, tr("无法确认更新结果"));
+        wrapped(trf("TF 卡记录的目标版本是 {target}，当前运行的是 {current}。", {{"target", update_to}, {"current", running_version}}), 36, y, 612, 26);
+        button(UpdateDismiss, tr("不跳过"), 24, 976, 636, 96);
+        button(UpdateSkip, tr("跳过此版本"), 24, 1088, 636, 96, true);
         return;
     }
     if (!manifest && update_page != UpdatePage::Checking && update_page != UpdatePage::Result) update_page = UpdatePage::Home;
@@ -161,12 +207,11 @@ void ReaderApp::Impl::draw_update() {
     };
     switch (update_page) {
     case UpdatePage::Result: {
-        header(tr("已更新"), 0);
-        const bool described = manifest && manifest->version == update_to;
-        layout_notes(described ? &*manifest : nullptr, 284);
+        header(tr("当前版本"), 0);
+        layout_notes(manifest ? &*manifest : nullptr, 284);
         if (!note_page) {
-            text(update_from + " →", 36, 136, 24, 612, 3);
-            text(update_to, 36, 176, 44, 612, 1, true);
+            text(tr("与 TF 卡记录的目标版本一致"), 36, 136, 24, 612, 3);
+            text(running_version, 36, 176, running_version.size() > 18 ? 32 : 44, 612, 1, true);
             canvas.line(36, 256, 647, 256, 1, 2);
         }
         draw_note_lines(note_page, note_page ? notes_top : 284);
@@ -410,10 +455,6 @@ bool ReaderApp::Impl::update_control(int id) {
         else if (update_page == UpdatePage::Checking || update_page == UpdatePage::Downloading) update_cancel();
         else return true;
         break;
-    case UpdateLater:
-        if (update_page == UpdatePage::Failed) { update_page = UpdatePage::Home; update_notice.clear(); break; }
-        if (update_page == UpdatePage::Ready) { update_notice.clear(); draw_settings(); overlay(); }
-        return true;
     case UpdateRestart:
         if (!update_layout_supported || update_page != UpdatePage::Ready || !update_ready) return true;
         update_notice = update_battery_block();
@@ -421,18 +462,33 @@ bool ReaderApp::Impl::update_control(int id) {
         power_selected = PowerAction::Restart;
         power_request = {PowerAction::Restart, false, true};
         return true;
-    case UpdateDismiss:
-        if (update_page != UpdatePage::Result) return true;
-        if (update_rolled_back) update_state.skipped = update_to;
-        update_state.pending_from.clear(); update_state.pending_to.clear();
-        save_update_state();
-        update_page = UpdatePage::Home; update_rolled_back = false;
+    case UpdateLater:
+    case UpdateSkip:
+    case UpdateDismiss: {
+        if (id == UpdateLater) {
+            if (update_page == UpdatePage::Failed) { update_page = UpdatePage::Home; update_notice.clear(); break; }
+            if (update_page == UpdatePage::Ready) { update_notice.clear(); draw_settings(); overlay(); return true; }
+            if (update_page != UpdatePage::RecordFailed && update_page != UpdatePage::SkipFailed) return true;
+        } else {
+            const bool skip = id == UpdateSkip;
+            const auto failed_page = skip ? UpdatePage::SkipFailed : UpdatePage::RecordFailed;
+            if (update_page != UpdatePage::Result && update_page != failed_page) return true;
+            const auto previous_skip = update_state.skipped;
+            if (skip) update_state.skipped = update_to;
+            if (!save_update_state()) {
+                update_state.skipped = previous_skip;
+                update_page = failed_page;
+                break;
+            }
+        }
+        update_page = UpdatePage::Home;
         note_lines.clear(); note_page = 0;
         draw_library(); overlay();
         return true;
+    }
     case Prev:
     case Next:
-        if (update_page != UpdatePage::Notes && (update_page != UpdatePage::Result || update_rolled_back)) return true;
+        if (update_page != UpdatePage::Notes && (update_page != UpdatePage::Result || running_version != update_to)) return true;
         if (id == Prev && note_page) --note_page;
         else if (id == Next && note_page + 1 < note_starts.size()) ++note_page;
         else return true;

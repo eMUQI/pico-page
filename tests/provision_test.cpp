@@ -50,6 +50,35 @@ int main() {
            configured.userkey == account.userkey && configured.device_id == account.device_id &&
            configured.dom_version == account.dom_version);
 
+    for (const auto* name : {"sync.toml", "network.toml"}) {
+        const auto path = card / "PicoPage" / name;
+        const fs::path previous = path.string() + ".swap", staged = path.string() + ".tmp";
+        const auto original = read(path);
+        for (const auto& invalid : {std::string{}, original.substr(0, original.size() / 2),
+                                    std::string("["), std::string("schema_version=99\n")}) {
+            std::ofstream(previous) << invalid;
+            assert(provision::recover_credentials(root) && read(path) == original && !fs::exists(previous));
+            fs::rename(path, staged);
+            std::ofstream(previous) << invalid;
+            assert(!provision::recover_credentials(root) && !fs::exists(path));
+            assert(read(staged) == original && read(previous) == invalid);
+            fs::rename(staged, path);
+        }
+        std::ofstream(previous) << original;
+        std::ofstream(path) << "schema_version=99";
+        assert(!provision::recover_credentials(root) && read(previous) == original && read(path) == "schema_version=99");
+        fs::remove(path);
+        assert(!provision::recover_credentials(root) && !fs::exists(path));
+        std::ofstream(staged) << "pending";
+        assert(provision::recover_credentials(root) && read(path) == original);
+        assert(!fs::exists(staged) && !fs::exists(previous));
+        fs::rename(path, previous);
+        std::ofstream(staged) << "pending";
+        assert(store.remove_private(name) == StoreStatus::Ok);
+        assert(provision::recover_credentials(root) && !fs::exists(path));
+        std::ofstream(path) << original;
+    }
+
     for (const char* name : {"n3", "n4", "n5"}) assert(provision::add_network(saved, {name, "password"}, now));
     assert(saved.size() == provision::saved_limit && !provision::add_network(saved, {"n6", "password"}, now));
     assert(provision::add_network(saved, {"office", "new-password"}, now + day) && saved.size() == 5 &&

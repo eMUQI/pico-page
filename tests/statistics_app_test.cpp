@@ -70,11 +70,12 @@ struct Device {
         });
     }
 
-    void press(Input key, int x = 0, int y = 0, bool hold = false) {
+    void press(Input key, int x = 0, int y = 0, bool hold = false,
+               std::optional<AppInput::TouchBounds> bounds = std::nullopt) {
         const bool touch = key == Input::TouchCenter;
         ++sequence;
-        app.input({{sequence, Phase::Begin, key}, touch, x, y, false, hold});
-        app.input({{sequence, Phase::End, key}, touch, x, y, false, hold});
+        app.input({{sequence, Phase::Begin, key}, touch, x, y, false, hold, bounds});
+        app.input({{sequence, Phase::End, key}, touch, x, y, false, hold, bounds});
     }
 
     void tap(int x, int y) {
@@ -712,6 +713,11 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
     assert(device.app.view() == View::Statistics);
     device.tap(342, 1030);
     device.capture(shots, "confirm-en");
+    const auto slide_off_confirm = [&] {
+        device.press(Input::TouchCenter, 358, 1120, false, AppInput::TouchBounds{350, 1120, 358, 1120});
+        assert(!device.app.content_busy() && !device.app.pending_frame());
+    };
+    slide_off_confirm();
     device.key(Input::K3);
     device.check_full_refresh();
     assert(report(root).total_ms == history.total_ms);
@@ -742,6 +748,8 @@ void settings_and_clear(Device& device, const fs::path& root, const fs::path& sh
     device.tap(150, 1128);
     assert(report(root).total_ms == cleared_book.total_ms);
     device.tap(342, 1036);
+    slide_off_confirm();
+    assert(report(root).total_ms == cleared_book.total_ms);
     device.tap(507, 1128);
     assert(report(root).book_count == 0);
 }

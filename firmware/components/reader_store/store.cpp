@@ -1,3 +1,4 @@
+#include "pico_page/book_limits.h"
 #include "pico_page/store.h"
 #include "pico_page/clock_time.h"
 #include "store_internal.h"
@@ -117,8 +118,11 @@ bool string_field(const cJSON* object, const char* key, std::string& value) {
     return true;
 }
 
-ProgressResult decode(const std::string& bytes, const std::string& book_id,
-                      const std::string& content_revision) {
+struct ProgressIdentity {
+    std::string_view book_id, content_revision;
+};
+
+ProgressResult decode(const std::string& bytes, std::optional<ProgressIdentity> expected) {
     ProgressResult result{StoreStatus::Invalid, {}, false, "invalid progress record"};
     if (bytes.find('\0') != std::string::npos || bytes.find("\\u0000") != std::string::npos) return result;
     Json object(cJSON_ParseWithLengthOpts(bytes.c_str(), bytes.size() + 1, nullptr, true), cJSON_Delete);
@@ -132,7 +136,7 @@ ProgressResult decode(const std::string& bytes, const std::string& book_id,
         if (string_field(object.get(), "state", state) && state == "cleared" &&
             string_field(object.get(), "book_id", identity) && text_value(identity, 256) &&
             string_field(object.get(), "content_revision", revision) && text_value(revision, 256)) {
-            if (identity != book_id || revision != content_revision)
+            if (expected && (identity != expected->book_id || revision != expected->content_revision))
                 return {StoreStatus::IdentityMismatch, {}, false, "cleared record identity differs"};
             return {StoreStatus::Cleared, {}, false, {}};
         }
@@ -162,7 +166,7 @@ ProgressResult decode(const std::string& bytes, const std::string& book_id,
         std::floor(offset->valuedouble) != offset->valuedouble) return result;
     record.anchor.offset = static_cast<std::uint32_t>(offset->valuedouble);
     if (!valid_record(record)) return result;
-    if (record.book_id != book_id || record.content_revision != content_revision) {
+    if (expected && (record.book_id != expected->book_id || record.content_revision != expected->content_revision)) {
         return {StoreStatus::IdentityMismatch, {}, false, "book_id or content_revision differs"};
     }
     return {StoreStatus::Ok, record, false, {}};
@@ -393,7 +397,7 @@ ProgressResult read_progress(const std::string& root, const std::string& path,
     std::string bytes;
     const auto status = store_internal::read_file(root, path, progress_limit, bytes);
     if (status != StoreStatus::Ok) return {status, {}, false, path};
-    auto result = decode(bytes, book_id, revision);
+    auto result = decode(bytes, ProgressIdentity{book_id, revision});
     if (result.status != StoreStatus::Ok) result.detail = path + ": " + result.detail;
     return result;
 }
@@ -423,7 +427,8 @@ bool write_synced(const std::string& root, const std::string& path, const std::s
     return close(fd) == 0 && synced;
 }
 
-bool publish(const std::string& root, const std::string& temporary, const std::string& target) {
+bool publish(const std::string& root, const std::string& temporary, const std::string& target,
+             FilePublication* publication = nullptr) {
     const auto safe = store_internal::safe_path(root, target);
     if (safe != StoreStatus::Ok && safe != StoreStatus::Missing) return false;
     const auto full_target = root + "/" + target;
@@ -432,9 +437,25 @@ bool publish(const std::string& root, const std::string& temporary, const std::s
         struct stat info{};
         if (inspect(full_target.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
             unlink(full_target.c_str()) != 0) return false;
+        if (publication) *publication = FilePublication::Removed;
     }
-    return rename((root + "/" + temporary).c_str(), full_target.c_str()) == 0 &&
-           sync_directory(root + "/" + target.substr(0, target.rfind('/')));
+    if (rename((root + "/" + temporary).c_str(), full_target.c_str()) != 0) return false;
+    if (publication) *publication = FilePublication::Renamed;
+    return sync_directory(root + "/" + target.substr(0, target.rfind('/')));
+}
+
+StoreStatus private_file_status(const std::string& root, const std::string& path) {
+    const auto status = store_internal::safe_path(root, path);
+    if (status != StoreStatus::Ok) return status;
+    struct stat info{};
+    if (inspect((root + "/" + path).c_str(), &info) != 0) return StoreStatus::IoError;
+    return S_ISREG(info.st_mode) ? StoreStatus::Ok : StoreStatus::UnsafePath;
+}
+
+bool move_private_file(const std::string& root, const std::string& from, const std::string& to) {
+    return store_internal::safe_path(root, to) == StoreStatus::Missing &&
+           rename((root + "/" + from).c_str(), (root + "/" + to).c_str()) == 0 &&
+           sync_directory(root + "/PicoPage");
 }
 
 bool asset_path(const std::string& path) {
@@ -469,7 +490,9 @@ std::uint32_t resource_crc(std::uint32_t crc, const void* data, std::size_t size
 }
 
 StoreStatus asset_digest(const std::string& root, const std::string& path,
-                         std::uint64_t& size, std::uint32_t& crc) {
+                         std::uint64_t& size, std::uint32_t& crc,
+                         std::uint64_t limit_bytes = import_limit, const std::function<bool()>& stop = {},
+                         const std::function<bool(std::string_view)>& observe = {}) {
     size = 0; crc = 0;
     const auto safe = store_internal::safe_path(root, path);
     if (safe != StoreStatus::Ok) return safe;
@@ -477,22 +500,30 @@ StoreStatus asset_digest(const std::string& root, const std::string& path,
     if (fd < 0) return StoreStatus::IoError;
     struct stat info{};
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<std::uint64_t>(info.st_size) > import_limit) {
+        static_cast<std::uint64_t>(info.st_size) > limit_bytes) {
         close(fd); return StoreStatus::Invalid;
     }
     std::unique_ptr<char[]> buffer(new (std::nothrow) char[4096]);
     if (!buffer) { close(fd); return StoreStatus::IoError; }
     while (true) {
+        if (stop && stop()) { close(fd); return StoreStatus::Cancelled; }
         const auto count = read(fd, buffer.get(), 4096);
         if (count < 0 && errno == EINTR) continue;
         if (count < 0) { close(fd); return StoreStatus::IoError; }
         if (!count) break;
         size += static_cast<std::uint64_t>(count);
-        if (size > import_limit) { close(fd); return StoreStatus::Invalid; }
-        crc = resource_crc(crc, buffer.get(), static_cast<std::size_t>(count));
+        if (size > limit_bytes) { close(fd); return StoreStatus::Invalid; }
+        const std::string_view block(buffer.get(), static_cast<std::size_t>(count));
+        if (observe && !observe(block)) { close(fd); return StoreStatus::IoError; }
+        crc = resource_crc(crc, block.data(), block.size());
     }
     const bool exact_size = size == static_cast<std::uint64_t>(info.st_size);
-    return close(fd) == 0 && exact_size ? StoreStatus::Ok : StoreStatus::IoError;
+    if (close(fd) != 0 || !exact_size) return StoreStatus::IoError;
+    struct stat current{};
+    if (inspect((root + "/" + path).c_str(), &current) != 0 || !S_ISREG(current.st_mode) ||
+        current.st_dev != info.st_dev || current.st_ino != info.st_ino || current.st_size != info.st_size)
+        return StoreStatus::ExternalChange;
+    return StoreStatus::Ok;
 }
 
 StoreStatus remove_import_staging(const std::string& root, const std::string& path,
@@ -563,7 +594,8 @@ std::optional<std::uint64_t> tree_bytes(const std::string& root, const std::stri
     return total;
 }
 
-StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop) {
+StoreStatus remove_children(const std::string& directory, unsigned depth, const std::function<bool()>& stop,
+                            CacheRemoval* tracked = nullptr) {
     if (depth > 32) return StoreStatus::Invalid;
     DIR* entries = opendir(directory.c_str());
     if (!entries) return StoreStatus::IoError;
@@ -585,7 +617,10 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
             status = remove_children(path, depth + 1, stop);
             if (status != StoreStatus::Ok) break;
             if (rmdir(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
-        } else if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+        } else {
+            if (unlink(path.c_str()) != 0) { status = StoreStatus::IoError; break; }
+            if (tracked && name == tracked->name) tracked->removed = true;
+        }
     }
     if (closedir(entries) != 0) status = StoreStatus::IoError;
     return status;
@@ -593,6 +628,13 @@ StoreStatus remove_children(const std::string& directory, unsigned depth, const 
 }
 
 namespace store_internal {
+std::optional<ReadingRecord> position_cache_record(const std::string& root, const std::string& path) {
+    std::string bytes;
+    if (read_file(root, path + ".picopage/progress.json", progress_limit, bytes) != StoreStatus::Ok)
+        return std::nullopt;
+    return decode(bytes, std::nullopt).record;
+}
+
 bool sync_directory(const std::string& directory) {
 #ifdef ESP_PLATFORM
     // ESP-IDF FAT VFS does not expose directory descriptors for fsync.
@@ -674,6 +716,34 @@ StoreStatus read_file(const std::string& root, const std::string& path,
     return close(fd) == 0 ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
+StoreStatus recover_private_file(const std::string& root, const std::string& path, std::size_t limit,
+                                 bool (*valid)(const std::string&)) {
+    const auto staged = path + ".tmp", previous = path + ".swap";
+    const auto saved = private_file_status(root, previous), pending = private_file_status(root, staged);
+    if (saved == StoreStatus::Missing && pending == StoreStatus::Missing) return StoreStatus::Ok;
+    for (const auto status : {saved, pending})
+        if (status != StoreStatus::Missing && status != StoreStatus::Ok) return status;
+
+    if (saved == StoreStatus::Ok) {
+        const auto current = private_file_status(root, path);
+        if (current != StoreStatus::Ok && current != StoreStatus::Missing) return current;
+        const bool restore = current == StoreStatus::Missing;
+        if ((restore && pending == StoreStatus::Missing) || (!restore && pending == StoreStatus::Ok))
+            return StoreStatus::Invalid;
+        std::string bytes;
+        std::size_t size = 0;
+        const auto status = read_file(root, restore ? previous : path, limit, bytes,
+                                      [&](std::size_t length) { size = length; return true; });
+        if (status != StoreStatus::Ok) return status;
+        if (bytes.size() != size || !valid(bytes)) return StoreStatus::Invalid;
+        if (restore) {
+            if (!move_private_file(root, previous, path)) return StoreStatus::IoError;
+        } else if (unlink((root + "/" + previous).c_str()) != 0) return StoreStatus::IoError;
+    }
+    if (pending == StoreStatus::Ok && unlink((root + "/" + staged).c_str()) != 0) return StoreStatus::IoError;
+    return sync_directory(root + "/PicoPage") ? StoreStatus::Ok : StoreStatus::IoError;
+}
+
 StoreStatus commit_file(const std::string& root, const std::string& path,
                         const std::optional<std::string>& expected, const std::string& bytes,
                         std::size_t limit, std::string& error, bool preserve_backup) {
@@ -698,6 +768,12 @@ StoreStatus commit_file(const std::string& root, const std::string& path,
         }
         return StoreStatus::Ok;
     };
+    const bool credentials = path == "PicoPage/network.toml" || path == "PicoPage/sync.toml";
+    if (credentials) {
+        if (safe_path(root, path + ".swap") != StoreStatus::Missing) return failed("credential recovery required");
+        const auto pending = private_file_status(root, path + ".tmp");
+        if (pending != StoreStatus::Ok && pending != StoreStatus::Missing) return failed("invalid credential temporary");
+    }
     auto status = unchanged();
     if (status != StoreStatus::Ok) return status;
 
@@ -726,6 +802,23 @@ StoreStatus commit_file(const std::string& root, const std::string& path,
     }
     status = unchanged();
     if (status != StoreStatus::Ok) return status;
+    if (credentials) {
+        const auto staged = path + ".tmp", previous_path = path + ".swap";
+        if (expected && !move_private_file(root, path, previous_path)) return failed("credential staging failed");
+        const bool published = safe_path(root, path) == StoreStatus::Missing &&
+                               rename((root + "/" + staged).c_str(), (root + "/" + path).c_str()) == 0;
+        if (!published || read_file(root, path, limit, checked) != StoreStatus::Ok || checked != bytes) {
+            if (published && !move_private_file(root, path, staged)) return failed("credential withdrawal failed");
+            if (expected && !move_private_file(root, previous_path, path)) return failed("credential rollback failed");
+            if (unlink((root + "/" + staged).c_str()) != 0 || !sync_directory(root + "/PicoPage"))
+                return failed("credential cleanup failed");
+            return failed("credential publication failed");
+        }
+        if (!sync_directory(root + "/PicoPage")) return failed("credential publication sync failed");
+        if (expected && (unlink((root + "/" + previous_path).c_str()) != 0 || !sync_directory(root + "/PicoPage")))
+            return failed("credential cleanup failed");
+        return StoreStatus::Ok;
+    }
     if (expected && !preserve_backup) {
         if (!write_synced(root, path + ".bak.tmp", *expected)) return failed("backup write or sync failed");
         if (read_file(root, path + ".bak.tmp", limit, checked) != StoreStatus::Ok || checked != *expected) {
@@ -1059,20 +1152,25 @@ StoreStatus FileStore::save_bookmarks(const std::string& book_path, const std::s
     return StoreStatus::Ok;
 }
 
-StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snapshot) const {
+StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snapshot,
+                                     const std::function<bool()>& stop,
+                                     const std::function<bool(std::string_view)>& observe) const {
     snapshot = {};
     auto lower = path;
     for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 32;
-    if (!((lower.size() > 5 && lower.substr(lower.size() - 5) == ".epub") ||
-          (lower.size() > 4 && lower.substr(lower.size() - 4) == ".txt")) ||
+    const bool epub = lower.size() > 5 && lower.compare(lower.size() - 5, 5, ".epub") == 0;
+    const bool txt = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".txt") == 0;
+    if ((!epub && !txt) ||
         lower.rfind("picopage/", 0) == 0 || lower.find(".picopage/") != std::string::npos)
         return StoreStatus::UnsafePath;
-    auto status = asset_digest(root_, path, snapshot.size, snapshot.crc32);
+    auto status = asset_digest(root_, path, snapshot.size, snapshot.crc32,
+                               epub ? kMaxEpubBytes : kMaxTxtBytes, stop, observe);
     if (status != StoreStatus::Ok) return status;
     snapshot.path = path;
     const auto progress = path + ".picopage/progress.json";
     for (const auto& slot : {std::make_pair(progress, &snapshot.progress),
                              std::make_pair(progress + ".bak", &snapshot.backup)}) {
+        if (stop && stop()) return StoreStatus::Cancelled;
         std::string bytes;
         status = store_internal::read_file(root_, slot.first, progress_limit, bytes);
         if (status == StoreStatus::Ok) *slot.second = std::move(bytes);
@@ -1082,23 +1180,27 @@ StoreStatus FileStore::book_snapshot(const std::string& path, BookSnapshot& snap
 }
 
 StoreStatus FileStore::manage_book(const BookSnapshot& snapshot, bool delete_original,
-                                 const std::string& book_id, const std::string& revision) const {
+                                  const std::string& book_id, const std::string& revision,
+                                  const std::function<bool()>& stop,
+                                  const std::function<bool()>& begin_commit) const {
     BookSnapshot current;
-    const auto status = book_snapshot(snapshot.path, current);
+    const auto status = book_snapshot(snapshot.path, current, stop);
     if (status != StoreStatus::Ok) return status;
     if (current.size != snapshot.size || current.crc32 != snapshot.crc32 ||
         current.progress != snapshot.progress || current.backup != snapshot.backup)
         return StoreStatus::ExternalChange;
+    const auto try_begin_commit = [&] { return (!stop || !stop()) && (!begin_commit || begin_commit()); };
     if (delete_original) {
+        if (!try_begin_commit()) return StoreStatus::Cancelled;
         if (unlink((root_ + "/" + snapshot.path).c_str()) != 0) return StoreStatus::IoError;
         const auto slash = snapshot.path.rfind('/');
         return sync_directory(slash == std::string::npos ? root_ : root_ + "/" + snapshot.path.substr(0, slash))
             ? StoreStatus::Ok : StoreStatus::IoError;
     }
     if (!text_value(book_id, 256) || !text_value(revision, 256)) return StoreStatus::Invalid;
-    for (const auto& source : {snapshot.progress, snapshot.backup}) {
-        if (!source) continue;
-        const auto parsed = decode(*source, book_id, revision);
+    for (const auto* slot : {&snapshot.progress, &snapshot.backup}) {
+        if (!slot->has_value()) continue;
+        const auto parsed = decode(slot->value(), ProgressIdentity{book_id, revision});
         if (parsed.status != StoreStatus::Ok && parsed.status != StoreStatus::Cleared &&
             parsed.status != StoreStatus::Invalid) return parsed.status;
     }
@@ -1113,6 +1215,7 @@ StoreStatus FileStore::manage_book(const BookSnapshot& snapshot, bool delete_ori
     cJSON_free(printed);
     const auto path = snapshot.path + ".picopage/progress.json";
     std::string error;
+    if (!try_begin_commit()) return StoreStatus::Cancelled;
     auto committed = store_internal::commit_file(root_, path + ".bak", snapshot.backup, bytes, progress_limit, error, true);
     if (committed != StoreStatus::Ok) return committed;
     return store_internal::commit_file(root_, path, snapshot.progress, bytes, progress_limit, error, true);
@@ -1130,13 +1233,14 @@ StoreStatus FileStore::create_top_level_directory(const std::string& name, int& 
     return sync_directory(root_) ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
-StoreStatus FileStore::clear_cache(const std::function<bool()>& stop) const {
+StoreStatus FileStore::clear_cache(const std::function<bool()>& stop, CacheRemoval* tracked) const {
+    if (tracked) tracked->removed = false;
     if (stop && stop()) return StoreStatus::Cancelled;
     const std::string path = "PicoPage/cache";
     const auto safe = store_internal::safe_path(root_, path);
     if (safe == StoreStatus::Missing) return StoreStatus::Ok;
     if (safe != StoreStatus::Ok) return safe;
-    return remove_children(root_ + "/" + path, 0, stop);
+    return remove_children(root_ + "/" + path, 0, stop, tracked);
 }
 
 StorageUsage FileStore::storage_usage(const std::function<bool()>& stop) const {
@@ -1368,17 +1472,25 @@ StoreStatus FileStore::save_private(const std::string& name, const std::string& 
 StoreStatus FileStore::remove_private(const std::string& name) const {
     if (name != "network.toml" && name != "sync.toml") return StoreStatus::UnsafePath;
     const auto path = "PicoPage/" + name;
-    const auto safe = store_internal::safe_path(root_, path);
-    if (safe != StoreStatus::Ok) return safe;
-    return unlink((root_ + "/" + path).c_str()) == 0 && sync_directory(root_ + "/PicoPage") ? StoreStatus::Ok : StoreStatus::IoError;
+    bool removed = false;
+    for (const auto& file : {path + ".swap", path + ".tmp", path}) {
+        const auto status = private_file_status(root_, file);
+        if (status == StoreStatus::Missing) continue;
+        if (status != StoreStatus::Ok) return status;
+        if (unlink((root_ + "/" + file).c_str()) != 0 || !sync_directory(root_ + "/PicoPage"))
+            return StoreStatus::IoError;
+        removed = true;
+    }
+    return removed ? StoreStatus::Ok : StoreStatus::Missing;
 }
 
 StoreStatus FileStore::save_cache(const std::string& name, const std::string& bytes,
-                                 std::string_view prefix, std::string_view suffix) const {
+                                 std::string_view prefix, std::string_view suffix, FilePublication* publication) const {
+    if (publication) *publication = FilePublication::Unchanged;
     const auto path = "PicoPage/cache/" + name;
     if (!store_internal::relative_path(path)) return StoreStatus::UnsafePath;
     return resource_parents(root_, path) && write_synced(root_, path + ".tmp", bytes, prefix, suffix) &&
-           publish(root_, path + ".tmp", path) ? StoreStatus::Ok : StoreStatus::IoError;
+           publish(root_, path + ".tmp", path, publication) ? StoreStatus::Ok : StoreStatus::IoError;
 }
 
 namespace {

@@ -159,6 +159,8 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     const auto send = [&] {
         driver.tap(180, 1164);
         driver.present();
+        driver.drag(358, 1120, {320, 1120, 358, 1120});
+        assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
         driver.tap(500, 1120);
         driver.present();
         driver.complete_content();
@@ -195,6 +197,7 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     assert(retry.cancelled->load());
     app.complete_network(retry.id, 200, upload.request.body, "");
     driver.present();
+    assert(std::string_view(app.sync_state()) == "unchecked");
     assert(app.saved_record() == saved && !app.take_network_request());
     close_sync();
     driver.sync_view();
@@ -923,6 +926,36 @@ void run_app_sync_suite(const Context& ctx) {
         const auto counted = compare(second + "h1[1]/text()[1].0", "0.99");
         assert(counted.first == -1 && compare(second + "h1[1]/text()[1].0", "0.01") == counted);
 
+        driver.sync_view();
+        const auto initial = driver.check_remote();
+        app.complete_network(initial.id, 200, "{}", ""); driver.present();
+        driver.tap(180, 1164); driver.present();
+        driver.tap(500, 1120); driver.present(); driver.complete_content();
+        const auto upload = app.take_network_request();
+        assert(upload);
+        driver.confirm_upload(*upload);
+        const auto baseline = *app.saved_record();
+        driver.close(); driver.present(); driver.complete_content();
+        driver.key(Input::K1); driver.present(); driver.complete_content();
+        const auto local = *app.saved_record();
+        assert(local.anchor.resource == baseline.anchor.resource && !(local.anchor == baseline.anchor));
+        const auto keep_local = [&] {
+            assert(app.view() == View::Reading && !app.take_network_request());
+            driver.sync_view();
+            assert(std::string_view(app.sync_state()) == "unchecked" && !app.take_network_request());
+            const auto request = driver.check_remote();
+            app.complete_network(request.id, 200, R"({"progress":"/body/DocFragment[1]/body/h1/text().0","percentage":0.99})", "");
+            driver.present(); driver.complete_content();
+            assert(std::string_view(app.sync_state()) == "different" && app.sync_order() == -1);
+            driver.tap(180, 880); driver.present(); driver.complete_content();
+            assert(app.view() == View::Reading && *app.saved_record() == local && !app.take_network_request());
+        };
+        keep_local();
+        assert(sleep_frame(app)); driver.present();
+        app.wake(); driver.present(); driver.complete_content();
+        assert(*app.saved_record() == local && !app.take_wifi_request() && !app.take_network_request());
+        keep_local();
+
         opened(app, "Books/nonlinear.epub"); driver.present();
         assert(compare(second + "h1[1]/text()[1].0", "0.99").first == 0);
 
@@ -982,7 +1015,10 @@ void run_app_sync_suite(const Context& ctx) {
             driver.present(); driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different" && app.sync_order() == 1);
             const auto choice = app.canvas().pixels();
-            driver.tap(342, 1090); driver.present(); driver.tap(500, 1120); driver.present();
+            driver.tap(342, 1090); driver.present();
+            driver.drag(358, 1120, {320, 1120, 358, 1120});
+            assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
+            driver.tap(500, 1120); driver.present();
             driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different");
             assert(!app.take_network_request() && *app.saved_record() == saved && app.canvas().pixels() != choice);

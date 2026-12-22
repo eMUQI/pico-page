@@ -111,6 +111,11 @@ void totals_and_replay() {
     assert(card.report({0, -1, -2, id, 0, 2}).books[0].progress_percent == -1);
     const auto cache = FileStore::position_cache_name(source.path);
     const auto position = card.store.encode_cached_position(source.path, progress, "next chapter", "46%", i18n::Language::English);
+    auto stale = progress;
+    --stale.local_revision;
+    assert(card.store.save_cache(cache, card.store.encode_cached_position(
+        source.path, stale, "old", "23%", i18n::Language::English)) == ok);
+    assert(card.store.recalled_position(source.path, i18n::Language::English).second.empty());
     assert(card.store.save_cache(cache, position) == ok);
     assert(card.store.recalled_position(source.path, i18n::Language::English).second == "46%");
     assert(card.report({0, -1, -2, id, 0, 2}).books[0].progress_percent == 46);
@@ -129,7 +134,15 @@ void totals_and_replay() {
     assert(card.store.save_cache(cache, position) == ok);
     BookSnapshot snapshot;
     assert(card.store.book_snapshot(source.path, snapshot) == ok);
+    fs::create_directory(card.root / "PicoPage/cache" / (cache + ".tmp"));
     assert(card.store.manage_book(snapshot, false, source.content_id, source.content_revision) == ok);
+    assert(card.store.save_cache(cache, "") == StoreStatus::IoError);
+    const FileStore restarted(card.root.string());
+    assert(restarted.recalled_position(source.path, i18n::Language::English).second.empty());
+    fs::remove(card.root / "PicoPage/cache" / (cache + ".tmp"));
+    assert(card.store.save_cache(cache, legacy) == ok);
+    assert(restarted.recalled_position(source.path, i18n::Language::English).second.empty());
+    assert(card.store.save_cache(cache, position) == ok);
     assert(card.report({0, -1, -2, id, 0, 2}).books[0].progress_percent == -1);
     assert(card.store.commit_statistics(card.writer, source, {{1, 2, 7000},{1, 3, 8000}}) == StoreStatus::Invalid);
     assert(card.store.commit_statistics(card.writer, source, {{4, 65536, 8000}}) == StoreStatus::Invalid);

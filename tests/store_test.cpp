@@ -977,14 +977,38 @@ int main() {
     assert(store.save_progress(managed, second).record);
     put(root / (managed + ".picopage/settings.toml"), "preserved settings");
     BookSnapshot book_state;
+    const std::string large = "Books/large.epub";
+    put(root / large, "book");
+    fs::resize_file(root / large, 256ULL * 1024 * 1024 + 1);
+    assert(store.book_snapshot(large, book_state) == StoreStatus::Invalid);
+    fs::resize_file(root / large, 256ULL * 1024 * 1024);
+    assert(store.inspect_asset(large, asset_size, asset_crc, error) == StoreStatus::Invalid);
+    unsigned checks = 0;
+    assert(store.book_snapshot(large, book_state, [&] { return ++checks == 3; }) == StoreStatus::Cancelled);
+    fs::remove(root / large);
     assert(store.book_snapshot(managed, book_state) == StoreStatus::Ok);
+    for (bool remove : {false, true}) {
+        assert(store.manage_book(book_state, remove, first.book_id, first.content_revision, {}, [] { return false; }) ==
+               StoreStatus::Cancelled);
+        assert(fs::exists(root / managed) && store.load_progress(managed, first.book_id, first.content_revision).record == second);
+    }
     put(managed_progress, first_bytes);
     assert(store.manage_book(book_state, false, first.book_id, first.content_revision) == StoreStatus::ExternalChange);
     assert(get(managed_progress) == first_bytes);
     assert(store.book_snapshot(managed, book_state) == StoreStatus::Ok);
-    put(root / managed, "external replacement");
+    put(root / "Books/new-copy.epub", "replacement book");
+    bool replaced = false;
+    const auto replace_while_reading = [&] {
+        if (!replaced) fs::rename(root / "Books/new-copy.epub", root / managed);
+        replaced = true;
+        return false;
+    };
+    assert(store.manage_book(book_state, true, first.book_id, first.content_revision, replace_while_reading) ==
+           StoreStatus::ExternalChange);
+    assert(get(root / managed) == "replacement book");
+    put(root / managed, "replaced content");
     assert(store.manage_book(book_state, true, first.book_id, first.content_revision) == StoreStatus::ExternalChange);
-    assert(get(root / managed) == "external replacement");
+    assert(get(root / managed) == "replaced content");
     put(root / managed, "managed original");
     assert(store.book_snapshot(managed, book_state) == StoreStatus::Ok);
     assert(store.manage_book(book_state, false, first.book_id, first.content_revision) == StoreStatus::Ok);

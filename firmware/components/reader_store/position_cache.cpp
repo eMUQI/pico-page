@@ -76,13 +76,19 @@ std::pair<std::string, std::string> FileStore::read_cached_position(const std::s
         (language && *language != cached_language) || bytes.compare(language_end + 1, header.size(), header) != 0)
         return {};
     auto start = language_end + 1 + header.size();
+    std::optional<ReadingRecord> saved;
+    if (!required) {
+        saved = store_internal::position_cache_record(root_, path);
+        if (!saved) return {};
+        required = &*saved;
+    }
     if (signed_position) {
         const auto end = bytes.find('\n', start);
         if (end == std::string::npos) return {};
         std::uint64_t stored = 0;
         const auto parsed = std::from_chars(bytes.data() + start, bytes.data() + end, stored);
         if (parsed.ec != std::errc() || parsed.ptr != bytes.data() + end ||
-            (required && signature(header, *required) != stored)) return {};
+            signature(header, *required) != stored) return {};
         start = end + 1;
     }
     const auto split = bytes.find('\n', start);
