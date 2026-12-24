@@ -183,7 +183,7 @@ void ReaderApp::Impl::back() {
     if (view == View::Tools || view == View::Contents || view == View::Typography ||
         view == View::Refresh) {
         reset_contents_jump();
-        show_page(offset);
+        show_current_page();
         return;
     }
     if (view == View::Error) {

@@ -95,6 +95,7 @@ void ReaderApp::Impl::toast(const std::string& message, int top, const ActionBut
 
 void ReaderApp::Impl::draw_tools() {
     typography_preview.reset();
+    if (async_content && !confirmed_page_loaded()) { recover_body(); return; }
     tools_save_pending = session.needs_save();
     view = View::Tools;
     hits.clear();

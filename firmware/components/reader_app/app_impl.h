@@ -1797,6 +1797,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
         return restore_confirmed_position() && show_page(offset);
     }
+    void show_current_page() {
+        if (async_content && !confirmed_page_loaded()) recover_body();
+        else show_page(offset);
+    }
     std::uint32_t restored_offset = 0;
     static bool memory_error(const std::string &detail) {
         return detail.rfind(kChapterMemoryError, 0) == 0;
@@ -2345,6 +2349,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool panel_background(int top, bool live = true) {
         hits.clear();
         if (has_book()) {
+            if (async_content && !confirmed_page_loaded()) { recover_body(); return false; }
             load_fonts();
             if (!render_body(offset)) return false;
             for (const auto &line : page.lines)

@@ -89,7 +89,6 @@ void ReaderApp::Impl::apply_typography() {
         message = layout_changed ? tr("阅读默认已保存，当前书已应用") : tr("阅读默认已保存，本书排版未变");
         if (!layout_changed) {
             load_fonts();
-            if (async_content && !confirmed_page_loaded()) { recover_body(); return; }
             draw_tools();
             overlay();
             return;
@@ -104,8 +103,7 @@ void ReaderApp::Impl::apply_typography() {
     adopt_chapter_cache(std::move(applied_cache));
     if (reader) { chapter_session = std::move(reader); chapter_stream_bytes = reader_bytes; }
     session.change_layout();
-    if (async_content && !confirmed_page_loaded()) recover_body();
-    else show_page(offset);
+    show_current_page();
 }
 void ReaderApp::Impl::apply_refresh(int id) {
     auto values = edit_snapshot.config.settings;

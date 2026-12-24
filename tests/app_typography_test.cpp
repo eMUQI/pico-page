@@ -914,15 +914,22 @@ static void apply_after_cancelled_open_test(const fs::path& root, const fs::path
     assert(app.initialize()); driver.present();
     opened(app, "Books/book.epub"); driver.present(); driver.complete_content();
     const auto shown = *app.saved_record();
-    app.open_book("Books/other.epub"); app.complete_frame(true);
-    assert(app.view() == View::Loading);
-    driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
-    if (app.view() != View::Library) { driver.close(); driver.present(); }
-    assert(app.view() == View::Library);
-    driver.tap(Control::Settings); driver.present();
-    driver.tap(Control::Refresh); driver.present();
-    driver.tap(Control::Typography); driver.present(); driver.complete_content();
-    assert(app.view() == View::Typography);
+    const auto leave_page_unloaded = [&] {
+        app.open_book("Books/other.epub"); app.complete_frame(true);
+        assert(app.view() == View::Loading);
+        driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
+        assert(app.view() == View::Library);
+        driver.tap(Control::Settings); driver.present();
+        driver.tap(Control::Refresh); driver.present();
+        driver.tap(Control::Typography); driver.present(); driver.complete_content();
+        assert(app.view() == View::Typography);
+    };
+    leave_page_unloaded();
+    for (const int tab : {Control::Sync, Control::Refresh, Control::Contents, Control::Back}) {
+        driver.tap(tab); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor == shown.anchor);
+        leave_page_unloaded();
+    }
     const int size = app.font_size_px();
     driver.tap(Control::FontSizeMore); driver.present(); driver.complete_content();
     driver.tap(Control::Apply); driver.present(); driver.complete_content();
