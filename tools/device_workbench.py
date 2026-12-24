@@ -19,8 +19,8 @@ OUTCOMES = ("success", "failure", "cancelled", "timeout", "no_cover")
 
 READING_BODY, HEADER_BACK = (342, 500), (40, 40)
 TOOL_TYPOGRAPHY, TOOL_SYNC = (205, 1150), (342, 1150)
-SYNC_CHECK, SYNC_CANCEL, CONTINUE_OFFLINE, SYNC_STAY = (342, 996), (342, 1096), (342, 1128), (184, 799)
-APPLY = (504, 1136)
+SYNC_CHECK, SYNC_CANCEL, CONTINUE_OFFLINE, SYNC_STAY = (501, 1012), (342, 1012), (342, 1136), (183, 1012)
+FONT_SIZE_LESS, FONT_SIZE_MORE, APPLY = (430, 606), (595, 606), (507, 1012)
 REQUIRED_CONDITIONS = ("hardware", "tf", "books_sha256", "cache", "network")
 
 
@@ -323,20 +323,11 @@ def rounds_of_reading(session, book, rounds, turns, start, long_wait):
 
     def resize(current_px, step_px):
         tap_and_wait_for_view(session, READING_BODY, "tools")
-        panel = act(session, "tap %d %d" % TOOL_TYPOGRAPHY,
-                    lambda s: s.get("view") == "typography" and s.get("pending") == "0"
-                    and s.get("content_busy") == "0" and s.get("frame_ok") == "1",
-                    "confirmed typography preview", long_wait)
-        card_rows = []
-        for top in (724, 880):
-            offset = (top * 684 + 400) // 2
-            border, _ = session.request(f"screen {panel['frame']} {offset} 32")
-            if border["hex"] == "11" * 32:
-                card_rows.append(top)
-        if len(card_rows) != 1:
-            raise AssertionError("could not identify the font-size card on the typography panel")
-        button = (628 if step_px > 0 else 564, card_rows[0] + 44)
-        tap_and_wait_for_view(session, button, "typography", long_wait)
+        act(session, "tap %d %d" % TOOL_TYPOGRAPHY,
+            lambda s: s.get("view") == "typography" and s.get("pending") == "0"
+            and s.get("content_busy") == "0" and s.get("frame_ok") == "1",
+            "confirmed typography preview", long_wait)
+        tap_and_wait_for_view(session, FONT_SIZE_MORE if step_px > 0 else FONT_SIZE_LESS, "typography", long_wait)
         tap_and_wait_for_view(session, APPLY, "reading", long_wait)
         after = wait_for(session, lambda s: settled(s) and int(s["pages"]) > 0, "repagination after typography change", long_wait)
         if int(after["font_px"]) != current_px + step_px:

@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from device_workbench import (Session, analyze, compare, finalize, refresh_check, refresh_scenario,
                               metadata_for, image_observation, image_sync, reading_flow, trend_check, workload_place,
                               stale_image_patches, READING_BODY, HEADER_BACK, TOOL_TYPOGRAPHY, TOOL_SYNC,
-                              SYNC_CHECK, SYNC_CANCEL, CONTINUE_OFFLINE, SYNC_STAY, APPLY)
+                              SYNC_CHECK, SYNC_CANCEL, CONTINUE_OFFLINE, SYNC_STAY,
+                              FONT_SIZE_LESS, FONT_SIZE_MORE, APPLY)
 
 
 class Serial:
@@ -79,7 +80,6 @@ class Reader:
     def tap(self, point):
         s, view = self.state, self.state["view"]
         self.taps.append(point)
-        size_y = 924 if self.faults.get("original_epub") else 768
         if (view, point) == ("reading", READING_BODY):
             s["view"] = "tools"
             self.decoding(2)
@@ -88,8 +88,8 @@ class Reader:
             self.draft = self.font
         elif (view, point) == ("tools", TOOL_SYNC): s["view"] = "sync"
         elif (view, point) == ("tools", HEADER_BACK): s["view"] = "library"
-        elif (view, point) == ("typography", (628, size_y)): self.draft = min(self.draft + 1, self.faults.get("largest", 9))
-        elif (view, point) == ("typography", (564, size_y)): self.draft = max(self.draft - 1, self.faults.get("smallest", -9))
+        elif (view, point) == ("typography", FONT_SIZE_MORE): self.draft = min(self.draft + 1, self.faults.get("largest", 9))
+        elif (view, point) == ("typography", FONT_SIZE_LESS): self.draft = max(self.draft - 1, self.faults.get("smallest", -9))
         elif (view, point) == ("typography", APPLY) and self.draft == self.font: s["view"] = "reading"
         elif (view, point) == ("typography", APPLY):
             self.font = self.draft
@@ -133,12 +133,6 @@ class Reader:
             value = " ".join(f"{k}={v}" for k, v in s.items())
             if s["view"] == "typography" and s["content_busy"]:
                 s.update(content_busy=0, frame=s["frame"] + 1)
-        elif verb.startswith("screen "):
-            _, frame, offset, count = verb.split()
-            assert int(frame) == s["frame"] and s["view"] == "typography"
-            assert int(offset) in (247808, 301160) and count == "32"
-            card_border = int(offset) == (301160 if self.faults.get("original_epub") else 247808)
-            value = "hex=" + ("11" if card_border else "ff") * 32
         elif verb == "trace":
             batch, self.entries = self.entries[:8], self.entries[8:]
             for entry in batch: port.feed(f"PP {ident} {entry}\n".encode())
@@ -176,7 +170,7 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual((result["status"], result["rounds"], len(result["memory"]), result["internal_drop"]), ("pass", 2, 2, 0))
         self.assertEqual(reader.state["page"], 4)
         self.assertEqual(reader.font, 0)
-        self.assertEqual(reader.taps.count((628, 768)), 2)
+        self.assertEqual(reader.taps.count(FONT_SIZE_MORE), 2)
         self.assertEqual(self.finish()["counts"]["busy"], 1)
 
     def test_reading_flow_rejects_skips_unsaved_turns_drift_and_leaks(self):
@@ -190,9 +184,9 @@ class WorkbenchTest(unittest.TestCase):
                     reading_flow(self.start(Serial(Reader(**fault))), "Books/t.epub", 2, 2)
                 self.finish()
         self.output = Path(self.temp.name) / "largest"
-        reader = Reader(largest=0, font_px=56, original_epub=True)
+        reader = Reader(largest=0, font_px=56)
         self.assertEqual(reading_flow(self.start(Serial(reader)), "Books/t.epub", 1, 1)["status"], "pass")
-        self.assertEqual((reader.font, reader.taps.count((564, 924)), reader.taps.count((628, 924))), (0, 1, 1))
+        self.assertEqual((reader.font, reader.taps.count(FONT_SIZE_LESS), reader.taps.count(FONT_SIZE_MORE)), (0, 1, 1))
         self.finish()
         self.output = Path(self.temp.name) / "fixed"
         with self.assertRaisesRegex(AssertionError, "left the size at"):

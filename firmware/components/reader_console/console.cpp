@@ -157,6 +157,9 @@ const char *view_name(View view) {
     case View::TimezoneSettings: return "timezone_settings";
     case View::InputSettings: return "input_settings";
     case View::BookManagement: return "book_management";
+    case View::OrganizeMove: return "organize_move";
+    case View::OrganizeDelete: return "organize_delete";
+    case View::OrganizeResult: return "organize_result";
     case View::SyncSettings: return "sync_settings";
     case View::Portal: return "portal";
     case View::Confirmation:
