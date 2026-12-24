@@ -194,7 +194,7 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
         button(Dismiss, tr("取消"), 262, 368, 160, 64, false, 24);
         loading_cancel = hits.back();
     } else {
-        if (!preview.error.empty() || !draw_page_content(preview, spec, false, &fonts_for(source)))
+        if (!preview.error.empty() || preview.end <= preview.start || !draw_page_content(preview, spec, false, &fonts_for(source)))
             text(tr("预览暂不可用"), 36, 96, 28);
     }
     const auto preview_notice = font_fallback ? tr("所选字体不可用，预览使用替代字体。")

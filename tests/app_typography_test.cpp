@@ -903,11 +903,38 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
 }
 
 
+
+static void apply_after_cancelled_open_test(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    fs::create_directories(root / "Books"); fs::create_directories(root / "Fonts");
+    fs::copy_file(font, root / "Fonts/LXGWWenKai-Regular.ttf");
+    fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+    fs::copy_file(fixtures / "multi-part.epub", root / "Books/other.epub");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "apply-cancelled", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/book.epub"); driver.present(); driver.complete_content();
+    const auto shown = *app.saved_record();
+    app.open_book("Books/other.epub"); app.complete_frame(true);
+    assert(app.view() == View::Loading);
+    driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
+    if (app.view() != View::Library) { driver.close(); driver.present(); }
+    assert(app.view() == View::Library);
+    driver.tap(Control::Settings); driver.present();
+    driver.tap(Control::Refresh); driver.present();
+    driver.tap(Control::Typography); driver.present(); driver.complete_content();
+    assert(app.view() == View::Typography);
+    const int size = app.font_size_px();
+    driver.tap(Control::FontSizeMore); driver.present(); driver.complete_content();
+    driver.tap(Control::Apply); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.font_size_px() != size);
+    assert(app.saved_record()->anchor.resource == shown.anchor.resource);
+}
 }
 
 void run_app_typography_suite(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
+    apply_after_cancelled_open_test(card / "ApplyAfterCancelledOpen", fixtures, ctx.font);
     layout_review_test(card / "LayoutSync", fixtures, ctx.font, false);
     layout_review_test(card / "LayoutAsync", fixtures, ctx.font, true);
     content_font_test(card / "ContentFontSync", fixtures, ctx.font, false);
