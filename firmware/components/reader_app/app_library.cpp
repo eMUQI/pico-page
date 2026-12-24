@@ -419,7 +419,7 @@ void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded
                 if (cover == Cover::None) title_slip(title, x, y, kCardCoverWidth, kCardCoverHeight, 22);
                 else outline(x, y, kCardCoverWidth, kCardCoverHeight);
             }
-            const int status_width = entry.directory ? 0 : std::min(text_width(entry.status, 20), 88);
+            const int status_width = entry.directory || entry.status == tr("未读") ? 0 : std::min(text_width(entry.status, 20), 88);
             label(font, title, x, y + 234, 20, kCardCoverWidth - (status_width ? status_width + 12 : 0));
             if (status_width) label_right(entry.status, x + kCardCoverWidth, y + 234, 20, status_width, muted);
             hits.push_back({x - 18, y - 6, column_step - 6, library_card_pitch - 8, id});
