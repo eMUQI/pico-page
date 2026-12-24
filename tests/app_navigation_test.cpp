@@ -989,6 +989,8 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
         driver.tap(x, y); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading);
         assert(store.load_last_book(detail) == std::optional<std::string>(book_path(last_entry)));
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+        assert(app.view() == View::Library && can_hold(app, Control::Tools));
     }
     assert(store.save_last_book("Archive/resume.epub", detail, 0) == StoreStatus::Ok);
     ReaderApp app(root.string(), "library-resume-open", true, async); Driver driver{app};
@@ -1031,6 +1033,33 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     assert(!app.pending_frame() && can_hold(app, Control::EntryBase));
     driver.tap(Control::EntryBase + home_entries - 1); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>(book_path(home_entries - 1)));
+}
+
+static void library_folder_return_test(const fs::path& root, bool recent, bool async) {
+    write(root / "PicoPage/settings.toml", std::string("schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='") +
+          (recent ? "recent" : "name") + "'\nview='list'\n");
+    constexpr int page_entries = 9;
+    for (int i = 0; i <= page_entries; ++i) write(root / ("Books/Series/book" + std::to_string(i) + ".txt"), "Body.\n");
+    ReaderApp app(root.string(), "library-folder-return", true, async); Driver driver{app};
+    const auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        unsigned spins = 0;
+        do {
+            app.poll_background();
+            if (app.pending_frame()) driver.present();
+            assert(std::chrono::steady_clock::now() < deadline);
+            poll_pause(spins);
+        } while (std::string_view(app.background_state()) == "library-scan");
+    };
+    assert(app.initialize()); driver.present(); settle();
+    driver.tap(Control::EntryBase); driver.present(); settle();
+    driver.key(Input::K3); driver.present(); settle();
+    assert(can_hold(app, Control::EntryBase + page_entries) && !can_hold(app, Control::EntryBase));
+    driver.tap(Control::EntryBase + page_entries); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading);
+    driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); settle();
+    assert(app.view() == View::Library && !can_hold(app, Control::Tools));
+    assert(can_hold(app, Control::EntryBase) == recent && can_hold(app, Control::EntryBase + page_entries) == !recent);
 }
 
 static void library_recent_return_test(const fs::path& root) {
@@ -2166,6 +2195,10 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
             library_resume_pagination_test(card / (std::string("ResumePages") + (grid ? "Grid" : "List") +
                                            (async ? "Async" : "Sync")), fixtures, grid, async);
     library_recent_return_test(card / "LibraryRecentReturn");
+    for (bool async : {false, true})
+        for (bool recent : {false, true})
+            library_folder_return_test(card / (std::string("FolderReturn") + (recent ? "Recent" : "Name") +
+                                       (async ? "Async" : "Sync")), recent, async);
     swipe_test(card / "SwipeList", fixtures, false);
     swipe_test(card / "SwipeGrid", fixtures, true);
     storage_feedback_test(card / "StorageFeedbackSync", false);

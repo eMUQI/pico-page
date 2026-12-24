@@ -840,6 +840,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
+        if (library_resume() || library_listing.recent) library_page = 0;
         scan_library(LibraryScanMode::ReturnFromReading);
         draw_library();
         overlay(true);
