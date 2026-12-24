@@ -77,6 +77,19 @@ static void library_file_tests(const fs::path& root) {
     assert(store.create_library_folder("Books/空") == StoreStatus::Ok && store.remove_library_item("Books/空") == StoreStatus::Ok);
     assert(store.remove_library_item("Books/读完/甲.epub.picopage") == StoreStatus::UnsafePath);
 
+    put(root / "Books/旧书/a.epub.picopage/progress.json", "left");
+    put(root / "Books/旧书/a.epub.picopage/bookmarks/one.json", "left");
+    put(root / "Books/旧书/._a.epub", "mac");
+    put(root / "Books/旧书/.DS_Store", "mac");
+    put(root / "Books/旧书/notes.pdf", "mine");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::FolderNotEmpty);
+    assert(get(root / "Books/旧书/a.epub.picopage/progress.json") == "left" && fs::exists(root / "Books/旧书/._a.epub"));
+    fs::remove(root / "Books/旧书/notes.pdf");
+    fs::create_directories(root / "Books/旧书/内");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::FolderNotEmpty && fs::exists(root / "Books/旧书/a.epub.picopage"));
+    fs::remove(root / "Books/旧书/内");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::Ok && !fs::exists(root / "Books/旧书"));
+
     const auto interrupted = [&](bool book_moved, bool companion_moved) {
         fs::remove_all(root / "Books/x"); fs::remove_all(root / "Books/y");
         put(root / (book_moved ? "Books/y/d.epub" : "Books/x/d.epub"), "book d");

@@ -144,7 +144,7 @@ void ReaderApp::Impl::draw_organizer_deletion() {
     const auto amount = std::to_string(count);
     std::vector<std::string> explanation{organizer_item_names()};
     if (folders < count) explanation.push_back(tr("原书会从 TF 卡删除。阅读记录和排版设置会保留，把同名原书放回原文件夹即可恢复。"));
-    if (folders) explanation.push_back(tr("文件夹只有在完全清空后才能删除。"));
+    if (folders) explanation.push_back(tr("文件夹里没有书时才能删除，留下的阅读记录会一并删除。"));
     sheet(count == 1 ? std::string(folders ? tr("删除这个文件夹？") : tr("删除这本书？")) : !folders ? trf("删除 {count} 本书？", {{"count", amount}}) : folders == count ? trf("删除 {count} 个文件夹？", {{"count", amount}}) :
           trf("删除 {count} 项？", {{"count", amount}}), explanation);
     actions({Back, tr("取消")}, {OrganizeConfirm, folders ? tr("删除") : tr("删除原书")}, Emphasis::Left);
@@ -162,7 +162,7 @@ void ReaderApp::Impl::draw_organizer_result() {
         if (item.status == StoreStatus::Ok) continue;
         if (++failed > results_per_screen) continue;
         const auto reason_text = item.status == StoreStatus::NameInUse ? trf("「{folder}」里已有同名文件或阅读记录", {{"folder", folder_label(parent_folder(item.moved_to))}}) :
-            std::string(item.status == StoreStatus::Cancelled ? tr("已停止，没有处理") : item.status == StoreStatus::FolderNotEmpty ? tr("里面还有书、阅读记录或其他文件") :
+            std::string(item.status == StoreStatus::Cancelled ? tr("已停止，没有处理") : item.status == StoreStatus::FolderNotEmpty ? tr("里面还有书、文件夹或其他文件") :
                         item.status == StoreStatus::Missing ? tr("文件已不在原来的位置") : tr("TF 卡读写失败，请检查后重试"));
         failures.push_back({0, basename(item.path), reason_text, "", Row::Trail::None, true, true});
     }

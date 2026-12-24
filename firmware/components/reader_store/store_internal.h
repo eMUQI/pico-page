@@ -9,6 +9,7 @@ std::optional<ReadingRecord> position_cache_record(const std::string& root, cons
 bool relative_path(const std::string& path);
 StoreStatus safe_path(const std::string& root, const std::string& path);
 bool sync_directory(const std::string& path);
+StoreStatus remove_directory_tree(const std::string& absolute_path);
 enum class FilePathCheck { AllComponents, GeneratedStatisticsOnFat };
 StoreStatus read_file(const std::string& root, const std::string& path,
                       std::size_t limit, std::string& contents,

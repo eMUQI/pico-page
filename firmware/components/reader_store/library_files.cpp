@@ -37,6 +37,36 @@ bool book_name(const std::string& name) {
     return ends_with_ignoring_case(name, ".epub") || ends_with_ignoring_case(name, ".txt");
 }
 
+bool desktop_metadata(const std::string& name) {
+    return name.compare(0, 2, "._") == 0 || strcasecmp(name.c_str(), ".DS_Store") == 0 ||
+           strcasecmp(name.c_str(), "Thumbs.db") == 0 || strcasecmp(name.c_str(), "desktop.ini") == 0;
+}
+
+StoreStatus remove_bookless_folder(const std::string& absolute) {
+    DIR* entries = opendir(absolute.c_str());
+    if (!entries) return StoreStatus::IoError;
+    std::vector<std::string> records, metadata;
+    bool occupied = false;
+    errno = 0;
+    while (const auto* entry = readdir(entries)) {
+        const std::string name(entry->d_name);
+        if (name == "." || name == "..") continue;
+        if (entry->d_type == DT_DIR && ends_with_ignoring_case(name, companion_suffix)) records.push_back(name);
+        else if (entry->d_type == DT_REG && desktop_metadata(name)) metadata.push_back(name);
+        else { occupied = true; break; }
+    }
+    const bool read_failed = !occupied && errno != 0;
+    if (closedir(entries) != 0 || read_failed) return StoreStatus::IoError;
+    if (occupied) return StoreStatus::FolderNotEmpty;
+    for (const auto& name : metadata)
+        if (unlink((absolute + "/" + name).c_str()) != 0) return StoreStatus::IoError;
+    for (const auto& name : records) {
+        const auto status = store_internal::remove_directory_tree(absolute + "/" + name);
+        if (status != StoreStatus::Ok) return status;
+    }
+    return rmdir(absolute.c_str()) == 0 ? StoreStatus::Ok : StoreStatus::IoError;
+}
+
 bool library_path(const std::string& path) {
     if (!store_internal::relative_path(path)) return false;
     for (std::size_t start = 0; start < path.size();) {
@@ -165,18 +195,8 @@ StoreStatus FileStore::remove_library_item(const std::string& path) const {
     struct stat info{};
     if (stat(absolute.c_str(), &info) != 0) return StoreStatus::IoError;
     if (S_ISDIR(info.st_mode)) {
-        DIR* entries = opendir(absolute.c_str());
-        if (!entries) return StoreStatus::IoError;
-        bool empty = true;
-        errno = 0;
-        while (const auto* entry = readdir(entries)) {
-            const std::string_view name(entry->d_name);
-            if (name != "." && name != "..") { empty = false; break; }
-        }
-        const bool read_failed = errno != 0;
-        if (closedir(entries) != 0 || read_failed) return StoreStatus::IoError;
-        if (!empty) return StoreStatus::FolderNotEmpty;
-        if (rmdir(absolute.c_str()) != 0) return StoreStatus::IoError;
+        const auto removed = remove_bookless_folder(absolute);
+        if (removed != StoreStatus::Ok) return removed;
     } else {
         if (!book_name(name_of(path))) return StoreStatus::UnsafePath;
         if (unlink(absolute.c_str()) != 0) return StoreStatus::IoError;

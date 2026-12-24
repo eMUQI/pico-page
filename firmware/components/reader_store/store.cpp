@@ -635,6 +635,12 @@ std::optional<ReadingRecord> position_cache_record(const std::string& root, cons
     return decode(bytes, std::nullopt).record;
 }
 
+StoreStatus remove_directory_tree(const std::string& absolute_path) {
+    const auto status = remove_children(absolute_path, 0, {});
+    if (status != StoreStatus::Ok) return status;
+    return rmdir(absolute_path.c_str()) == 0 ? StoreStatus::Ok : StoreStatus::IoError;
+}
+
 bool sync_directory(const std::string& directory) {
 #ifdef ESP_PLATFORM
     // ESP-IDF FAT VFS does not expose directory descriptors for fsync.
