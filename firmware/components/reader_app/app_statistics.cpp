@@ -562,10 +562,8 @@ void ReaderApp::Impl::draw_statistics() {
         const bool all = statistics_page == StatisticsPage::ClearAll;
         if (all) draw_statistics_settings();
         else draw_statistics_book();
-        std::vector<std::string> consequence;
-        if (!all) consequence.push_back(trf("《{title}》", {{"title", statistics_book_title}}));
-        consequence.push_back(tr("清除后无法恢复。原书、阅读进度和书签将保留。"));
-        sheet(all ? tr("清除全部阅读统计？") : tr("清除本书阅读统计？"), consequence);
+        sheet(all ? tr("清除全部阅读统计？") : tr("清除本书阅读统计？"), {tr("清除后无法恢复。原书、阅读进度和书签将保留。")},
+              "", 0, all ? "" : trf("《{title}》", {{"title", statistics_book_title}}));
         actions({Back, tr("取消")}, {StatisticsConfirm, all ? tr("清除全部") : tr("清除")}, Emphasis::Left);
         break;
     }

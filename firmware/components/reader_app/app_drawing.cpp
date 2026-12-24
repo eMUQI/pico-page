@@ -496,9 +496,11 @@ void ReaderApp::Impl::clear_below(int top) {
 }
 
 int ReaderApp::Impl::sheet(const std::string& title, const std::vector<std::string>& body_text, const std::string& detail,
-                           int extra_height) {
+                           int extra_height, const std::string& book_names) {
     const auto lay_out = [&](int y, bool draw) {
         y = headline(title, y, nullptr, draw) + 20;
+        if (!book_names.empty())
+            y += wrapped(library_text_font(), book_names, page_left, y, page_width, 28, draw, 1, 44) + 12;
         for (const auto& value : body_text) y += paragraph(value, y, 28, 1, page_left, page_width, draw) + 12;
         if (!detail.empty()) y += paragraph(detail, y, 24, muted, page_left, page_width, draw) + 12;
         return y;

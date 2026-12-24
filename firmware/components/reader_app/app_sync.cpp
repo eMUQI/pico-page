@@ -26,7 +26,7 @@ void ReaderApp::Impl::draw_sync_settings() {
                        {AccountPassword, tr("密码"), "", !account.password.empty() ? tr("已填写") : !next.userkey.empty() ? tr("已保存") : tr("未填写")}}) + 48;
     std::vector<Row> manage;
     if (has_book() && unchanged && !txt_name(book_path))
-        manage.push_back({Sync, trf("检查《{title}》的同步", {{"title", document.metadata().title}})});
+        manage.push_back({Sync, trf("检查《{title}》的同步", {{"title", document.metadata().title}}), "", "", Row::Trail::Chevron, true, true});
     if (account.had_saved_config) manage.push_back({AccountRemove, tr("移除同步账户")});
     if (!manage.empty()) y = rows(y, manage) + 36;
     if (has_book() && txt_name(book_path)) y = note(tr("TXT 只保存本机进度，不支持 KOReader 接续。"), y) + 12;

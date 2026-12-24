@@ -110,7 +110,7 @@ void ReaderApp::Impl::draw_move_targets() {
     const auto new_folder = tr("新建文件夹");
     header(tr("移动到"), Back, organizer.from_details ? tr("书籍详情") : tr("整理"), page_right - text_width(new_folder, 28) - 24);
     header_action(OrganizeNewFolder, new_folder);
-    label(trf("点选文件夹，立即移动{names}", {{"names", organizer_item_names()}}), page_left, 136, 24, page_width, muted);
+    label(library_text_font(), trf("点选文件夹，立即移动{names}", {{"names", organizer_item_names()}}), page_left, 136, 24, page_width, muted);
     const auto& folders = organizer.work->folders;
     const auto screens = std::max<std::size_t>(1, (folders.size() + targets_per_screen - 1) / targets_per_screen);
     organizer.folder_page = std::min(organizer.folder_page, screens - 1);
@@ -142,11 +142,11 @@ void ReaderApp::Impl::draw_organizer_deletion() {
         if (const auto* entry = listed_entry(path)) folders += entry->directory;
     const auto count = organizer.selected.size();
     const auto amount = std::to_string(count);
-    std::vector<std::string> explanation{organizer_item_names()};
+    std::vector<std::string> explanation;
     if (folders < count) explanation.push_back(tr("原书会从 TF 卡删除。阅读记录和排版设置会保留，把同名原书放回原文件夹即可恢复。"));
     if (folders) explanation.push_back(tr("文件夹里没有书时才能删除，留下的阅读记录会一并删除。"));
     sheet(count == 1 ? std::string(folders ? tr("删除这个文件夹？") : tr("删除这本书？")) : !folders ? trf("删除 {count} 本书？", {{"count", amount}}) : folders == count ? trf("删除 {count} 个文件夹？", {{"count", amount}}) :
-          trf("删除 {count} 项？", {{"count", amount}}), explanation);
+          trf("删除 {count} 项？", {{"count", amount}}), explanation, "", 0, organizer_item_names());
     actions({Back, tr("取消")}, {OrganizeConfirm, folders ? tr("删除") : tr("删除原书")}, Emphasis::Left);
 }
 

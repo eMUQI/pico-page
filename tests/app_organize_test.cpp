@@ -140,9 +140,32 @@ void book_end_test(const fs::path& root, bool async) {
     assert(app.view() == View::Library);
 }
 
+
+void rare_name_test(const fs::path& root, const fs::path& font) {
+    fs::create_directories(root / "Books"); fs::create_directories(root / "Fonts");
+    fs::copy_file(font, root / "Fonts/LXGWWenKai-Regular.ttf");
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\n");
+    for (const auto* name : {"冊.txt", "龘.txt"}) write(root / "Books" / name, "text\n");
+    ReaderApp app(root.string(), "rare-name-test", true, false); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    driver.tap(Control::OrganizeOpen); driver.present();
+    const auto sheet = [&](int row) {
+        driver.tap(Control::EntryBase + row); driver.present();
+        driver.tap(Control::OrganizeDelete); driver.present();
+        assert(app.view() == View::OrganizeDelete);
+        constexpr int text_top = 720;
+        const auto& canvas = app.canvas();
+        const std::vector<std::uint8_t> text(canvas.data() + text_top * canvas.stride(), canvas.data() + canvas.pixels().size());
+        driver.tap(Control::Back); driver.present();
+        driver.tap(Control::EntryBase + row); driver.present();
+        return text;
+    };
+    assert(sheet(0) != sheet(1));
+}
 }
 
 void run_app_organize_suite(const Context& ctx) {
+    rare_name_test(ctx.card / "OrganizeRareName", ctx.font);
     for (const bool async : {false, true}) {
         const std::string mode = async ? "Async" : "Sync";
         organize_test(ctx.card / ("Organize" + mode), ctx.fixtures, async);

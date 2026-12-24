@@ -249,22 +249,27 @@ void ReaderApp::Impl::draw_entry() {
 
 void ReaderApp::Impl::draw_entry_field(int y, const std::string& suffix) {
     constexpr int height = 80, size = 32, dot_radius = 6, dot_pitch = 22;
-    const int middle = y + height / 2 - 1, suffix_width = suffix.empty() ? 0 : text_width(suffix, size);
+    const bool names_file = entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName;
+    auto& font = names_file ? library_text_font() : ui;
+    const FontSizeRestore restore(font, &font == &body);
+    const int middle = y + height / 2 - 1, suffix_width = suffix.empty() ? 0 : text_width(font, suffix, size);
     const int limit = page_width - suffix_width - 12;
     const auto shown = decode_utf8(entry.value);
-    ui.set_pixel_size(size);
-    const auto advance = [&](std::size_t index) { return entry.masked ? dot_pitch : ui.advance(shown[index]); };
+    if (!font.set_pixel_size(size)) return;
+    const auto advance = [&](std::size_t index) { return entry.masked ? dot_pitch : font.advance(shown[index]); };
     std::size_t begin = shown.size();
     for (int used = 0; begin > 0 && used + advance(begin - 1) <= limit; --begin) used += advance(begin - 1);
     int x = page_left;
-    const int baseline = top_for_middle(ui, size, middle) + ui.metrics().ascender;
+    const int top = top_for_middle(font, size, middle);
+    font.set_pixel_size(size);
+    const int baseline = top + font.metrics().ascender;
     for (std::size_t i = begin; i < shown.size(); ++i) {
         if (entry.masked) disc(x + dot_radius, middle, dot_radius);
-        else ui.draw(canvas, shown[i], x, baseline, 1, false);
+        else font.draw(canvas, shown[i], x, baseline, 1, false);
         x += advance(i);
     }
     canvas.fill_rect(x + 3, middle - 20, 3, 40, 1);
-    if (!suffix.empty()) label(suffix, x + 12, middle - 20, size, suffix_width, muted);
+    if (!suffix.empty()) label(font, suffix, x + 12, middle - 20, size, suffix_width, muted);
     rule(y + height - 2, 1);
 }
 

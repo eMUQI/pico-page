@@ -1303,7 +1303,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void actions(const ActionButton& left, const ActionButton& right, Emphasis emphasis = Emphasis::Right,
                  int y = action_top);
     int sheet(const std::string& title, const std::vector<std::string>& body, const std::string& detail = {},
-              int extra_height = 0);
+              int extra_height = 0, const std::string& book_names = {});
     void clear_below(int top);
     int header_action(int id, const std::string& title, int right = page_right);
     void draw_toolbar(int current);
