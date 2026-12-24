@@ -195,7 +195,14 @@ void ReaderApp::Impl::folder_icon(int x, int y, int width, int height, std::uint
     stroke({{left, top}, {tab, top}, {shoulder, step}, {right, step}, {right, bottom}, {left, bottom}, {left, top}}, 2.5f, gray);
 }
 
-void ReaderApp::Impl::title_slip(const std::string& title, int x, int y, int width, int height, int size) {
+static std::string without_title_marks(const std::string& name) {
+    constexpr std::string_view opening = "《", closing = "》";
+    if (name.compare(0, opening.size(), opening) != 0) return name;
+    return name.substr(opening.size(), name.find(closing) - opening.size());
+}
+
+void ReaderApp::Impl::title_slip(const std::string& name, int x, int y, int width, int height, int size) {
+    const auto title = without_title_marks(name);
     auto& font = library_text_font();
     canvas.fill_rect(x, y, width, height, 15);
     outline(x, y, width, height);

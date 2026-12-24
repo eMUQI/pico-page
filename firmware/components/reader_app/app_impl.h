@@ -1247,7 +1247,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void toggle_mark(int x, int middle, bool on);
     void current_mark(int middle, int x = 14);
     void folder_icon(int x, int y, int width, int height, std::uint8_t gray = 1);
-    void title_slip(const std::string& title, int x, int y, int width, int height, int size);
+    void title_slip(const std::string& name, int x, int y, int width, int height, int size);
     void rule(int y, std::uint8_t gray = hairline, int x = page_left, int width = page_width) {
         canvas.fill_rect(x, y, width, 2, gray);
     }
