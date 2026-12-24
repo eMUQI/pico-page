@@ -1606,7 +1606,7 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.view() == View::Loading && app.content_busy());
         driver.refresh(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor == switched_record->anchor);
-        assert(identity_hash_count() == sleep_scans + 1);
+        assert(identity_hash_count() == sleep_scans);
         assert(app.open_book("Books/cover.epub"));
         const auto before_failure = app.saved_record();
         app.complete_frame(false);

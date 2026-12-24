@@ -1060,6 +1060,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::unique_ptr<ContentJob> take_foreground_job();
     void poll_content(bool allow_inline = true);
 
+    void release_storage_readers();
     void stop_counting_job() {
         sleep_cover_deadline.reset();
         if (counting_job) {

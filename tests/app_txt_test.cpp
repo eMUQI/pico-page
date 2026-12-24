@@ -247,9 +247,11 @@ void run_app_txt_suite(const Context& ctx) {
 
             const auto confirmed = *app.saved_record();
             const auto pixels = app.canvas().pixels();
+            const auto hashes = identity_hash_count();
             assert(sleep_frame(app)); driver.present();
             app.wake(); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && *app.saved_record() == confirmed && app.canvas().pixels() == pixels);
+            assert(identity_hash_count() == hashes);
         }
         driver.key(Input::K1); driver.present(); driver.complete_content();
         const auto saved = *app.saved_record();
@@ -272,17 +274,24 @@ void run_app_txt_suite(const Context& ctx) {
             assert(FileStore(home.string()).load_progress(path, saved.book_id, revision).record->anchor == saved.anchor);
         }
         if (async && encoding == TxtEncoding::Gb18030) {
-            assert(sleep_frame(app)); driver.present();
             const auto progress_path = home / (path + ".picopage/progress.json");
             const auto progress = read(progress_path);
             const auto modified = fs::last_write_time(home / path);
             auto changed = original;
             changed.replace(0, 2, "\xd2\xd2");
             assert(changed != original && changed.size() == original.size());
-            write(home / path, changed);
-            fs::last_write_time(home / path, modified);
-            app.wake(); driver.present(); driver.complete_content();
-            assert(app.view() == View::Error && read(progress_path) == progress);
+            for (const bool storage_handed_over : {false, true}) {
+                assert(app.view() == View::Reading && sleep_frame(app)); driver.present();
+                write(home / path, changed);
+                fs::last_write_time(home / path, storage_handed_over ? modified : modified + std::chrono::seconds(2));
+                if (storage_handed_over) app.invalidate_identity_cache();
+                app.wake(); driver.present(); driver.complete_content();
+                assert(app.view() == View::Error && read(progress_path) == progress);
+                write(home / path, original);
+                fs::last_write_time(home / path, modified);
+                opened(app, path); driver.present();
+                assert(app.saved_record()->anchor == saved.anchor && read(progress_path) == progress);
+            }
         }
     }
 }
