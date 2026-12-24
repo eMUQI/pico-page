@@ -49,6 +49,49 @@ void run_sleep_worker_checks(const Context& ctx) {
         driver.present();
         assert(read(config) == replacement && read(card / "OldCard/PicoPage/settings.toml") == original);
     }
+    for (const std::string screen : {"cover", "reading", "simple"}) {
+        const auto root = card / ("SleepWhileLoading-" + screen);
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        write(root / "PicoPage/settings.toml", read(root / "PicoPage/settings.toml") + "[power]\nsleep_screen = \"" + screen + "\"\n");
+        ReaderApp app(root.string(), "sleep-loading", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto turn_until_loading = [&] {
+            for (int turns = 0; turns < 20; ++turns) {
+                driver.key(Input::K3);
+                if (!app.pending_frame() && app.content_busy()) return;
+                driver.present(); driver.complete_content();
+            }
+            assert(!"no chapter load started");
+        };
+        turn_until_loading();
+        auto shown = *app.saved_record();
+        assert(app.begin_sleep());
+        if (app.pending_frame()) app.complete_frame(true);
+        while (!app.prepare_sleep()) assert(app.sleep_pending());
+        app.complete_frame(true);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+        turn_until_loading(); app.poll_background();
+        assert(app.begin_sleep());
+        if (app.pending_frame()) app.complete_frame(true);
+        app.prepare_sleep(); app.cancel_sleep();
+        driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor != shown.anchor);
+        driver.key(Input::K1); driver.present(); driver.complete_content();
+        turn_until_loading(); app.poll_background();
+        shown = *app.saved_record();
+        assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
+        shot(("sleep-loading-" + screen).c_str(), app);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+        assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
+        app.wake(); driver.present();
+        assert(app.view() == View::Library);
+    }
     {
         const auto root = card / "SleepSaveFailure";
         fs::create_directories(root / "Books");

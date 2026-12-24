@@ -298,7 +298,8 @@ void ReaderApp::Impl::draw_sleep() {
     hits.clear();
     if (card_available) load_fonts();
     const bool show_book = sleep_screen_shows_book();
-    if (show_book && !restore_confirmed_position()) return;
+    const bool show_page = show_book && (!async_content || confirmed_page_loaded());
+    if (show_page && !restore_confirmed_position()) return;
     if (settings.sleep_screen == "custom" && custom_sleep_image) {
         canvas = *custom_sleep_image;
         custom_sleep_image.reset();
@@ -310,7 +311,7 @@ void ReaderApp::Impl::draw_sleep() {
         : sleep_onboarding ? tr("按电源键继续引导") : sleep_origin == Origin::Settings ? tr("按电源键返回设置")
         : sleep_origin == Origin::Library || !card_available ? tr("按电源键返回书库") : tr("按电源键继续阅读"));
     const auto& metadata = document.metadata();
-    if (show_book && settings.sleep_screen == "reading") {
+    if (show_page && settings.sleep_screen == "reading") {
         if (!render_body(offset)) return;
         constexpr int strip_top = 1080;
         clear_below(strip_top);
@@ -345,13 +346,15 @@ void ReaderApp::Impl::draw_sleep() {
                 title_slip(metadata.title, cover_left, cover_top, sleep_cover_width, sleep_cover_height, 52);
                 label_center(library_text_font(), author, page_left, details_top + 8, page_width, 28, muted);
             }
-            const auto end = session.visible_record() ? confirmed_page_end : loaded_part(offset);
-            progress_bar(222, 960, 240, book_percent_value(chapter_index, end, offset));
-            draw_sleep_position(984);
+            if (show_page) {
+                const auto end = session.visible_record() ? confirmed_page_end : loaded_part(offset);
+                progress_bar(222, 960, 240, book_percent_value(chapter_index, end, offset));
+                draw_sleep_position(984);
+            }
         }
     } else {
         const int bottom = draw_title_plaque(show_book ? metadata.title : "Pico Page", 460);
-        if (show_book) draw_sleep_position(bottom + 48);
+        if (show_page) draw_sleep_position(bottom + 48);
     }
     label_center(hint, page_left, 1140, page_width, 24, low_battery ? 1 : muted);
     view = View::Sleeping;

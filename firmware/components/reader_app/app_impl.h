@@ -350,7 +350,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
     bool sleep_destination_captured = false;
-    bool sleep_waiting_for_dictionary = false;
+    bool sleep_waiting_for_worker = false;
     bool usb_prepared = false, usb_active = false, usb_confirm = false;
     UsbTransferAction usb_action = UsbTransferAction::None;
     std::optional<View> usb_request_view;
@@ -480,6 +480,15 @@ struct ReaderApp::Impl final : DisplayBackend {
     void cancel_covers() {
         ++cover_generation; pending_covers.reset(); visible_requests.clear();
         if (cover_job) cover_job->cancel();
+    }
+    void pause_covers() {
+        if (!cover_job || cover_job->request.generation != cover_generation) return;
+        ++cover_generation;
+        if (cover_job->request.kind == ContentJob::Kind::LibraryCovers) {
+            pending_covers = cover_job->request;
+            pending_covers->generation = cover_generation;
+        }
+        cover_job->cancel();
     }
     void stop_covers() { cancel_covers(); cover_job.reset(); }
     void poll_covers(bool input_pending);
@@ -612,6 +621,19 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool bookmark_drain_failed = false;
     std::string bookmark_drain_message;
     std::string bookmark_error;
+    void pause_foreground() {
+        const auto& request = foreground_job->request;
+        if (request.management || request.library_edit || request.kind == ContentJob::Kind::ClearCache) {
+            foreground_job->resume();
+            return;
+        }
+        if (request.generation == foreground_generation && !ContentJob::dictionary_kind(request.kind) &&
+            (content_loading || inline_image_pending)) {
+            pending_content = request;
+            pending_content->generation = ++foreground_generation;
+        }
+        foreground_job->cancel();
+    }
     void wait_for_foreground() {
         if (!foreground_job || !foreground_job->started()) return;
         foreground_job->resume();
@@ -1066,6 +1088,13 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sleep_screen_shows_book() const {
         return card_available && has_book() && (sleep_origin == Origin::Reading || settings.sleep_screen != "cover");
     }
+    bool confirmed_page_loaded() const {
+        const auto record = session.visible_record() ? session.visible_record() : session.saved_record();
+        std::size_t index;
+        std::uint32_t position;
+        return record && document.chapter_index_for(record->anchor.resource, index) && index == chapter_index &&
+               chapter.resource == record->anchor.resource && chapter.offset_for(record->anchor, position);
+    }
     void prepare_sleep_cover() {
         if (counting_job) return;
         sleep_cover_image.reset();
@@ -1132,14 +1161,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (save_job) return;
         saving_request = session.request_save();
         if (!saving_request && (!session.visible_record() || last_recorded == book_path || recent_save_failed)) return;
-        if (cover_job && cover_job->request.generation == cover_generation) {
-            ++cover_generation;
-            if (cover_job->request.kind == ContentJob::Kind::LibraryCovers) {
-                pending_covers = cover_job->request;
-                pending_covers->generation = cover_generation;
-            }
-            cover_job->cancel();
-        }
+        pause_covers();
         ContentJob::Request request;
         request.kind = ContentJob::Kind::SaveProgress; request.root = root; request.relative_path = book_path;
         request.record = saving_request ? saving_request->record : *session.visible_record();
