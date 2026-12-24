@@ -105,13 +105,17 @@ def generate(directory: Path) -> None:
     blanks = ["leading", "middle", "adjacent", "trailing"]
     for name in blanks:
         linear[f"EPUB/{name}.xhtml"] = pagination_items["blank" if name == "middle" else "breaks"]
+    linear["EPUB/adjacent.xhtml"] = ('<html><head><title>第二部分</title><link rel="stylesheet" href="book.css"/></head>'
+                                     '<body class="part"><div class="part"></div></body></html>')
+    linear["EPUB/unshown.xhtml"] = linear["EPUB/unshown-last.xhtml"] = pagination_items["styled"]
     linear["EPUB/chapter1.xhtml"] = '<html><body><p>甲</p><p id="last">乙</p></body></html>'
-    linear["EPUB/nav.xhtml"] = linear["EPUB/nav.xhtml"].replace('href="chapter1.xhtml"', 'href="chapter1.xhtml#last"')
+    linear["EPUB/nav.xhtml"] = linear["EPUB/nav.xhtml"].replace('href="chapter1.xhtml"', 'href="chapter1.xhtml#last"').replace(
+        "</ol>", '<li><a href="adjacent.xhtml">第二部分</a></li></ol>')
     linear["EPUB/chapter2.xhtml"] = "<html><body><p>乙</p></body></html>"
     linear["EPUB/package.opf"] = linear["EPUB/package.opf"].split("</manifest>")[0] + "".join(
-        f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>' for name in blanks
+        f'<item id="{name}" href="{name}.xhtml" media-type="application/xhtml+xml"/>' for name in blanks + ["unshown", "unshown-last"]
     ) + "</manifest><spine>" + "".join(f'<itemref idref="{name}"/>' for name in (
-        "leading", "one", "middle", "adjacent", "two", "trailing")) + "</spine></package>"
+        "leading", "one", "middle", "adjacent", "unshown", "two", "trailing", "unshown-last")) + "</spine></package>"
     write_fixture(directory / "linear-empty.epub", linear)
     linear["EPUB/chapter1.xhtml"] = pagination_items["blank"]
     linear["EPUB/chapter2.xhtml"] = "<html><body><p/></body></html>"

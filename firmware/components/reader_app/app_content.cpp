@@ -702,7 +702,7 @@ void ReaderApp::Impl::finish_chapter(ContentJob& job, PageTurnOrigin origin) {
     }
     chapter_stream_bytes = job.request.chapter_session == chapter_session ? job.result.chapter_stream_bytes : 0;
     content_loading = false; chapter_feedback_after.reset();
-    if (job.result.error == kEmptyChapter && job.request.navigation == ChapterNavigation::Turn) {
+    if (chapter_shows_nothing(job.result.error) && job.request.navigation == ChapterNavigation::Turn) {
         restore_after_empty_turn(job.request.target == ContentJob::Target::Start);
         return;
     }

@@ -1131,7 +1131,7 @@ struct ChapterParser {
         if (!seen_body || (empty && detail == ChapterLoad::Mapping))
             return "Chapter contains no supported body content";
         if (empty && (unsupported_body_markup || unverified_styles || xml.html))
-            return "Unsupported chapter body or style";
+            return kUnsupportedChapter;
         if (empty && (detail == ChapterLoad::Original || detail == ChapterLoad::Reading)) return kEmptyChapter;
         return nullptr;
     }
@@ -1495,8 +1495,7 @@ struct ChapterParser {
         if (author && inline_css.size() > 4096) { xml.stop(kAuthorUnavailable); return; }
         if (!author && !inline_css.empty()) retain_css("_ {" + std::string(inline_css) + "}");
         if (!unverified_styles && chapter.runs.empty() &&
-            (name == "style" || (name == "link" && !attr_view(attrs, "href").empty()) ||
-             (frame.body && !attr_view(attrs, "background").empty())))
+            (name == "style" || (frame.body && !attr_view(attrs, "background").empty())))
             unverified_styles = true;
         if (!inline_css.empty() && chapter.runs.empty() && (name == "body" || !unverified_styles))
             check_background(frame, inline_css);

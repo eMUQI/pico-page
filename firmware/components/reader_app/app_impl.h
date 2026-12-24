@@ -1822,7 +1822,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             release(chapter);
             loaded = load(candidate, detail);
         }
-        if (!loaded && turning && detail == kEmptyChapter) {
+        if (!loaded && turning && chapter_shows_nothing(detail)) {
             restore_after_empty_turn(index > chapter_index);
             return false;
         }
@@ -1861,7 +1861,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool seek_fragment(std::size_t index, const std::string &fragment, std::uint32_t &position,
                        const std::string &missing) {
         position = 0;
-        if (fragment.empty()) return load_chapter(index);
+        if (fragment.empty()) return load_chapter(index, 0, ChapterNavigation::Open);
         const auto holds = [&](const Chapter &part) {
             std::uint32_t ignored;
             return part.fragment_offset(fragment, ignored);

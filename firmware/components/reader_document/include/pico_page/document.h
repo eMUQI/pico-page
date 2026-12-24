@@ -205,8 +205,11 @@ private:
 /** Frees all memory held by a chapter; assigning an empty chapter may keep string capacity. */
 void release(Chapter& chapter);
 
-/** Reading or Original parsed a complete, supported EPUB body with no content. */
+/** Reading or Original parsed a complete, supported EPUB body with no content. Linked style sheets are not inspected. */
 inline constexpr char kEmptyChapter[] = "Chapter body is empty";
+/** Reading or Original found no content but could not rule out content it does not support. */
+inline constexpr char kUnsupportedChapter[] = "Unsupported chapter body or style";
+inline bool chapter_shows_nothing(std::string_view error) { return error == kEmptyChapter || error == kUnsupportedChapter; }
 
 /** Exact load_chapter error when its stop callback requests cancellation. */
 inline constexpr char kChapterCancelled[] = "Chapter load cancelled";

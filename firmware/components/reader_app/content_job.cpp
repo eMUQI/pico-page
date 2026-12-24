@@ -1608,7 +1608,7 @@ bool load_reading_content(const FileStore& store, EpubDocument& document, std::s
                           const std::function<bool()>& stop, ContentCacheEntry* cache, bool cache_checked, bool sequential) {
     const auto& spine = document.spine();
     while (!load_content(store, document, index, chapter, error, detail, part, stop, cache, cache_checked, sequential)) {
-        if (error != kEmptyChapter || navigation == ChapterNavigation::Exact) return false;
+        if (!chapter_shows_nothing(error) || navigation == ChapterNavigation::Exact) return false;
         do {
             if (stop && stop()) { error = kChapterCancelled; return false; }
             if (part == kLastChapterPart) {
@@ -1774,13 +1774,16 @@ void ContentJob::load_chapter() {
             }
             if (!document.load_chapter_at_byte(request.chapter, request.part, source_offset,
                                                result.chapter, position, result.error, detail, stop)) return;
-        } else if (request.fragment.empty()) {
-            if (!load_content(store, document, request.chapter, result.chapter, result.error, detail,
-                              0, stop, &result.content_cache, false, keep_original_stream)) return;
         } else {
             const auto match = [&](const Chapter& part) { return part.fragment_offset(request.fragment, position); };
-            if (!find_content(store, document, request.chapter, result.chapter, result.error, detail, match,
-                              stop, &result.content_cache, keep_original_stream)) return;
+            const bool found = request.fragment.empty()
+                ? load_content(store, document, request.chapter, result.chapter, result.error, detail,
+                               0, stop, &result.content_cache, false, keep_original_stream)
+                : find_content(store, document, request.chapter, result.chapter, result.error, detail, match,
+                               stop, &result.content_cache, keep_original_stream);
+            if (!found && (result.error != kEmptyChapter ||
+                !load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+                                      0, ChapterNavigation::Open, stop, &result.content_cache, false, keep_original_stream))) return;
         }
         result.offset = position;
         if (request.target == Target::Fragment && result.offset >= result.chapter.text.size() && !result.chapter.last_part) {

@@ -33,6 +33,10 @@ static void empty_chapter_test(const fs::path& root, const fs::path& fixtures, b
     assert(app.view() == View::Reading && app.saved_record() == second);
     driver.key(Input::K1); driver.present();
     assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == first.anchor);
+    driver.tap(342, 500); driver.present();
+    driver.tap(Control::Contents); driver.present();
+    driver.tap(Control::TocBase + 2); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.saved_record()->anchor.resource == "EPUB/chapter2.xhtml");
 
     fs::copy_file(fixtures / "all-empty.epub", root / "Books/empty.epub");
     app.open_book("Books/empty.epub");
