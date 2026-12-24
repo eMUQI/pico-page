@@ -252,7 +252,7 @@ void ReaderApp::Impl::reclaim_caches() {
     if (counting_job && counting_job->request.session && counting_job->request.generation == counting_generation &&
         counting_blocked == chapter_index) return;
     const StageTimer timer{"cache_reclaim"};
-    if (!covers.empty()) { covers.clear(); ++cache_evictions; }
+    if (release_cover_images()) ++cache_evictions;
     bool dropped = false;
     constexpr std::size_t pressure_check_bytes = 16 * 1024;
     std::size_t reclaimed_since_check = pressure_check_bytes;

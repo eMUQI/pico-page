@@ -909,7 +909,7 @@ bool ReaderApp::prepare_sleep() {
     impl_->clear_prefetch();
     impl_->release_counting();
     if (impl_->card_available && impl_->settings.sleep_screen == "custom" && !impl_->custom_sleep_attempted) {
-        impl_->covers.clear(); impl_->make_room_for_cold_image();
+        impl_->release_cover_images(); impl_->make_room_for_cold_image();
         impl_->prepare_custom_sleep(true);
         if (impl_->counting_job) {
             impl_->sleep_waiting_for_cover = false;
@@ -920,7 +920,7 @@ bool ReaderApp::prepare_sleep() {
     const bool show_book = impl_->sleep_screen_shows_book();
     if (!cover_attempted && impl_->async_content && impl_->settings.sleep_screen == "cover" &&
         show_book && !txt_name(impl_->book_path)) {
-        impl_->covers.clear(); impl_->make_room_for_cold_image();
+        impl_->release_cover_images(); impl_->make_room_for_cold_image();
         impl_->prepare_sleep_cover();
         if (impl_->counting_job) {
             impl_->sleep_waiting_for_cover = true;

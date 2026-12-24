@@ -165,7 +165,7 @@ void ReaderApp::Impl::change_epub_layout() {
     pending_content = std::move(request);
     loading(tr("正在准备排版预览…"));
     clear_body_cache();
-    covers.clear();
+    release_cover_images();
     trim_glyph_caches_for_free_memory(2U * 1024 * 1024);
 }
 

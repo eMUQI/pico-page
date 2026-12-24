@@ -131,6 +131,27 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
     prefetch_done = true;
 }
 
+void ReaderApp::Impl::remember_cover(CoverThumbnail cover) {
+    const auto has_image = [](const auto& item) { return !item.pixels.empty(); };
+    std::size_t limit = kCoverlessBooks;
+    if (has_image(cover)) {
+        limit = kRoomyCoverSlots;
+#ifdef ESP_PLATFORM
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < kRoomyCoverFreeBytes) limit = kCoverSlots;
+#endif
+    }
+    const auto same_kind = [&](const auto& item) { return has_image(item) == has_image(cover); };
+    for (auto held = static_cast<std::size_t>(std::count_if(covers.begin(), covers.end(), same_kind)); held >= limit; --held)
+        covers.erase(std::find_if(covers.begin(), covers.end(), same_kind));
+    covers.push_back(std::move(cover));
+}
+
+bool ReaderApp::Impl::release_cover_images() {
+    const auto held = covers.size();
+    covers.erase(std::remove_if(covers.begin(), covers.end(), [](const auto& item) { return !item.pixels.empty(); }), covers.end());
+    return covers.size() != held;
+}
+
 void ReaderApp::Impl::poll_covers(bool input_pending) {
     if (poll_library_scan(input_pending)) return;
     if (!library_work_allowed() && (cover_job || pending_covers)) cancel_covers();
@@ -167,8 +188,7 @@ void ReaderApp::Impl::poll_covers(bool input_pending) {
                 }
                 if (!source.cover) continue;
                 if (!item.cover) { retry = true; continue; }
-                if (covers.size() == kCoverSlots) covers.erase(covers.begin());
-                covers.push_back({source.path, 0, 0, std::move(*item.cover), std::move(item.title), std::move(item.author)});
+                remember_cover({source.path, 0, 0, std::move(*item.cover), std::move(item.title), std::move(item.author)});
                 changed = true;
             }
             if (job->result.deferred_library_covers) {
@@ -297,7 +317,7 @@ bool ReaderApp::Impl::begin_image(std::size_t start, const graphics::Page& plann
     request.generation = foreground_generation; request.chapter = chapter_index;
     request.part = chapter.part; request.offset = start;
     pending_content = std::move(request);
-    clear_prefetch(); covers.clear(); make_room_for_cold_image();
+    clear_prefetch(); release_cover_images(); make_room_for_cold_image();
 #ifdef ESP_PLATFORM
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ContentJob::cold_image_memory_required_bytes + 256U * 1024) {
         recent_chapter_cache.reset(); recent_cache_write_needed = false;
@@ -381,7 +401,7 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
         content_loading = true; view = View::Loading; hits.clear(); loading_cancel = {};
         chapter_feedback_after = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     } else loading(tr("正在准备章节…"));
-    clear_body_cache(); clear_prefetch(); covers.clear(); release(chapter); page = {};
+    clear_body_cache(); clear_prefetch(); release_cover_images(); release(chapter); page = {};
     author_fonts.clear(); author_fonts_released = false;
     if (prepared) { ++chapter_prefetch_hits; finish_chapter(*prepared, origin); }
     return true;

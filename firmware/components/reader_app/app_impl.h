@@ -456,8 +456,11 @@ struct ReaderApp::Impl final : DisplayBackend {
         std::vector<std::uint8_t> pixels;
         std::string title = {}, author = {};
     };
-    static constexpr std::size_t kCoverSlots = 10;
+    static constexpr std::size_t kCoverSlots = 10, kRoomyCoverSlots = 30, kCoverlessBooks = 128;
+    static constexpr std::size_t kRoomyCoverFreeBytes = 3U * 1024 * 1024;
     std::vector<CoverThumbnail> covers;
+    void remember_cover(CoverThumbnail cover);
+    bool release_cover_images();
     std::unique_ptr<ContentJob> cover_job;
     std::optional<ContentJob::Request> pending_covers;
     std::vector<ContentJob::CoverSource> visible_requests;
@@ -1018,7 +1021,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             request.layout.width = detail_cover_width; request.layout.height = detail_cover_height;
         }
         pending_content = std::move(request);
-        clear_prefetch(); covers.clear();
+        clear_prefetch(); release_cover_images();
         loading(tr("正在准备书籍…"));
         if (kind == ContentJob::Kind::Open) { clear_body_cache(); release_author_fonts(); release(chapter); page = {}; }
         return true;

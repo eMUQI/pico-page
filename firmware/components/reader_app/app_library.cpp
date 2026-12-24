@@ -144,10 +144,7 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
                 app_detail::order_library_listing(library_listing, work.settings, folder, work.resume, work.history, preserve_status);
                 work.listing = std::move(library_listing);
             }
-            if (work.listing.status == LibraryScan::NoMemory && !covers.empty()) {
-                covers.clear();
-                return true;
-            }
+            if (work.listing.status == LibraryScan::NoMemory && release_cover_images()) return true;
             adopt_library_listing(std::move(work.listing), work.settings);
             draw_library(); overlay();
         }
@@ -263,8 +260,7 @@ ReaderApp::Impl::Cover ReaderApp::Impl::draw_cover(const Entry &entry, int x, in
                 pixels = std::move(*decoded);
             }
             if (std::all_of(pixels.begin(), pixels.end(), [](auto byte) { return byte == 0xff; })) pixels = {};
-            if (covers.size() == kCoverSlots) covers.erase(covers.begin());
-            covers.push_back({entry.path, info.st_size, info.st_mtime, std::move(pixels)});
+            remember_cover({entry.path, info.st_size, info.st_mtime, std::move(pixels)});
             found = covers.end() - 1;
         }
     }

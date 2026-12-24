@@ -223,6 +223,33 @@ void run_app_covers_suite(const Context& ctx) {
         assert(app.view() == View::Reading && app.saved_record());
         assert(identity_hash_count() == hashes);
     }
+    {
+        const auto root = card / "CoverlessMemory";
+        fs::create_directories(root / "Books");
+        write(root / "PicoPage/settings.toml",
+              "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\n[statistics]\nenabled=false\n");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/plain.epub");
+        fs::copy_file(fixtures / "epub3-missing-cover.epub", root / "Books/broken.epub");
+        fs::copy_file(fixtures / "sample.txt", root / "Books/read.txt");
+        ReaderApp app(root.string(), "coverless-memory", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        const auto drain = [&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (app.background_due()) {
+                app.poll_background(); app.background_step();
+                if (app.pending_frame()) driver.present();
+                assert(std::chrono::steady_clock::now() < deadline);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        drain();
+        assert(app.open_book("Books/read.txt")); driver.present(); driver.complete_content(); drain();
+        assert(app.view() == View::Reading);
+        const auto opens = epub_open_count();
+        driver.tap(342, 500); driver.present();
+        driver.tap(Control::Library); driver.present(); driver.complete_content(); drain();
+        assert(app.view() == View::Library && epub_open_count() == opens);
+    }
 }
 
 }
