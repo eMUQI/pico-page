@@ -19,6 +19,7 @@ struct ComputedStyle {
     float width_px = -1, max_width_px = -1;  // Negative denotes an unspecified constraint.
     std::uint16_t box_percentages = 0;  // Selected lengths are percentages of the containing width.
     std::uint16_t font_families = 0;  // One-based face slots in successive low-to-high nibbles.
+    std::int16_t height_px = -1;  // Negative denotes automatic height.
     Display display = Display::Inline;
     Align align = Align::Start;
     Break break_before = Break::Auto, break_after = Break::Auto, break_inside = Break::Auto;

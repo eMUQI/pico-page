@@ -1947,8 +1947,8 @@ struct ReaderApp::Impl final : DisplayBackend {
                       spec.left, spec.top, spec.width, spec.height, spec.font_px, spec.line_height,
                       spec.indent_chars, spec.paragraph_gap, spec.bleed_to_screen_top, spec.txt_reflow, spine.size());
         pages_name = page_index_cache_name();
-        const auto revision = spec.original_epub ? ":original-pagination-v7\n" :
-            txt_name(book_path) ? ":txt-pagination-v8\n" : ":pagination-v7\n";
+        const auto revision = spec.original_epub ? ":original-pagination-v8\n" :
+            txt_name(book_path) ? ":txt-pagination-v9\n" : ":pagination-v8\n";
         pages_header = std::string(kPageIndexSignature) + revision_for(book_path, document.metadata()) + revision + book_path + "\n" + font_file + "\n" + geometry +
             document.metadata().book_id + "\n" + font_identity + "\n";
         if (spec.justify) pages_header += "justify\n";

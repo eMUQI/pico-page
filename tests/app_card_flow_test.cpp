@@ -1252,8 +1252,8 @@ void card_cache_and_images(const Context& ctx) {
         assert(cached.text.empty() && read(old_cache) == old_data);
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2));
         assert(cached.text == original.text && read(cache) == data);
-        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v6\n";
-        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v7\n";
+        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v7\n";
+        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v8\n";
         PageIndices page_indices(doc.spine().size());
         std::vector<bool> pages_counted(doc.spine().size(), true);
         for (auto& pages : page_indices) pages = {{0}};

@@ -163,6 +163,13 @@ static void original_layout_test(const fs::path& fixtures, const fs::path& font)
     const auto fullscreen = plan_content(body, chapter, 0, spec, true);
     assert(fullscreen.images.size() == 2 && fullscreen.images.front().y == 0 && fullscreen.images.front().height == 342);
     assert(fullscreen.images.back().y == photo.y - spec.top);
+    auto small_photo = chapter;
+    small_photo.images.back().width = 40; small_photo.images.back().height = 20;
+    const auto natural_photo = plan_content(body, small_photo, 0, spec, true).images.back();
+    assert(natural_photo.width == 40 * spec.font_px / 16 && natural_photo.height == natural_photo.width / 2);
+    for (auto& style : small_photo.author_styles) style.height_px = 16;
+    const auto one_em = plan_content(body, small_photo, 0, spec, true).images.back();
+    assert(one_em.height == spec.font_px && one_em.width == 2 * spec.font_px);
     Chapter long_text;
     assert(document.load_chapter(1, long_text, error, ChapterLoad::Reading));
     graphics::LayoutSpec reading;
@@ -203,7 +210,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         assert(cached.from_disk && restored.text == chapter.text && restored.author_styles == chapter.author_styles);
         assert(restored.author_fonts.size() == chapter.author_fonts.size() &&
                restored.author_fonts.front().crc32 == chapter.author_fonts.front().crc32);
-        const std::string current_revision = "content-original-v5", old_revision = "content-original-v4";
+        const std::string current_revision = "content-original-v6", old_revision = "content-original-v5";
         assert(original_entry.name.find(current_revision) != std::string::npos);
         auto old_name = original_entry.name;
         old_name.replace(old_name.find(current_revision), current_revision.size(), old_revision);
@@ -347,9 +354,9 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     const auto pages = root / "PicoPage/cache/pages-original";
     const auto cache = fs::directory_iterator(pages)->path();
     auto old_pages = read(cache);
-    const std::string current_revision = ":original-pagination-v7\n";
+    const std::string current_revision = ":original-pagination-v8\n";
     assert(old_pages.find(current_revision) != std::string::npos);
-    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v6\n");
+    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v7\n");
     old_pages.resize(old_pages.size() - 32);
     old_pages += md5_hex(old_pages);
     write(cache, old_pages);
@@ -548,7 +555,7 @@ static void reading_defaults_test(const fs::path& root, const fs::path& fixtures
 
     fs::copy_file(fixtures / "image-flow.epub", root / "Books/image.epub");
     opened(app, "Books/image.epub"); driver.present(); driver.complete_content();
-    const auto image_ink = [&] { return app.canvas().pixel(100, 300) < 15; };
+    const auto image_ink = [&] { return app.canvas().pixel(44, 88) < 15; };
     assert(app.view() == View::Reading && image_ink());
     driver.tap(342, 500); driver.present();
     driver.tap(Control::Typography); driver.present();

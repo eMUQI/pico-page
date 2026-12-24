@@ -131,7 +131,12 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
             const int box_height = bottom - box_top;
             const auto minimum_width = std::min(32, box_width);
             int width = box_width;
-            if (style.width_px >= 0) width = css_pixels(length(style.width_px, css::ComputedStyle::width_percent, box_width), 1, minimum_width, width);
+            if (!image_only && image->width && image->height) {
+                const float natural_width = image->width;
+                width = css_pixels(style.height_px <= 0 ? natural_width : natural_width * style.height_px / image->height,
+                                   scale, minimum_width, box_width);
+            }
+            if (style.width_px >= 0) width = css_pixels(length(style.width_px, css::ComputedStyle::width_percent, box_width), 1, minimum_width, box_width);
             if (style.max_width_px >= 0) width = css_pixels(length(style.max_width_px, css::ComputedStyle::max_width_percent, box_width), 1, minimum_width, width);
             const bool auto_left = style.margin_auto & (1U << 3), auto_right = style.margin_auto & (1U << 1);
             int x = box_left;

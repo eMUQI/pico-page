@@ -557,8 +557,8 @@ int main(int argc, char** argv) {
         spec.indent_chars = 0;
         assert(font.set_pixel_size(spec.font_px));
         const int em = font.advance(U'甲');
-        spec.width = em * 7 / 2;
-        const std::u32string text = U"甲乙丙，丁戊\n己庚\n辛";
+        spec.width = em * 21 / 2;
+        const std::u32string text = U"甲乙丙丁戊己庚辛壬癸，子丑寅卯辰巳午未申\n酉戌\n亥";
         const auto ragged = layout_page(font, text, 0, spec);
         spec.justify = true;
         const auto justified = layout_page(font, text, 0, spec);
@@ -567,34 +567,47 @@ int main(int argc, char** argv) {
             return *std::find_if(justified.glyphs.begin(), justified.glyphs.end(),
                                  [&](const PositionedGlyph& glyph) { return glyph.index == index; });
         };
+        const auto at = [](const Page& page, std::size_t index) {
+            return *std::find_if(page.glyphs.begin(), page.glyphs.end(),
+                                 [&](const PositionedGlyph& glyph) { return glyph.index == index; });
+        };
         const auto right_edge = [](const PositionedGlyph& glyph) { return glyph.x + glyph.advance; };
-        assert(justified.lines[0].end == 2 && right_edge(glyph_at(1)) == spec.left + spec.width);
-        assert(right_edge(ragged.glyphs[1]) < spec.left + spec.width);
-        assert(justified.lines[1].end == 5 && right_edge(glyph_at(4)) == spec.left + spec.width);
-        assert(glyph_at(3).x == right_edge(glyph_at(2)));
-        assert(glyph_at(8).x == right_edge(glyph_at(7)));
+        assert(justified.lines[0].end == 9 && right_edge(glyph_at(8)) == spec.left + spec.width);
+        assert(right_edge(ragged.glyphs[8]) < spec.left + spec.width);
+        assert(justified.lines[1].end == 19 && right_edge(glyph_at(18)) == spec.left + spec.width);
+        assert(glyph_at(10).x == right_edge(glyph_at(9)));
+        assert(glyph_at(22).x == right_edge(glyph_at(21)));
         const StyledLayout author{0, 0, TextAlign::Justify, [&](std::size_t index) {
             return GlyphStyle{spec.font_px, spec.line_height, false, false, false, false, index == 1};
         }};
         spec.justify = false;
-        const auto styled = layout_page(font, U"甲x乙丙，丁", 0, spec, true, {}, &author);
-        assert(styled.error.empty() && styled.lines[0].end == 3);
-        assert(right_edge(styled.glyphs[1]) == spec.left + spec.width);
+        const auto styled = layout_page(font, U"甲x乙丙丁戊己庚辛壬癸，子", 0, spec, true, {}, &author);
+        assert(styled.error.empty() && styled.lines[0].end == 10);
+        assert(right_edge(styled.glyphs[8]) == spec.left + spec.width);
         spec.justify = true;
+        spec.width = em * 7 / 2;
+        const auto sparse = layout_page(font, U"甲乙丙，丁戊", 0, spec);
+        assert(sparse.error.empty() && sparse.lines[0].end == 2);
+        assert(sparse.glyphs[1].x == right_edge(sparse.glyphs[0]) + spec.font_px / 4);
+        const std::u32string citation = U"（ab cd efghijklmn";
+        spec.width = font.advance(U' ') * 4;
+        for (const auto scalar : citation.substr(0, 6)) spec.width += font.advance(scalar);
+        const auto cited = layout_page(font, citation, 0, spec);
+        assert(cited.error.empty() && cited.lines[0].end == 7);
+        assert(at(cited, 4).x == right_edge(at(cited, 2)) + 2 * font.advance(U' '));
+        spec.width = em * 7 / 2;
+        const auto note_mark = layout_page(font, U"甲乙丙[1]丁", 0, spec);
+        assert(note_mark.error.empty() && note_mark.lines[0].end == 2);
         const std::u32string latin = U"ab cd ef";
-        spec.width = 1;
+        spec.width = 0;
         for (const auto scalar : latin.substr(0, 6)) spec.width += font.advance(scalar);
         const auto words = layout_page(font, latin, 0, spec);
         assert(words.error.empty() && words.lines[0].end == 6);
         const auto d = std::find_if(words.glyphs.begin(), words.glyphs.end(),
                                     [](const PositionedGlyph& glyph) { return glyph.index == 4; });
         assert(right_edge(*d) == spec.left + spec.width);
-        const auto at = [](const Page& page, std::size_t index) {
-            return *std::find_if(page.glyphs.begin(), page.glyphs.end(),
-                                 [&](const PositionedGlyph& glyph) { return glyph.index == index; });
-        };
         const std::u32string joined = U"ab cd ef gh";
-        spec.width = 1;
+        spec.width = 0;
         for (const auto i : {0, 1, 3, 4, 5, 6, 7, 8}) spec.width += font.advance(joined[i]);
         const StyledLayout hidden_space{0, 0, TextAlign::Justify, [&](std::size_t index) {
             return GlyphStyle{spec.font_px, spec.line_height, false, false, false, false, index == 2};
@@ -602,16 +615,16 @@ int main(int argc, char** argv) {
         const auto hidden = layout_page(font, joined, 0, spec, true, {}, &hidden_space);
         assert(hidden.error.empty() && hidden.lines[0].end == 9);
         assert(at(hidden, 3).x == right_edge(at(hidden, 1)) && right_edge(at(hidden, 7)) == spec.left + spec.width);
-        spec.width = em * 2 + font.advance(U' ') + em / 2;
-        const auto spaced_end = layout_page(font, U"甲乙 丙丁戊", 0, spec);
-        assert(spaced_end.error.empty() && spaced_end.lines[0].end == 3);
-        assert(right_edge(at(spaced_end, 1)) == spec.left + spec.width);
+        spec.width = em * 8 + font.advance(U' ') + em / 2;
+        const auto spaced_end = layout_page(font, U"甲乙丙丁戊己庚辛 壬癸子", 0, spec);
+        assert(spaced_end.error.empty() && spaced_end.lines[0].end == 9);
+        assert(right_edge(at(spaced_end, 7)) == spec.left + spec.width);
         const int ideographic_space = font.advance(U'\u3000');
-        spec.width = ideographic_space * 2 + em * 2 + em / 2;
-        const auto source_indent = layout_page(font, U"　　甲乙丙，丁戊己庚", 0, spec);
-        assert(source_indent.error.empty() && source_indent.lines[0].end == 4);
+        spec.width = ideographic_space * 2 + em * 4 + em / 2;
+        const auto source_indent = layout_page(font, U"　　甲乙丙丁戊，己庚辛壬", 0, spec);
+        assert(source_indent.error.empty() && source_indent.lines[0].end == 6);
         assert(at(source_indent, 2).x == spec.left + ideographic_space * 2);
-        assert(right_edge(at(source_indent, 3)) == spec.left + spec.width);
+        assert(right_edge(at(source_indent, 5)) == spec.left + spec.width);
         spec.width = 612;
         spec.indent_chars = 2;
         const StyledLayout author_indent{0, em, TextAlign::Start, [&](std::size_t) {

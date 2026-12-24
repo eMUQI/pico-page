@@ -928,6 +928,7 @@ bool break_after(char32_t previous, char32_t next) {
         continues_grapheme(previous, next) || next == 0x200b || next == 0xad || previous == 0xad) return false;
     if (previous == 0x200b) return true;
     if (next == U'-' || (next >= 0x2010 && next <= 0x2013)) return false;
+    if (next == U'[' && previous != U' ' && previous != U'\t') return false;
     if (previous == 0x2014 || next == 0x2014) return previous != next;
     return previous == U' ' || previous == U'\t' || previous == U'-' ||
         (previous >= 0x2010 && previous <= 0x2013) || cjk(previous) || cjk(next);
@@ -1071,6 +1072,7 @@ struct MeasuredLine {
     static constexpr int comfortable_expansion_percent = 33;
     static constexpr int maximum_expansion_percent = 100;
     static constexpr int maximum_compression_percent = 20;
+    static constexpr int maximum_east_asian_gap_divisor = 4;
 
     void include(char32_t scalar, std::size_t index, int advance, const Font& font, const GlyphStyle& style,
                  bool gap, int space_width, bool inspect_script) {
@@ -1106,6 +1108,13 @@ struct MeasuredLine {
     }
 
     int content_gap_budget(int percent) const { return gap_budget(content_gaps(), smallest_content_gap_px, percent); }
+
+    int justified_width(int column_width, bool english) const {
+        const int available = remaining_width(column_width);
+        const int limit = east_asian ? content_gaps() * (font_px / maximum_east_asian_gap_divisor)
+                                     : content_gap_budget(maximum_expansion_percent);
+        return std::min(english ? available : std::max(0, available), limit);
+    }
 
     int compression_budget(bool add_gap, int space_width) const {
         return gap_budget(gaps + add_gap, add_gap ? std::min(smallest_gap_px, space_width) : smallest_gap_px,
@@ -1178,9 +1187,9 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
     };
     const LayoutText layout_text(text, spec.txt_reflow ? soft_line_breaks : nullptr, spec.starts_in_paragraph);
     const auto alignment = styles ? styles->align : spec.justify ? TextAlign::Justify : TextAlign::Start;
-    const bool inspect_script = spec.limit_english_justification && alignment == TextAlign::Justify;
+    const bool inspect_script = alignment == TextAlign::Justify;
     const auto english_justification = [&](const MeasuredLine& candidate) {
-        return inspect_script && candidate.latin && !candidate.east_asian;
+        return inspect_script && spec.limit_english_justification && candidate.latin && !candidate.east_asian;
     };
     const auto add_hyphen = [&](LineEnd& candidate, std::size_t source, const GlyphStyle& style) {
         constexpr char32_t hyphen = U'-';
@@ -1369,11 +1378,8 @@ Page layout_page(Font& font, std::u32string_view text, std::size_t start, const 
         const int justify_gaps = line.content_gaps();
         const bool justify = alignment == TextAlign::Justify && !newline && end < text.size() && justify_gaps;
         const bool english_line = english_justification(line);
-        const int remaining = justify
-            ? (english_line ? std::min(line.remaining_width(spec.width),
-                                       line.content_gap_budget(MeasuredLine::maximum_expansion_percent))
-                            : std::max(0, line.remaining_width(spec.width)))
-            : std::max(0, spec.width - line.width);
+        const int remaining = justify ? line.justified_width(spec.width, english_line)
+                                      : std::max(0, spec.width - line.width);
         int x = spec.left + indent;
         if (alignment == TextAlign::Center) x += remaining / 2;
         if (alignment == TextAlign::Right) x += remaining;

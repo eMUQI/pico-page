@@ -299,7 +299,7 @@ template<class T> struct Pool {
 enum class Property : uint8_t {
     FontSize, LineHeight, Indent, MarginTop, MarginRight, MarginBottom, MarginLeft,
     PaddingTop, PaddingRight, PaddingBottom, PaddingLeft, Weight, FontStyle, Align, Hyphens,
-    Display, Visibility, Decoration, BreakBefore, BreakAfter, BreakInside, Width, MaxWidth, FontFamily, Bleed, Count
+    Display, Visibility, Decoration, BreakBefore, BreakAfter, BreakInside, Width, MaxWidth, Height, FontFamily, Bleed, Count
 };
 constexpr size_t property_count = static_cast<size_t>(Property::Count);
 enum class Unit : uint8_t { Number, Px, Em, Rem, Percent, Pt, Keyword };
@@ -452,7 +452,7 @@ Value bleed_value(const Token* tokens, std::size_t count) {
 constexpr std::string_view property_names[] = {
     "font-size", "line-height", "text-indent", "margin-top", "margin-right", "margin-bottom", "margin-left",
     "padding-top", "padding-right", "padding-bottom", "padding-left", "font-weight", "font-style", "text-align", "hyphens",
-    "display", "visibility", "text-decoration", "page-break-before", "page-break-after", "page-break-inside", "width", "max-width", "font-family"
+    "display", "visibility", "text-decoration", "page-break-before", "page-break-after", "page-break-inside", "width", "max-width", "height", "font-family"
 };
 constexpr std::string_view word_names[] = {
     "none", "initial", "inherit", "unset", "normal", "auto", "bold", "italic", "start", "left", "right",
@@ -488,7 +488,8 @@ bool property_value(Property property, const Token& token, Value& value) {
             case Property::BreakBefore: case Property::BreakAfter:
                 return value.word == Word::Auto || value.word == Word::Always || value.word == Word::Avoid;
             case Property::BreakInside: return value.word == Word::Auto || value.word == Word::Avoid;
-            case Property::Width: return value.word == Word::Auto;
+            case Property::Width:
+            case Property::Height: return value.word == Word::Auto;
             case Property::MaxWidth: return value.word == Word::None;
             default: return property >= Property::MarginTop && property <= Property::MarginLeft && value.word == Word::Auto;
             }
@@ -503,6 +504,7 @@ bool property_value(Property property, const Token& token, Value& value) {
     }
     if ((property > Property::PaddingLeft && property < Property::Width) || !length_value(token, value)) return false;
     if (value.unit == Unit::Number && value.number != 0 && property != Property::LineHeight) return false;
+    if (property == Property::Height && value.unit == Unit::Percent) return false;
     if ((property == Property::FontSize || property == Property::LineHeight || property >= Property::PaddingTop) && value.number < 0) return false;
     return property != Property::FontSize || value.number > 0;
 }
@@ -595,6 +597,8 @@ Value computed_value(Property property, const ComputedStyle& style) {
         : box_value(style.width_px, ComputedStyle::width_percent);
     if (property == Property::MaxWidth) return style.max_width_px < 0 ? Value{0, Unit::Keyword, Word::None}
         : box_value(style.max_width_px, ComputedStyle::max_width_percent);
+    if (property == Property::Height) return style.height_px < 0 ? Value{0, Unit::Keyword, Word::Auto}
+        : Value{static_cast<float>(style.height_px), Unit::Px};
     const auto index = static_cast<size_t>(property);
     if (property >= Property::MarginTop && property <= Property::MarginLeft) {
         const auto side = index - static_cast<size_t>(Property::MarginTop);
@@ -656,6 +660,8 @@ void resolve(const std::array<Winner, property_count>& winners, const ComputedSt
         } else if (property == Property::Indent) result.indent_px = box_length(value, ComputedStyle::indent_percent);
         else if (property == Property::Width) result.width_px = value.unit == Unit::Keyword ? -1 : box_length(value, ComputedStyle::width_percent);
         else if (property == Property::MaxWidth) result.max_width_px = value.unit == Unit::Keyword ? -1 : box_length(value, ComputedStyle::max_width_percent);
+        else if (property == Property::Height) result.height_px = value.unit == Unit::Keyword ? -1
+            : static_cast<std::int16_t>(std::clamp(box_length(value, 0), 0.f, 32766.f) + .5f);
         else if (property >= Property::MarginTop && property <= Property::MarginLeft) {
             const auto side = i - static_cast<size_t>(Property::MarginTop);
             result.margin_px[side] = box_length(value, ComputedStyle::margin_percent << side);
@@ -858,7 +864,7 @@ struct StyleSheet::Impl {
 bool ComputedStyle::operator==(const ComputedStyle& other) const {
     const auto fields = [](const ComputedStyle& style) {
         return std::tie(style.font_px, style.line_height_px, style.line_height_factor, style.indent_px,
-            style.margin_px, style.padding_px, style.width_px, style.max_width_px, style.box_percentages, style.display, style.align, style.break_before,
+            style.margin_px, style.padding_px, style.width_px, style.max_width_px, style.height_px, style.box_percentages, style.display, style.align, style.break_before,
             style.break_after, style.break_inside, style.margin_auto, style.font_families, style.bleed,
             style.hyphens, style.language);
     };
