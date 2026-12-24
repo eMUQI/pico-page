@@ -53,6 +53,14 @@ void wait_for(ReaderApp& app, Predicate done) {
     }
 }
 
+void drain_background(ReaderApp& app) {
+    wait_for(app, [&] {
+        if (!app.background_due()) return !app.pending_frame();
+        app.background_step();
+        return false;
+    });
+}
+
 struct Device {
     Clock clock;
     ReaderApp app;
@@ -275,19 +283,35 @@ void idle_commit_after_progress_save(const fs::path& root, const fs::path& fixtu
     device.clock.milliseconds += 3200;
     device.settle();
     assert(app.saved_record() && app.saved_record()->anchor == anchor);
-    const auto drain_background = [&] {
-        wait_for(app, [&] {
-            if (!app.background_due()) return true;
-            app.background_step();
-            return false;
-        });
-    };
     device.clock.milliseconds += ReaderApp::background_idle_ms - 1;
-    drain_background();
+    drain_background(app);
     assert(report(root).total_ms == 0);
     ++device.clock.milliseconds;
-    drain_background();
+    drain_background(app);
     assert(report(root).total_ms == 45000);
+}
+
+void library_totals_load_after_restart(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string path = "Books/sample.txt";
+    fs::copy_file(fixtures / "sample.txt", root / path);
+    {
+        Device device(root, true);
+        assert(device.app.open_book(path));
+        device.settle();
+        device.clock.milliseconds += 45000;
+        device.tap(342, 500);
+        device.press_control(Control::Library);
+        device.settle();
+        device.clock.milliseconds += ReaderApp::background_idle_ms;
+        wait_for(device.app, [&] { device.app.background_step(); return report(root).total_ms == 45000; });
+    }
+    Device device(root, true);
+    wait_for(device.app, [&] { return std::string_view(device.app.background_state()) == "idle"; });
+    const auto before = device.app.canvas().pixels();
+    assert(device.app.background_due());
+    drain_background(device.app);
+    assert(device.app.view() == View::Library && device.app.canvas().pixels() != before);
 }
 
 void timezone_switch_preserves_reading_days(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
@@ -832,7 +856,7 @@ void details_statistics_summary(const fs::path& root, const fs::path& fixtures, 
     };
     const auto finish_summary = [&] {
         device.app.poll_background();
-        wait_for(device.app, [&] { return !device.app.background_due() && !device.app.pending_frame(); });
+        drain_background(device.app);
     };
 
     ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
@@ -900,6 +924,7 @@ void details_statistics_summary(const fs::path& root, const fs::path& fixtures, 
 }
 
 void cancel_query(Device& device) {
+    drain_background(device.app);
     ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(90));
     device.press_control(Control::StatisticsOpen);
     assert(device.app.pending_frame() && device.app.content_busy());
@@ -1093,6 +1118,7 @@ int main(int argc, char** argv) {
     force_power_without_statistics(directory / "forced-power", fixtures, font);
     immediate_reopen_and_idle_commit(directory / "immediate-reopen", fixtures, font);
     idle_commit_after_progress_save(directory / "progress-save", fixtures, font);
+    library_totals_load_after_restart(directory / "library-totals", fixtures, font);
     timezone_switch_preserves_reading_days(directory / "timezone", fixtures, font);
     cancellable_sleep_commit(directory / "sleep-commit", fixtures, font);
     usb_handoff_write_failure(directory / "usb-failure", fixtures, font, healthy_usb);

@@ -1037,13 +1037,16 @@ bool ReaderApp::content_busy() const {
            (impl_->async_content && impl_->view == View::Reading && !impl_->image_viewing && impl_->body_images_pending);
 }
 bool ReaderApp::background_due() const {
-    return (impl_->statistics_flush_requested && impl_->statistics_collector.pending_count() &&
+    const bool statistics_due = impl_->statistics_collector.pending_count()
+        ? impl_->statistics_flush_requested && !impl_->statistics_retry_ms && !impl_->save_failed &&
+              impl_->statistics_milliseconds() >= impl_->statistics_commit_after_ms
+        : impl_->reading_totals_due();
+    return (statistics_due &&
             impl_->card_available && !impl_->usb_prepared && !impl_->portal_live && !impl_->statistics_serial_transfer &&
-            !impl_->statistics_retry_ms && !impl_->save_failed && !impl_->active_network && !impl_->network_worker_id &&
+            !impl_->active_network && !impl_->network_worker_id &&
             !impl_->power_menu_wait && !impl_->content_loading && !impl_->display.busy() &&
             !impl_->foreground_job && !impl_->pending_content && !impl_->save_job && !impl_->bookmark_job &&
             !impl_->session.needs_save() && !impl_->sleep_destination_captured &&
-            impl_->statistics_milliseconds() >= impl_->statistics_commit_after_ms &&
             impl_->view != View::PowerMenu && impl_->view != View::PowerOff && impl_->view != View::Sleeping) ||
            (impl_->library_listing_dirty && impl_->library_work_allowed()) ||
            !!impl_->cover_job || impl_->pending_covers.has_value() || !!impl_->counting_job ||

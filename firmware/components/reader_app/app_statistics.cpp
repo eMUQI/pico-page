@@ -135,11 +135,11 @@ ReaderApp::Impl::StatisticsCacheEntry* ReaderApp::Impl::statistics_cache_entry()
     }
 }
 
-bool ReaderApp::Impl::reading_totals_due() {
+bool ReaderApp::Impl::reading_totals_due() const {
     if (view != View::Library || !library_shows_resume() || !statistics_options.enabled) return false;
     const auto now = statistics_now();
     const auto today = now.unix_seconds ? clock_time::local_day(*now.unix_seconds, now.utc_offset_minutes) : std::nullopt;
-    if (!today || *today < 0 || *today >= statistics_day_limit) { reading_totals.reset(); return false; }
+    if (!today || *today < 0 || *today >= statistics_day_limit) return false;
     return !reading_totals_failed && (!reading_totals || reading_totals->day != *today);
 }
 

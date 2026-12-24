@@ -731,7 +731,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     };
     std::optional<ReadingTotals> reading_totals;
     bool reading_totals_failed = false, reading_totals_redraw = false, statistics_leave_after_save = false;
-    bool reading_totals_due();
+    bool reading_totals_due() const;
     static StatisticsQuery reading_totals_query(int today);
     void adopt_reading_totals(const StatisticsWork& work);
     void draw_reading_totals();
