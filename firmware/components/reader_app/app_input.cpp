@@ -45,7 +45,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
     const auto explanation = split == std::string::npos ? std::string() : detail.substr(split + mark);
     std::uint32_t visible_offset;
     const bool available = session.visible_record() && chapter.offset_for(session.visible_record()->anchor, visible_offset);
-    const bool retained = (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
+    const bool retained = error_origin == Origin::Reading && (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
                           body.valid() && restore_confirmed_position() && panel_background(752, false);
     view = View::Error;
     hits.clear();
@@ -57,8 +57,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
     std::vector<std::string> body_text;
     if (!explanation.empty()) body_text.push_back(explanation);
     if (retained) {
-        sheet(title, body_text, error_origin == Origin::Reading ? tr("保留最后确认的位置。") :
-              error_onboarding_help ? tr("返回将回到使用说明。") : error_origin == Origin::Settings ? tr("返回将回到设置首页。") : tr("返回将回到书库。"));
+        sheet(title, body_text, tr("保留最后确认的位置。"));
     } else {
         canvas.clear();
         header(retry.empty() ? tr("暂时无法继续") : tr("无法打开"), unsaved || resumes ? 0 : Back,

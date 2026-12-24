@@ -18,7 +18,7 @@ bool ReaderApp::Impl::open(std::string path) {
     clear_body_cache();
     clear_prefetch();
     if (!safe_existing(root, path)) {
-        error(tr("书籍路径无效或包含符号链接"));
+        error(tr("找不到这本书。它可能已被移动或删除。"));
         return false;
     }
     if (has_book()) {
