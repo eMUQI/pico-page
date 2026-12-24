@@ -1,4 +1,5 @@
 #include "pico_page/app.h"
+#include "../firmware/components/reader_app/controls.h"
 #include "pico_page/clock_time.h"
 #include "pico_page/store.h"
 #include <cassert>
@@ -13,6 +14,7 @@
 #include <unistd.h>
 
 using namespace pico_page;
+using app_detail::Control;
 namespace fs = std::filesystem;
 namespace {
 struct Translation { const char* source; const char* translated; };
@@ -46,6 +48,11 @@ struct Driver {
         app.input({{sequence, Phase::Begin, key}, touch, x, y, queued});
         app.input({{sequence, Phase::End, key}, touch, x, y, queued});
     }
+    void tap(int control) {
+        const auto bounds = app.control_bounds_for_test(control);
+        assert(bounds);
+        tap(bounds->x + bounds->width / 2, bounds->y + bounds->height / 2);
+    }
     void tap(int x, int y) { input(Input::TouchCenter, true, x, y); present(); }
     void refresh() {
         input(Input::K2);
@@ -63,41 +70,39 @@ struct Driver {
     }
     void language_timezone() {
         assert(app.view() == View::Library);
-        tap(600, 50);
+        tap(Control::Settings);
         assert(app.view() == View::Settings);
-        tap(300, 370);
+        tap(Control::LanguageTimezoneSettings);
         assert(app.view() == View::LanguageTimezoneSettings);
     }
     void language_from_overview() {
         assert(app.view() == View::LanguageTimezoneSettings);
-        tap(300, 155);
+        tap(Control::LanguageSettings);
         assert(app.view() == View::LanguageSettings);
     }
     void timezone_from_overview() {
         assert(app.view() == View::LanguageTimezoneSettings);
-        tap(300, 260);
+        tap(Control::TimezoneSettings);
         assert(app.view() == View::TimezoneSettings);
     }
 };
 
 void expect_text(const graphics::Canvas& canvas, graphics::Font& font, std::string_view text,
-                 int x, int y, bool right_aligned = false, bool vertically_centered = false) {
+                 int x, int middle, bool right_aligned = false) {
     constexpr int size = 24, height = size + 8;
     assert(font.set_pixel_size(size));
     auto scalars = graphics::decode_utf8(text);
     int width = 0;
     for (const auto scalar : scalars) width += font.advance(scalar);
     if (right_aligned) x -= width;
-    if (vertically_centered) {
-        int above_baseline = 0, rows = 0;
-        assert(font.ink_rows(U'中', above_baseline, rows) && rows);
-        y += above_baseline - rows / 2 - font.metrics().ascender;
-    }
+    int above_baseline = 0, rows = 0;
+    assert(font.ink_rows(U'中', above_baseline, rows) && rows);
+    const int y = middle + above_baseline - rows / 2 - font.metrics().ascender;
     graphics::Canvas expected(width + 4, height);
     expected.clear();
     int column = 0;
     for (const auto scalar : scalars) {
-        assert(font.draw(expected, scalar, column, font.metrics().ascender, 3));
+        assert(font.draw(expected, scalar, column, font.metrics().ascender, 4));
         column += font.advance(scalar);
     }
     int ink = 0;
@@ -136,25 +141,34 @@ void timezone_settings(const fs::path& root, const fs::path& shots, i18n::Langua
     app.set_statistics_clock_for_test([&] { return clock; });
     assert(app.initialize());
     driver.present();
-    driver.tap(600, 50);
-    expect_text(app.canvas(), font, std::string(i18n::language_name(language)) + " · UTC+12:45", 36, 376);
-    driver.tap(300, 370);
+    driver.tap(Control::Settings);
+    const auto row_middle = [&](int control) {
+        const auto bounds = app.control_bounds_for_test(control);
+        assert(bounds);
+        return bounds->y + bounds->height / 2;
+    };
+    expect_text(app.canvas(), font, std::string(i18n::language_name(language)) + " · UTC+12:45", 620,
+                row_middle(Control::LanguageTimezoneSettings), true);
+    driver.tap(Control::LanguageTimezoneSettings);
     assert(app.view() == View::LanguageTimezoneSettings);
     const auto city = i18n::text(language, "查塔姆群岛");
-    expect_text(app.canvas(), font, format("{city} · 时间尚未校准", {{"city", city}}), 36, 264);
+    expect_text(app.canvas(), font, format("{city} · 时间尚未校准", {{"city", city}}), 36, row_middle(Control::TimezoneSettings) + 18);
     if (!async) capture_timezone(shots, language, "overview-uncalibrated", app.canvas());
 
     clock.unix_seconds = clock_time::floor + 23 * 3600 + 55 * 60;
     driver.refresh();
-    expect_text(app.canvas(), font, format("{city} · 现在 {time}", {{"city", city}, {"time", "01-02 12:40"}}), 36, 264);
+    expect_text(app.canvas(), font, format("{city} · 现在 {time}", {{"city", city}, {"time", "01-02 12:40"}}), 36, row_middle(Control::TimezoneSettings) + 18);
     if (!async) capture_timezone(shots, language, "overview", app.canvas());
 
     driver.timezone_from_overview();
-    const auto check_header = [&](std::string_view label) {
-        expect_text(app.canvas(), font, format("当前 {tz}", {{"tz", label}}), 648, 52, true, true);
+    const int original_choice = Control::TimezoneChoiceBase +
+        static_cast<int>(clock_time::timezone(765) - clock_time::timezones.data());
+    const auto marked = [&](int control) { return app.canvas().pixel(52, row_middle(control)) == 1; };
+    const auto check_time = [&](int control, std::string_view time) {
+        expect_text(app.canvas(), font, time, 648, row_middle(control), true);
     };
-    check_header("UTC+12:45");
-    expect_text(app.canvas(), font, std::string(i18n::text(language, "当前")) + " · 12:40", 648, 742, true, true);
+    assert(marked(original_choice) && !marked(original_choice - 1));
+    check_time(original_choice, "12:40");
     const auto page_with_selection = app.canvas().pixels();
     if (!async) capture_timezone(shots, language, "selection", app.canvas());
 
@@ -162,7 +176,6 @@ void timezone_settings(const fs::path& root, const fs::path& shots, i18n::Langua
         driver.input(key);
         driver.present();
         assert(app.view() == View::TimezoneSettings);
-        check_header("UTC+12:45");
     };
     turn(Input::K3);
     assert(app.canvas().pixels() != page_with_selection);
@@ -174,42 +187,41 @@ void timezone_settings(const fs::path& root, const fs::path& shots, i18n::Langua
     assert(app.canvas().pixels() != page_with_selection);
     turn(Input::Next);
     assert(app.canvas().pixels() == page_with_selection);
-    driver.tap(479, 1160);
-    driver.tap(204, 1160);
+    driver.tap(Control::Next);
+    driver.tap(Control::Prev);
     assert(app.canvas().pixels() == page_with_selection);
 
     clock.unix_seconds.reset();
     driver.refresh();
-    check_header("UTC+12:45");
-    expect_text(app.canvas(), font, i18n::text(language, "当前"), 648, 742, true, true);
-    for (int y = 143; y < 194; ++y)
-        for (int x = 444; x < 648; ++x) assert(app.canvas().pixel(x, y) == 15);
-    driver.input(Input::TouchCenter, true, 300, 742);
+    assert(marked(original_choice));
+    for (int y = row_middle(original_choice) - 16; y < row_middle(original_choice) + 16; ++y)
+        for (int x = 488; x < 648; ++x) assert(app.canvas().pixel(x, y) == 15);
+    driver.input(Input::TouchCenter, true, 300, row_middle(original_choice));
     assert(!app.pending_frame() && get(config) == original);
     driver.input(Input::TouchCenter, true, 300, 160, true);
     assert(!app.pending_frame() && get(config) == original);
 
     turn(Input::K1);
     fs::create_directory(config.string() + ".tmp");
-    driver.tap(300, 394);
+    driver.tap(Control::TimezoneChoiceBase + 26);
     assert(app.view() == View::TimezoneSettings && get(config) == original);
     assert(app.status() == i18n::text(language, "时区未保存，请检查 TF 卡后重试。"));
-    check_header("UTC+12:45");
+    assert(!marked(Control::TimezoneChoiceBase + 26));
     if (!async) capture_timezone(shots, language, "save-failed", app.canvas());
     fs::remove(config.string() + ".tmp");
 
-    driver.tap(300, 394);
-    check_header("UTC+7");
+    driver.tap(Control::TimezoneChoiceBase + 26);
+    assert(marked(Control::TimezoneChoiceBase + 26));
     assert(app.status().empty() && store.load_settings().settings.timezone_offset_minutes == 420);
     assert(get(config).find("# keep this comment") != std::string::npos);
     clock.unix_seconds = clock_time::floor + 23 * 3600 + 55 * 60;
-    driver.tap(30, 50);
+    driver.tap(Control::Back);
     assert(app.view() == View::LanguageTimezoneSettings);
     expect_text(app.canvas(), font, format("{city} · 现在 {time}", {{"city", i18n::text(language, "曼谷 · 河内")},
-        {"time", "01-02 06:55"}}), 36, 264);
+        {"time", "01-02 06:55"}}), 36, row_middle(Control::TimezoneSettings) + 18);
     driver.timezone_from_overview();
-    check_header("UTC+7");
-    expect_text(app.canvas(), font, std::string(i18n::text(language, "当前")) + " · 06:55", 648, 394, true, true);
+    assert(marked(Control::TimezoneChoiceBase + 26));
+    check_time(Control::TimezoneChoiceBase + 26, "06:55");
 }
 }
 int main(int argc, char** argv) {
@@ -312,27 +324,28 @@ int main(int argc, char** argv) {
     put(config, "schema_version=1\n# keep this comment\nonboarding.done=true\nreader.fullscreen_reading=false\n"
                 "system.timezone=\"UTC-3:30\"\n");
     FileStore store(base.string()); assert(store.load_settings().settings.language == simplified);
-    const std::pair<Language, int> language_choices[] = {{traditional, 340}, {english, 480}, {vietnamese, 625}};
-    for (const auto& [target, target_y] : language_choices) for (bool async : {false, true}) {
+    const std::pair<Language, int> language_choices[] = {
+        {traditional, Control::LanguageTraditional}, {english, Control::LanguageEnglish}, {vietnamese, Control::LanguageVietnamese}};
+    for (const auto& [target, choice] : language_choices) for (bool async : {false, true}) {
         ReaderApp app(base.string(), "language-test", true, async); Driver driver{app};
         assert(app.initialize() && app.language() == simplified); driver.present();
         if (!async) {
             assert(app.open_book("Books/简体书名.txt")); driver.present();
             app.save_progress(); assert(app.saved_record());
             driver.tap(300, 500); assert(app.view() == View::Tools);
-            driver.tap(40, 50); assert(app.view() == View::Library);
+            driver.tap(Control::Library); assert(app.view() == View::Library);
         }
         const auto position = app.saved_record();
         driver.language_timezone();
         driver.language_from_overview();
         const auto before = app.canvas().pixels();
         fs::create_directory(config.string() + ".tmp");
-        driver.tap(300, target_y);
+        driver.tap(choice);
         assert(app.language() == simplified && app.view() == View::LanguageSettings);
         assert(!app.status().empty() && store.load_settings().settings.language == simplified);
         fs::remove(config.string() + ".tmp");
-        driver.tap(30, 50); driver.language_from_overview();
-        driver.tap(300, target_y);
+        driver.tap(Control::Back); driver.language_from_overview();
+        driver.tap(choice);
         assert(app.language() == target && app.canvas().pixels() != before);
         const auto after = app.canvas().pixels();
         driver.input(Input::K2); assert(app.pending_frame()->refresh == RefreshIntent::FullClean); driver.present();
@@ -354,14 +367,14 @@ int main(int argc, char** argv) {
         snapshot = store.settings_snapshot(); values = snapshot.config.settings; values.language = simplified;
         put(config, get(config) + "# external change\n");
         assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::ExternalChange);
-        driver.tap(300, 200);
+        driver.tap(Control::LanguageSimplified);
         assert(app.language() == target && !app.status().empty());
-        driver.tap(30, 50); driver.language_from_overview(); driver.tap(300, 200);
+        driver.tap(Control::Back); driver.language_from_overview(); driver.tap(Control::LanguageSimplified);
         assert(app.language() == simplified && store.load_settings().settings.language == simplified);
         auto external = get(config);
         const auto language = external.find("zh-Hans"); assert(language != std::string::npos);
         external.replace(language, 7, i18n::language_code(target)); put(config, external);
-        driver.tap(30, 50); driver.language_from_overview(); driver.tap(300, 200);
+        driver.tap(Control::Back); driver.language_from_overview(); driver.tap(Control::LanguageSimplified);
         assert(app.language() == simplified && store.load_settings().settings.language == simplified);
     }
     for (const auto* invalid : {"\"bogus\"", "42", "\"\""}) {

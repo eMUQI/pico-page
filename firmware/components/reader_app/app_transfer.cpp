@@ -2,81 +2,147 @@
 
 namespace pico_page {
 
+void ReaderApp::Impl::transfer_icon(bool wifi, int x, int y) {
+    if (!wifi) {
+        stroke({{x + 0.f, y + 28.f}, {x + 12.f, y + 28.f}});
+        stroke({{x + 34.f, y + 20.f}, {x + 46.f, y + 20.f}, {x + 46.f, y + 36.f}, {x + 34.f, y + 36.f}});
+        outline(x + 12, y + 15, 23, 26);
+        return;
+    }
+    const float center_x = x + 24.f, center_y = y + 48.f;
+    for (int row = 0; row < 56; ++row)
+        for (int column = 0; column < 48; ++column) {
+            const float dx = x + column + .5f - center_x, dy = y + row + .5f - center_y;
+            if (dy > -std::abs(dx) * .9f) continue;
+            const float distance = std::hypot(dx, dy);
+            for (float radius : {13.f, 24.f, 35.f}) shade(x + column, y + row, 1.75f - std::abs(distance - radius), 1);
+        }
+    disc(center_x, center_y, 3.5f);
+}
+
 void ReaderApp::Impl::draw_import() {
     if (!bookmark_io_ready()) return;
     view = View::Import;
     hits.clear();
     canvas.clear();
-    header(tr("网络与传输"), Back, import_from_settings ? tr("设置") : tr("书库"));
-    text(tr("USB 文件传输"), 36, 140, 24, 612, 3);
-    const int usb = wrapped(tr("电脑可直接管理 TF 卡。传输期间暂停阅读和同步，退出时会重启。"), 36, 180, 612, 30);
-    button(UsbStart, tr("开启 USB 传输"), 24, 204 + usb, 636, 96, false, 30);
-    int y = 340 + usb;
-    canvas.line(36, y, 647, y, 12, 2);
-    text("Wi-Fi", 36, y + 36, 24, 612, 3);
-    y += 76;
+    header(tr("传书"), Back, tr("书库"));
+    const auto section = [&](bool wifi, int y, const std::string& title, const std::string& description) {
+        transfer_icon(wifi, page_left, y);
+        label(title, page_left + 68, y + 8, 32, page_width - 68, 1, true);
+        return note(description, y + 76) + 24;
+    };
+    action({UsbStart, tr("开启 USB 传输")},
+           section(false, 140, tr("用数据线"), tr("连接电脑，直接管理 TF 卡。传输时暂停阅读，退出时会重启。")));
+
     std::vector<provision::SavedWifi> networks;
+    std::optional<provision::SavedWifi> pinned;
     std::string detail;
-    const bool readable = provision::load_networks(root, networks, detail);
+    const bool readable = provision::load_networks(root, networks, detail) &&
+        provision::load_selected_network(root, pinned, detail);
+    constexpr int wifi_top = 484;
     if (!wifi_enabled()) {
-        wrapped(tr("Wi-Fi 已关闭。打开后可以传书和同步。"), 36, y + 20, 612, 28);
-        button(WifiSettings, tr("Wi-Fi 设置"), 24, y + 156, 636, 96);
-    } else if (readable && !networks.empty()) {
-        entry_row(WifiSettings, tr("Wi-Fi 设置"), trf("已保存 {count} 个网络", {{"count", std::to_string(networks.size())}}), network_label(), y, 120);
-        text(tr("Wi-Fi 传书"), 36, y + 156, 24, 612, 3);
-        entry_row(WifiUploadStation, tr("经已保存的 Wi-Fi 传书"), tr("手机连同一网络，传书时仍能上网"), "", y + 196, 120);
-        entry_row(WifiUpload, tr("经设备热点传书"), tr("不需要路由器，手机暂时无法访问互联网"), "", y + 316, 120);
+        action({WifiSettings, tr("Wi-Fi 设置")}, section(true, wifi_top, tr("用 Wi-Fi"), tr("Wi-Fi 已关闭。打开后可以传书和同步。")));
     } else {
-        const int height = readable ? 104 : 120;
-        entry_row(WifiSettings, tr("Wi-Fi 设置"), readable ? "" : tr("PicoPage/network.toml 无效"),
-                  readable ? tr("未添加网络") : "", y, height);
-        entry_row(WifiUpload, tr("Wi-Fi 传书"), tr("经设备热点，不需要路由器"), "", y + height, 120);
-        wrapped(tr("添加 Wi-Fi 后，也可以经已保存的网络传书，手机传书时仍能上网。"), 36, y + height + 140, 612, 24, true, 3);
+        const bool saved = readable && !networks.empty();
+        const int buttons_top = section(true, wifi_top, tr("用 Wi-Fi"), saved
+            ? tr("手机扫码上传。经设备热点不需要路由器。") : tr("手机扫码上传，不需要路由器。"));
+        int y = buttons_top + action_height;
+        if (saved) {
+            const auto* target = pinned ? &*pinned : networks.size() == 1 ? &networks.front() : nullptr;
+            auto station = target ? trf("经{network}", {{"network", quoted_name(target->ssid)}}) : std::string(tr("经已保存的网络"));
+            if (target && text_width(station, 28) > column_width - 24) station = tr("经已保存的网络");
+            actions({WifiUpload, tr("经设备热点")}, {WifiUploadStation, station}, Emphasis::None, buttons_top);
+        } else action({WifiUpload, tr("开启 Wi-Fi 传书")}, buttons_top);
+        y = rows(y + 64, {{WifiSettings, tr("Wi-Fi 设置"), "", !readable ? std::string(tr("配置无效"))
+            : networks.empty() ? std::string(tr("未添加网络")) : network_label()}});
+        note(!readable ? tr("PicoPage/network.toml 无效") : saved ? tr("经已保存的网络传书时，手机也要连着同一个网络，传书时仍能上网。")
+             : tr("添加网络后，传书时手机仍能上网。"), y + 16);
     }
-    if (!notice().empty()) {
-        canvas.line(0, 1012, 683, 1012, 1, 3);
-        wrapped(message, 36, 1044, 612, 24);
+    footer_bar(notice());
+}
+
+void ReaderApp::Impl::upload_summary(int y) {
+    portal_summary_line = y;
+    rule(y);
+    if (portal_closing) { paragraph(tr("正在结束…"), y + 28, 24); return; }
+    const bool receiving = portal.phase == PortalPhase::Receiving;
+    if (portal.saved_books > 0) {
+        label(receiving ? std::string(tr("正在接收 / 保存…"))
+                        : trf("已保存 {count} 个文件", {{"count", std::to_string(portal.saved_books)}}), page_left, y + 28, 28, page_width, 1, true);
+        note(std::string(tr("最近：")) + portal.latest_book + tr("。逐个结果见浏览器。"), y + 72);
+        return;
     }
+    const int bottom = y + 28 + paragraph(receiving ? tr("正在接收 / 保存…") : tr("等待手机上传。"), y + 28, 24);
+    note(portal.network.empty() ? tr("iPhone 提示无互联网时，选择「不连接互联网使用」，再用浏览器打开上述地址。")
+                                : tr("逐个结果见浏览器。结束后书库和字体列表会更新。"), bottom + 6);
 }
 
 void ReaderApp::Impl::draw_portal() {
     view = View::Portal;
     hits.clear();
     canvas.clear();
-    header(tr("Wi-Fi 传书"), 0, "", 420);
-    if (!portal_closing) wifi_link(44);
     const auto scheme = portal.url.find("://");
     const auto address = scheme == std::string::npos ? portal.url : portal.url.substr(scheme + 3);
-    if (portal.url.empty()) {
-        note(portal_closing ? tr("正在结束…") : portal_station ? tr("正在连接已保存的 Wi-Fi…") : tr("正在开启设备热点…"), 200);
+    const bool ready = !portal.url.empty();
+    int right = page_right;
+    if (ready && !portal_closing) {
+        const auto state = portal.network.empty() ? std::string(tr("设备热点已开启"))
+            : trf("已连接{network}", {{"network", quoted_name(portal.network)}});
+        const int width = std::min(text_width(state, 24), 340), left = page_right - 28 - width;
+        header(tr("Wi-Fi 传书"), 0, "", left - 24);
+        label(state, left, 36, 24, width, muted);
+        chevron(page_right - 12, 52);
+        hits.push_back({left - 24, 0, 684 - left + 24, 104, WifiSettings});
+        right = left - 24;
+    } else header(tr("Wi-Fi 传书"), 0, "", right);
+    if (!ready) {
+        const int bottom = headline(portal_closing ? tr("正在结束…") : portal_station ? tr("正在连接已保存的 Wi-Fi…") : tr("正在开启设备热点…"), 140);
+        if (portal_closing && portal.saved_books > 0)
+            paragraph(trf("已保存 {count} 个文件", {{"count", std::to_string(portal.saved_books)}}), bottom + 24);
     } else if (!portal.network.empty()) {
-        text(tr("用手机扫码打开传书页"), 36, 140, 30, 612, 1, true);
-        const int description_height = wrapped(trf("手机或电脑需连着「{network}」。", {{"network", portal.network}}), 36, 188, 612, 24, true, 3);
-        const int offset = std::max(0, 188 + description_height + 16 - 256);
-        graphics::draw_qr(canvas, portal.url, 152, 256 + offset, 380);
-        center(tr("或在浏览器输入"), 0, 660 + offset, 684, 24, 3);
-        center(address, 0, 700 + offset, 684, 34);
-        canvas.line(0, portal_summary_line = 780 + offset, 683, 780 + offset, 1, 3);
-        upload_summary(808 + offset, 30);
+        const int bottom = headline(tr("用手机扫码打开传书页"), 140);
+        const int code_top = std::max(280, note(trf("手机或电脑需连着「{network}」。", {{"network", portal.network}}), bottom + 12) + 24);
+        constexpr int code_size = 380;
+        graphics::draw_qr(canvas, portal.url, (684 - code_size) / 2, code_top, code_size);
+        label_center(tr("或在浏览器输入"), page_left, code_top + code_size + 28, page_width, 20, muted);
+        label_center(address, page_left, code_top + code_size + 60, page_width, 32);
+        upload_summary(code_top + code_size + 140);
     } else {
-        text(tr("1  用手机连接设备热点"), 36, 128, 26, 612, 1, true);
-        graphics::draw_qr(canvas, provision::wifi_qr({portal.access_ssid, portal.access_password}), 36, 176, 264);
-        text(tr("热点名称"), 324, 196, 22, 324, 3);
-        text(portal.access_ssid, 324, 230, 28, 324);
-        text(tr("密码"), 324, 300, 22, 324, 3);
-        text(portal.access_password, 324, 334, 28, 324);
-        text(tr("扫码可直接连接"), 324, 400, 22, 324, 3);
-        text(tr("2  连接后扫码打开传书页"), 36, 472, 26, 612, 1, true);
-        graphics::draw_qr(canvas, portal.url, 36, 520, 264);
-        text(tr("或在浏览器输入"), 324, 540, 22, 324, 3);
-        text(address, 324, 574, 28, 324);
-        text(tr("书籍、字体、锁屏图片"), 324, 660, 22, 324, 3);
-        canvas.line(0, portal_summary_line = 816, 683, 816, 1, 3);
-        const int summary_bottom = upload_summary(844, 28);
-        const int hint_y = std::max(portal.saved_books > 0 ? 970 : 936, summary_bottom + 4);
-        wrapped(tr("iPhone 提示无互联网时，选择「不连接互联网使用」，再用浏览器打开上述地址。"), 36, hint_y, 612, 22, true, 3);
+        constexpr int code_offset = 64, code_size = 232, detail_left = 316, detail_width = 332;
+        const auto step = [&](int y, const char* number, const std::string& title, const std::string& code,
+                              std::initializer_list<std::pair<std::string, std::string>> details) {
+            label(number, page_left, y + 2, 28, 24, muted);
+            label(title, page_left + 36, y + 2, 28, page_width - 36, 1, true);
+            graphics::draw_qr(canvas, code, page_left, y + code_offset, code_size);
+            int top = y + 60;
+            for (const auto& [name, value] : details) {
+                label(name, detail_left, top, 20, detail_width, muted);
+                if (!value.empty()) label(value, detail_left, top + 30, 28, detail_width);
+                top += 84;
+            }
+        };
+        step(140, "1", tr("用手机连接设备热点"), provision::wifi_qr({portal.access_ssid, portal.access_password}),
+             {{tr("热点名称"), portal.access_ssid}, {tr("密码"), portal.access_password}, {tr("扫码可直接连接"), ""}});
+        step(484, "2", tr("连接后扫码打开传书页"), portal.url,
+             {{tr("或在浏览器输入"), address}, {tr("可上传"), tr("书籍、字体、锁屏图片")}});
+        upload_summary(824);
     }
-    if (!portal_closing) button(PortalStop, tr("结束传书"), 24, 1080, 636, 96);
+    if (!portal_closing) action({PortalStop, ready ? tr("结束传书") : tr("取消")});
+}
+
+void ReaderApp::Impl::draw_usb() {
+    view = View::UsbTransfer;
+    hits.clear();
+    canvas.clear();
+    header(tr("USB 文件传输"), 0);
+    int y = headline(usb_active ? tr("USB 文件传输已开启") : tr("USB 文件传输未开启"), 140) + 24;
+    if (usb_active) y += paragraph(tr("用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。"), y) + 16;
+    y += paragraph(tr("完成后先在电脑上安全弹出，再退出并重启。"), y) + 24;
+    if (!message.empty()) y += paragraph(message, y, 24) + 12;
+    if (statistics_lost_on_handoff) paragraph(tr("部分阅读时长未保存"), y, 24);
+    if (!usb_confirm) { action({UsbExit, tr("退出传输")}); return; }
+    sheet(tr("退出 USB 传输？"), {tr("请先在电脑上安全弹出设备。确认后设备会重启，并回到书库。")});
+    actions({UsbCancel, tr("取消")}, {UsbExitConfirm, tr("退出并重启")});
 }
 
 }

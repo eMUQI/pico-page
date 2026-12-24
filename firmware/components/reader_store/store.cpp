@@ -1513,6 +1513,11 @@ bool parse_recent(const std::string& bytes, std::vector<RecentBook>& records) {
     }
     return true;
 }
+std::string encode_recent(const std::vector<RecentBook>& records) {
+    std::string bytes = "PPRECENT1\n";
+    for (const auto& item : records) bytes += std::to_string(item.opened_at) + "\t" + item.path + "\n";
+    return bytes;
+}
 }
 
 std::vector<RecentBook> FileStore::load_recent_books(std::string& error,
@@ -1620,8 +1625,7 @@ StoreStatus FileStore::save_last_book(const std::string& book_path, std::string&
     }), records.end());
     if (records.size() == RecentBook::limit) records.pop_back();
     records.insert(records.begin(), {book_path, utc >= 1704067200 && utc <= 253402300799LL ? utc : 0});
-    std::string bytes = "PPRECENT1\n";
-    for (const auto& item : records) bytes += std::to_string(item.opened_at) + "\t" + item.path + "\n";
+    const auto bytes = encode_recent(records);
     std::string previous;
     const auto read = store_internal::read_file(root_, recent_path, recent_limit, previous);
     if (read != StoreStatus::Ok && read != StoreStatus::Missing) { error = "Recent book record cannot be read"; return read; }
@@ -1629,6 +1633,27 @@ StoreStatus FileStore::save_last_book(const std::string& book_path, std::string&
     return store_internal::commit_file(root_, recent_path,
         read == StoreStatus::Ok ? std::optional<std::string>(previous) : std::nullopt,
         bytes, recent_limit, error, read == StoreStatus::Ok && !parse_recent(previous, checked));
+}
+
+void FileStore::rename_opened_paths(const std::string& from, const std::string& to) const {
+    const auto renamed = [&](const std::string& path) {
+        return path == from || path.compare(0, from.size() + 1, from + "/") == 0 ? to + path.substr(from.size()) : path;
+    };
+    const std::string last_path = "PicoPage/data/last-book.txt";
+    std::string bytes, error;
+    if (store_internal::read_file(root_, last_path, 1026, bytes) == StoreStatus::Ok) {
+        const auto path = bytes.substr(0, bytes.find_last_not_of("\r\n") + 1), next = renamed(path);
+        if (next != path) store_internal::commit_file(root_, last_path, bytes, next + "\n", 1026, error);
+    }
+    std::vector<RecentBook> records, updated;
+    if (store_internal::read_file(root_, recent_path, recent_limit, bytes) != StoreStatus::Ok || !parse_recent(bytes, records)) return;
+    for (auto& record : records) {
+        record.path = renamed(record.path);
+        if (store_internal::relative_path(record.path) && std::none_of(updated.begin(), updated.end(), [&](const auto& item) { return item.path == record.path; }))
+            updated.push_back(record);
+    }
+    const auto next = encode_recent(updated);
+    if (next != bytes) store_internal::commit_file(root_, recent_path, bytes, next, recent_limit, error);
 }
 
 std::optional<std::string> FileStore::load_last_book(std::string& error) const {

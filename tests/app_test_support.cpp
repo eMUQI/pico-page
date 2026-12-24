@@ -61,7 +61,7 @@ void opened(ReaderApp& app, const std::string& book) {
 }
 
 int dictionary_panel_top(const ReaderApp& app) {
-    for (int y = 0; y < 1216; ++y) if (app.canvas().pixel(0, y) == 1) return y ? y + 1 : 0;
+    for (int y = 0; y < 1216; ++y) if (app.canvas().pixel(0, y) == 1) return y;
     assert(false);
     return 0;
 }
@@ -73,6 +73,33 @@ bool same_outside_source_row(const std::vector<std::uint8_t>& shown, const std::
         if ((y <= 1056 || y >= 1128) && shown[index] != expected[index]) return false;
     }
     return true;
+}
+
+bool can_hold(const ReaderApp& app, int control) {
+    const auto bounds = app.control_bounds_for_test(control);
+    return bounds && app.can_long_press_at(bounds->x + bounds->width / 2, bounds->y + bounds->height / 2);
+}
+
+bool choice_marked(const ReaderApp& app, int control) {
+    const auto bounds = app.control_bounds_for_test(control);
+    return bounds && app.canvas().pixel(52, bounds->y + bounds->height / 2) == 1;
+}
+
+bool toc_row_located(const ReaderApp& app, std::size_t index) {
+    const auto row = app.control_bounds_for_test(Control::TocBase + static_cast<int>(index));
+    if (!row) return false;
+    const int middle = row->y + row->height / 2;
+    const auto ink = [&](int y) {
+        for (int x = 4; x < 30; ++x) if (app.canvas().pixel(x, y) < 8) return true;
+        return false;
+    };
+    return ink(middle - 8) && ink(middle + 8);
+}
+
+std::uint8_t card_cover_pixel(const ReaderApp& app, int entry, int x, int y) {
+    const auto bounds = app.control_bounds_for_test(Control::EntryBase + entry);
+    assert(bounds);
+    return app.canvas().pixel(bounds->x + 18 + x, bounds->y + 6 + y);
 }
 
 bool sleep_frame(ReaderApp& app) {
@@ -115,6 +142,36 @@ void Driver::key(Input key) {
     ++sequence;
     app.input({{sequence, Phase::Begin, key}, false, 0, 0});
     app.input({{sequence, Phase::End, key}, false, 0, 0});
+}
+
+std::pair<int, int> ControlTap::center(const ReaderApp& app) const {
+    const auto bounds = app.control_bounds_for_test(id);
+    if (!bounds) {
+        std::cerr << "Missing control " << id << " at line " << line << " view=" << static_cast<int>(app.view()) << '\n';
+        std::abort();
+    }
+    return {bounds->x + bounds->width / 2, bounds->y + bounds->height / 2};
+}
+
+void Driver::tap(ControlTap control) {
+    const auto [x, y] = control.center(app);
+    tap(x, y);
+}
+
+void Driver::hold(ControlTap control) {
+    const auto [x, y] = control.center(app);
+    hold(x, y);
+}
+
+std::pair<int, int> Driver::key_center(const std::string& label) const {
+    const auto bounds = app.key_bounds_for_test(label);
+    assert(bounds);
+    return {bounds->x + bounds->width / 2, bounds->y + bounds->height / 2};
+}
+
+void Driver::type_key(const std::string& label) {
+    const auto [x, y] = key_center(label);
+    tap(x, y);
 }
 
 void Driver::tap(int x, int y) {
@@ -197,7 +254,7 @@ void Driver::present_at(int line) {
         poll_pause(spins);
     }
     if (app.view() == View::Onboarding) {
-        tap(300, 1120);
+        tap(app.control_bounds_for_test(Control::OnboardingNext) ? Control::OnboardingNext : Control::OnboardingFinish);
         assert(app.pending_frame());
         present_at(line);
     }
@@ -227,21 +284,18 @@ void Driver::present_pagination_footer() {
 }
 
 void Driver::close() {
-    if (app.view() == View::Tools) tap(342, 500);
+    if (app.view() == View::Tools) tap(Control::Dismiss);
     else if (app.view() == View::Typography) {
-        for (const int strip_y : {492, 548, 580, 648}) {
-            tap(628, strip_y);
-            if (app.pending_frame() || app.view() != View::Typography) break;
-        }
+        tap(Control::Back);
     }
-    else if (app.view() == View::Contents) tap(628, 322);
-    else if (app.view() == View::Refresh) tap(628, 474);
+    else if (app.view() == View::Contents) tap(Control::Back);
+    else if (app.view() == View::Refresh) tap(Control::Back);
     else if (app.view() == View::Sync) {
-        tap(628, 584);
-        if (!app.pending_frame()) tap(100, 800);
+        tap(app.control_bounds_for_test(Control::Back) ? Control::Back : Control::SyncStay);
     }
-    else if (app.view() == View::Error || app.view() == View::Confirmation || app.view() == View::UsbTransfer) tap(100, 1100);
-    else tap(60, 50);
+    else if (app.view() == View::Error || app.view() == View::Confirmation || app.view() == View::UsbTransfer)
+        tap(app.control_bounds_for_test(Control::UsbCancel) ? Control::UsbCancel : Control::Back);
+    else tap(Control::Back);
 }
 
 void Driver::refresh() {
@@ -270,13 +324,13 @@ void Driver::sync_view_at(int line) {
     if (app.view() != View::Tools) std::cerr << "Missing tools at line " << line << " view=" << static_cast<int>(app.view()) << "\n";
     assert(app.view() == View::Tools);
     present();
-    tap(342, 1140);
+    tap(Control::Sync);
     assert(app.view() == View::Sync);
     present();
 }
 
 NetworkOperation Driver::check_remote_at(int line) {
-    tap(504, 1164);
+    tap(Control::SyncCheck);
     present();
     auto request = app.take_network_request();
     if (!request) std::cerr << "Missing sync request at line " << line << "\n";
@@ -302,7 +356,7 @@ void Driver::typography() {
     assert(app.view() == View::Tools);
     present();
     refresh();
-    tap(205, 1140);
+    tap(Control::Typography);
     assert(app.view() == View::Typography);
     present();
 }
@@ -310,15 +364,14 @@ void Driver::typography() {
 void open_contents(Driver& driver) {
     if (driver.app.view() == View::Reading) { driver.tap(342, 500); driver.present(); }
     assert(driver.app.view() == View::Tools);
-    driver.tap(68, 1150);
+    driver.tap(Control::Contents);
     driver.present();
     assert(driver.app.view() == View::Contents);
 }
 
 void jump_digits(Driver& driver, std::string_view digits) {
     for (const auto digit : digits) {
-        const int key = digit == '0' ? 10 : digit - '1';
-        driver.tap(126 + key % 3 * 216, 844 + key / 3 * 72);
+        driver.tap(Control::ContentsJumpDigit0 + digit - '0');
         driver.present();
     }
 }

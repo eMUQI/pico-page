@@ -6,4 +6,4 @@
 
 ## 仓库首页配图
 
-[`readme-device-gallery.webp`](readme-device-gallery.webp) 依次展示书库锁屏、全屏正文、字号预览和 KOReader 位置比较。屏幕由桌面阅读器渲染，机身沿用根据 MindReset 产品图制作的素材。同步使用演示数据。
+[`readme-device-gallery.webp`](readme-device-gallery.webp) 依次展示书库、全屏正文、字号预览和 KOReader 位置比较。屏幕由桌面阅读器渲染，机身沿用根据 MindReset 产品图制作的素材。同步使用演示数据。

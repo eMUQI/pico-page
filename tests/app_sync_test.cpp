@@ -23,13 +23,14 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     assert(!app.wifi_enabled() && !app.take_network_request() && !app.take_wifi_request());
     const auto disabled = app.canvas().pixels();
     fs::create_directory(config.string() + ".tmp");
-    driver.tap(504, 1164); driver.present();
+    driver.tap(Control::SyncClockEnable); driver.present();
     assert(app.view() == View::Sync && !app.wifi_enabled() && !app.take_wifi_request());
     assert(app.canvas().pixels() != disabled && read(config).find("wifi_enabled=false # retain") != std::string::npos);
     fs::remove(config.string() + ".tmp");
 
     const auto start = [&] {
-        driver.tap(504, 1164); driver.present();
+        driver.tap(app.control_bounds_for_test(Control::SyncClockEnable) ? Control::SyncClockEnable : Control::WifiClock);
+        driver.present();
         const auto request = app.take_wifi_request();
         assert(request && request->kind == WifiOperation::Kind::Clock && !app.take_network_request());
         return *request;
@@ -41,14 +42,13 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     app.show_wifi({1, WifiPhase::Connecting, "home", "", false});
     app.show_wifi({2, WifiPhase::Clock, "home", "", true});
     driver.tap(180, 764);
-    driver.tap(300, 1008);
-    driver.tap(180, 1164);
+    driver.tap(300, 900);
     assert(!app.pending_frame() && app.canvas().pixels() == busy && network::live(request.cancelled));
     driver.refresh();
     assert(network::live(request.cancelled) && !app.take_wifi_request());
-    driver.tap(504, 1164); driver.present();
+    driver.tap(Control::WifiClockCancel); driver.present();
     assert(!network::live(request.cancelled) && app.canvas().pixels() != busy);
-    driver.tap(504, 1164);
+    driver.tap(504, 1008);
     assert(!app.pending_frame() && !app.take_wifi_request());
     app.complete_wifi(request.id, {}, ""); driver.present();
     assert(app.view() == View::Sync && !fs::exists(history));
@@ -81,18 +81,18 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     assert(store.last_clock_sync() == last);
     fs::remove(history.string() + ".tmp");
 
-    driver.tap(300, 1008); driver.present(); assert(app.view() == View::WifiSettings);
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
+    driver.tap(Control::WifiModeOpen); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Sync);
     request = start();
-    for (const auto& close_at : {std::pair{60, 50}, std::pair{628, 584}, std::pair{300, 450}}) {
-        driver.tap(close_at.first, close_at.second); driver.present(); driver.complete_content();
+    for (int close = 0; close < 3; ++close) {
+        driver.tap(Control::Back); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record() == position && !network::live(request.cancelled));
         app.complete_wifi(request.id, {}, "");
         assert(!app.pending_frame());
         driver.sync_view();
         request = start();
     }
-    driver.tap(260, 660); driver.present();
+    driver.tap(Control::Typography); driver.present();
     assert(app.view() == View::Typography && !network::live(request.cancelled));
     app.complete_wifi(request.id, {}, "");
     assert(!app.pending_frame());
@@ -109,12 +109,12 @@ static void sync_clock_panel_test(const fs::path& root, const fs::path& fixtures
     opened(app, "Books/note.txt"); driver.present();
     fs::remove(network);
     driver.sync_view();
-    driver.tap(504, 1164);
+    assert(!app.control_bounds_for_test(Control::SyncCheck) && !app.control_bounds_for_test(Control::WifiClock));
     assert(!app.pending_frame() && !app.take_wifi_request() && !app.take_network_request());
-    driver.tap(180, 1164); driver.present(); assert(app.view() == View::WifiSettings);
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
-    driver.tap(180, 764); driver.present();
-    driver.tap(504, 1164); driver.present(); driver.complete_content();
+    driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Sync);
+    driver.tap(Control::SyncSubProgress); driver.present();
+    driver.tap(Control::Back); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.last_clock_sync() == last + 1);
 }
 
@@ -138,8 +138,8 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     };
     const auto hint_pixels = [&] {
         const auto& canvas = app.canvas();
-        const auto* row = canvas.data() + 1060 * canvas.stride();
-        return std::vector<std::uint8_t>(row, row + 68 * canvas.stride());
+        const auto* row = canvas.data() + 800 * canvas.stride();
+        return std::vector<std::uint8_t>(row, row + 140 * canvas.stride());
     };
     const auto close_sync = [&] {
         driver.close();
@@ -157,11 +157,11 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     open_sync("Books/first.epub");
     const auto ordinary_hint = hint_pixels();
     const auto send = [&] {
-        driver.tap(180, 1164);
+        driver.tap(Control::SyncUpload);
         driver.present();
         driver.drag(358, 1120, {320, 1120, 358, 1120});
         assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
-        driver.tap(500, 1120);
+        driver.tap(Control::SyncConfirm);
         driver.present();
         driver.complete_content();
         auto upload = app.take_network_request();
@@ -192,7 +192,7 @@ static void sync_upload_readback_test(const fs::path& root, const fs::path& fixt
     shot("sync-retry", app);
     const auto retry = driver.check_remote();
     assert(retry.request.url == first_url);
-    driver.tap(504, 1164);
+    driver.tap(Control::SyncCancel);
     driver.present();
     assert(retry.cancelled->load());
     app.complete_network(retry.id, 200, upload.request.body, "");
@@ -244,7 +244,7 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
         graphics::Canvas expected(684, 1216);
         int right = left;
         for (const auto scalar : graphics::decode_utf8(value)) {
-            assert(font.draw(expected, scalar, right, baseline, 3));
+            assert(font.draw(expected, scalar, right, baseline, 4));
             right += font.advance(scalar);
         }
         for (int y = baseline - 24; y < baseline + 7; ++y)
@@ -269,43 +269,45 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
             app.complete_network(request.id, 200, "{}", ""); driver.present();
             shot("sync-progress-no-record-en", app);
         }
-        driver.tap(504, 764); driver.present();
+        driver.tap(Control::SyncSubClock); driver.present();
         const auto& clock = app.canvas();
-        assert(clock.pixel(24, 728) == 1 && clock.pixel(348, 728) == 1);
-        assert(clock.pixel(24, 816) == 1 && clock.pixel(348, 816) == 1);
-        assert(clock.pixel(24, 964) == 1 && clock.pixel(596, 1008) == 1);
-        assert(clock.pixel(24, 1128) == 1 && clock.pixel(348, 1199) == 1);
-        assert(std::equal(progress.begin() + 964 * clock.stride(), progress.begin() + 1052 * clock.stride(),
-                          clock.pixels().begin() + 964 * clock.stride()));
+        assert(app.control_bounds_for_test(Control::SyncSubProgress) && app.control_bounds_for_test(Control::WifiClock) &&
+               app.control_bounds_for_test(Control::WifiSettings));
+        const auto network_row = app.control_bounds_for_test(Control::WifiModeOpen);
+        assert(network_row);
+        assert(std::equal(progress.begin() + network_row->y * clock.stride(),
+                          progress.begin() + (network_row->y + network_row->height) * clock.stride(),
+                          clock.pixels().begin() + network_row->y * clock.stride()));
         const auto timezone = "UTC+12:45";
-        expect_clock_text(app, i18n::format(app.language(), "设备时钟 · {tz}", {{"tz", timezone}}),
-                          584 + above_baseline - glyph_rows / 2);
-        if (language == "en") {
-            int detail_above_baseline = 0, detail_glyph_rows = 0;
-            assert(font.set_pixel_size(22) && font.ink_rows(U'中', detail_above_baseline, detail_glyph_rows));
-            expect_clock_text(app, "mismatch", 937 + detail_above_baseline - detail_glyph_rows / 2, 368);
-            assert(font.set_pixel_size(24));
-        }
+        const auto now = std::time(nullptr);
+        expect_clock_text(app, clock_panel::local_date(now, 765) + " · " + timezone, 628 + above_baseline - glyph_rows / 2);
+        const auto calibration = clock_panel::last_calibration(now, FileStore(root.string()).last_clock_sync(), true,
+                                                               app.language(), *clock_time::timezone(765));
+        assert((calibration.detail.find("mismatch") != std::string::npos) == (language == "en"));
+        expect_clock_text(app, std::string(i18n::text(app.language(), "上次校准")) + " " + calibration.value + " · " + calibration.detail,
+                          666 + above_baseline - glyph_rows / 2);
         shot(("sync-clock-" + language).c_str(), app);
-        driver.tap(180, 1164); driver.present(); assert(app.view() == View::WifiSettings);
+        driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
         const auto last = FileStore(root.string()).last_clock_sync();
+        const auto time_row = app.control_bounds_for_test(Control::WifiClock);
+        assert(time_row);
         const auto local_record = clock_panel::local_date(last, 765) + " " + reading_footer::clock(last, 765);
         expect_clock_text(app, i18n::format(app.language(), "{tz} · 上次 {time}", {{"tz", timezone}, {"time", local_record}}),
-                          972 + font.metrics().ascender);
+                          time_row->y + time_row->height / 2 + 18 + above_baseline - glyph_rows / 2);
         shot(("wifi-timezone-" + language).c_str(), app);
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Sync);
         if (language == "en") {
             const auto config = root / "PicoPage/settings.toml";
             write(config, read(config) + "\n[network]\nwifi_enabled=false\n");
             driver.close(); driver.present(); driver.sync_view();
             shot("sync-progress-disabled-en", app);
-            driver.tap(504, 764); driver.present();
+            driver.tap(Control::SyncSubClock); driver.present();
             shot("sync-clock-disabled-en", app);
             fs::remove(root / "PicoPage/network.toml");
             driver.close(); driver.present(); driver.sync_view();
-            driver.tap(504, 1164);
+            assert(!app.control_bounds_for_test(Control::SyncCheck));
             assert(app.view() == View::Sync && !app.pending_frame() && !app.take_network_request());
-            driver.tap(180, 1164); driver.present();
+            driver.tap(Control::WifiSettings); driver.present();
             assert(app.view() == View::WifiSettings);
         }
     }
@@ -319,7 +321,7 @@ static void sync_clock_format_test() {
     };
     assert(summary(last, 0).value == "无记录");
     assert(summary(0, last).value == "01-01 10:00" && summary(0, last).detail == "断电后需重新校准");
-    assert(summary(last - 1, last, -570).value == "12-31 16:30" && summary(last - 1, last, -570).detail == "UTC-9:30 · 时间异常");
+    assert(summary(last - 1, last, -570).value == "12-31 16:30" && summary(last - 1, last, -570).detail == "时间异常");
     assert(summary(last + 119, last).value == "刚刚" && summary(last + 119, last).detail == "今天 10:00");
     assert(summary(last + 120, last).value == "今天 10:00" && summary(last + 120, last).detail == "约 2 分钟前");
     assert(summary(last + 3600, last).detail == "约 1 小时前");
@@ -382,11 +384,10 @@ void run_font_and_image_checks(const Context& ctx) {
         write(config, "schema_version=1\n");
         ReaderApp app(root.string()); Driver driver{app};
         assert(app.initialize()); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         assert(app.view() == View::PowerSettings);
-        driver.tap(600, 750); driver.present();
         fs::create_directory(config.string() + ".tmp");
-        driver.tap(500, 1120); driver.present();
+        driver.tap(Control::SleepMore); driver.present();
         assert(app.view() == View::Error && app.status() == "休眠设置未保存。操作失败。");
         assert(read(config) == "schema_version=1\n");
     }
@@ -533,7 +534,7 @@ void run_font_and_image_checks(const Context& ctx) {
         driver.hold(120, 500);
         assert(app.view() == View::Loading);
         driver.present(); driver.complete_content();
-        assert(app.view() == View::Reading && app.canvas().pixel(400, 95) == 1);
+        assert(app.view() == View::Reading && app.canvas().pixel(400, 102) == 1);
         driver.tap(60, 50); driver.present();
         app.poll_background();
         driver.complete_content();
@@ -608,7 +609,7 @@ void run_app_sync_suite(const Context& ctx) {
             const auto request = driver.check_remote();
             app.complete_network(request.id, 200, R"({"progress":")" + pointer + R"(","percentage":0.5})", "");
             driver.present(); driver.complete_content();
-            driver.tap(500, 800); driver.present(); driver.complete_content();
+            driver.tap(Control::SyncJump); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && has_return());
         };
         const std::string first = "/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0";
@@ -628,7 +629,7 @@ void run_app_sync_suite(const Context& ctx) {
             driver.key(Input::K3); driver.present();
             assert(app.view() == View::Loading && *app.saved_record() == remote);
             ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
-            driver.tap(560, 1170); driver.present(); driver.complete_content();
+            driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && has_return() && app.saved_record()->anchor == remote.anchor);
         }
         driver.key(Input::K3); driver.present(); driver.complete_content();
@@ -672,12 +673,12 @@ void run_app_sync_suite(const Context& ctx) {
         ReaderApp app(root.string(), "wifi-lifecycle", true, async); Driver driver{app};
         assert(app.initialize()); driver.present();
         assert(app.wifi_enabled() && !app.take_wifi_request() && !app.take_network_request());
-        driver.tap(600, 50); driver.present(); driver.tap(300, 180); driver.present();
-        driver.tap(300, 570); driver.present(); assert(app.view() == View::WifiSettings);
+        driver.tap(Control::Import); driver.present();
+        driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
         const auto network_before_clock = read(root / "PicoPage/network.toml");
         std::uint64_t cancelled_clock = 0;
         for (const std::string result : {"", "时间未校准，请检查互联网连接后重试。", "cancel", "back"}) {
-            driver.tap(580, 970); driver.present();
+            driver.tap(Control::WifiClock); driver.present();
             auto clock = app.take_wifi_request();
             assert(clock && clock->kind == WifiOperation::Kind::Clock && !clock->targets.automatic);
             assert(clock->targets.networks.size() == 1 && clock->targets.networks[0].ssid == "home");
@@ -685,27 +686,27 @@ void run_app_sync_suite(const Context& ctx) {
             driver.key(Input::K2); driver.present();
             assert(app.view() == View::WifiSettings && !clock->cancelled->load() && !app.take_wifi_request());
             if (result == "back") {
-                driver.tap(50, 50); driver.present();
-                assert(clock->cancelled->load() && app.view() == View::Settings);
+                driver.tap(Control::Back); driver.present();
+                assert(clock->cancelled->load() && app.view() == View::Import);
             } else if (result == "cancel") {
-                driver.tap(580, 970); driver.present(); assert(clock->cancelled->load());
+                driver.tap(Control::WifiClockCancel); driver.present(); assert(clock->cancelled->load());
                 driver.tap(580, 970); assert(!app.pending_frame() && !app.take_wifi_request());
             }
             app.complete_wifi(clock->id, {}, result == "back" || result == "cancel" ? "" : result);
-            if (result == "back") assert(!app.pending_frame() && app.view() == View::Settings);
+            if (result == "back") assert(!app.pending_frame() && app.view() == View::Import);
             else driver.present();
             assert(clock->cancelled->load());
             assert(read(root / "PicoPage/network.toml") == network_before_clock);
             cancelled_clock = clock->id;
             if (result == "back") {
-                driver.tap(300, 180); driver.present(); driver.tap(300, 570); driver.present();
+                driver.tap(Control::WifiSettings); driver.present();
             }
         }
-        driver.tap(300, 740); driver.present();
+        driver.tap(Control::WifiConnect); driver.present();
         const auto before_sleep = app.take_wifi_request();
         assert(before_sleep && before_sleep->kind == WifiOperation::Kind::Connect);
         app.complete_wifi(before_sleep->id, {}, ""); driver.present();
-        driver.tap(580, 970); driver.present();
+        driver.tap(Control::WifiClock); driver.present();
         const auto last_clock = app.take_wifi_request();
         assert(last_clock && last_clock->kind == WifiOperation::Kind::Clock);
         app.complete_wifi(last_clock->id, {}, ""); driver.present();
@@ -718,7 +719,7 @@ void run_app_sync_suite(const Context& ctx) {
         assert(failed_restore && failed_restore->kind == WifiOperation::Kind::Connect);
         app.complete_wifi(failed_restore->id, {}, "Wi-Fi connection failed"); driver.present();
         assert(!network::live(failed_restore->cancelled));
-        driver.tap(300, 740); driver.present();
+        driver.tap(Control::WifiConnect); driver.present();
         auto manual = app.take_wifi_request();
         assert(manual && manual->kind == WifiOperation::Kind::Connect && !manual->targets.automatic);
         assert(manual->targets.networks.size() == 1 && manual->targets.networks[0].ssid == "home");
@@ -744,7 +745,7 @@ void run_app_sync_suite(const Context& ctx) {
         assert(network::live(query.session) && !query.cancelled->load());
         app.complete_network(query.id, 200, "{}", ""); driver.present();
         assert(network::live(query.session) && network::live(manual->cancelled));
-        driver.tap(180, 1164); driver.present(); driver.tap(500, 1120); driver.present(); driver.complete_content();
+        driver.tap(Control::SyncUpload); driver.present(); driver.tap(Control::SyncConfirm); driver.present(); driver.complete_content();
         const auto upload = app.take_network_request();
         assert(upload && upload->request.method == "PUT" && upload->session == query.session);
         driver.confirm_upload(*upload);
@@ -753,15 +754,15 @@ void run_app_sync_suite(const Context& ctx) {
         driver.close(); driver.present(); driver.complete_content(); driver.sync_view(); const auto expired = driver.check_remote();
         app.complete_network(expired.id, 200, "{}", ""); driver.present();
         network::release(expired.session);
-        driver.tap(180, 1164); driver.present();
+        driver.tap(Control::SyncUpload); driver.present();
         auto refreshed = app.take_network_request();
         assert(refreshed && refreshed->request.method == "GET" && refreshed->session != expired.session);
         app.complete_network(refreshed->id, 200, "{}", ""); driver.present();
         if (async) {
             const auto saved_before_upload = app.saved_record();
-            driver.tap(180, 1164); driver.present();
+            driver.tap(Control::SyncUpload); driver.present();
             assert(app.view() == View::Confirmation);
-            driver.tap(500, 1120);
+            driver.tap(Control::SyncConfirm);
             assert(app.view() == View::Loading && app.content_busy());
             network::release(refreshed->session);
             driver.present(); driver.complete_content();
@@ -790,14 +791,14 @@ void run_app_sync_suite(const Context& ctx) {
                 }
                 driver.present();
                 assert(!app.take_wifi_request());
-                driver.tap(100, 1100); driver.present();
+                driver.tap(Control::PowerCancel); driver.present();
                 assert(app.view() == View::Reading);
             } else if (at == CancelAt::LockFrame) {
                 assert(sleep_frame(app)); driver.present();
                 app.wake(false); driver.present(); driver.complete_content();
                 assert(app.show_power_menu()); driver.present();
                 assert(app.view() == View::PowerMenu && !app.take_wifi_request());
-                driver.tap(100, 1100); driver.present();
+                driver.tap(Control::PowerCancel); driver.present();
                 assert(app.view() == View::Reading);
             } else app.cancel_sleep();
             auto restored = app.take_wifi_request();
@@ -817,16 +818,16 @@ void run_app_sync_suite(const Context& ctx) {
         write(root / "PicoPage/settings.toml", "schema_version=1\n[network]\nwifi_enabled=false\n");
         driver.sync_view();
         assert(!app.take_network_request() && !app.wifi_enabled());
-        driver.tap(342, 1164); assert(!app.pending_frame() && !app.wifi_enabled());
-        driver.tap(504, 1164); driver.present();
+        assert(!app.control_bounds_for_test(Control::SyncCheck) && !app.pending_frame());
+        driver.tap(Control::SyncEnable); driver.present();
         auto allowed = app.take_network_request();
         assert(allowed && app.wifi_enabled() && allowed->request.method == "GET");
         app.complete_network(allowed->id, 0, "", "目标网络没有取得 IP 地址。"); driver.present();
         assert(!network::live(allowed->session));
         const auto draining = driver.check_remote();
-        driver.tap(504, 1164); driver.present();
+        driver.tap(Control::SyncCancel); driver.present();
         assert(draining.cancelled->load() && !network::live(draining.session));
-        driver.tap(342, 1120); driver.present(); driver.complete_content();
+        driver.tap(Control::ContinueOffline); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading);
         driver.key(Input::K3); driver.present(); driver.complete_content();
         const auto offline_position = app.saved_record();
@@ -844,9 +845,9 @@ void run_app_sync_suite(const Context& ctx) {
         app.complete_network(display_failed.id, 200, "{}", "");
         assert(!app.pending_frame());
         assert(app.view() == View::Error && app.saved_record() == saved_before_failure);
-        driver.tap(300, 1120); driver.present(); driver.complete_content();
+        driver.tap(Control::Back); driver.present(); driver.complete_content();
         driver.sync_view();
-        driver.tap(300, 1008); driver.present(); assert(app.view() == View::WifiSettings);
+        driver.tap(Control::WifiModeOpen); driver.present(); assert(app.view() == View::WifiSettings);
         app.show_wifi({20, WifiPhase::Offline, "", "目标网络没有取得 IP 地址。", false}); driver.present();
         const auto failed = app.canvas().pixels();
         driver.tap(680, 600); assert(!app.pending_frame() && app.canvas().pixels() == failed);
@@ -856,20 +857,20 @@ void run_app_sync_suite(const Context& ctx) {
         assert(provision::load_networks(root.string(), networks, error));
         const auto phone = std::find_if(networks.begin(), networks.end(), [](const auto& n) { return n.ssid == "phone"; });
         assert(phone != networks.end());
-        driver.tap(300, 352 + static_cast<int>(phone - networks.begin()) * 124); driver.present();
+        driver.tap(Control::WifiModeBase + static_cast<int>(phone - networks.begin())); driver.present();
         assert(provision::load_selected_network(root.string(), target, error) && target && target->ssid == "phone");
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Sync);
         auto pinned = driver.check_remote();
         assert(!pinned.targets.automatic && pinned.targets.networks.size() == 1 && pinned.targets.networks[0].ssid == "phone");
         app.complete_network(pinned.id, 0, "", "找不到名为「phone」的网络。", LinkFailure::NotNearby); driver.present();
         assert(app.view() == View::Sync && !network::live(pinned.session));
-        driver.tap(180, 1164); driver.present();
+        driver.tap(Control::SyncOnceAuto); driver.present();
         auto once = app.take_network_request();
         assert(once && once->request.method == "GET" && once->targets.automatic && once->targets.networks.size() == 2);
         assert(provision::load_selected_network(root.string(), target, error) && target && target->ssid == "phone");
         app.complete_network(once->id, 0, "", "附近没有已保存的网络。", LinkFailure::NotNearby); driver.present();
-        driver.tap(180, 1164); driver.present(); assert(app.view() == View::WifiSettings);
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Sync);
+        driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Sync);
         const auto last = driver.check_remote();
         app.stop_wifi(); assert(last.cancelled->load());
     }
@@ -904,7 +905,7 @@ void run_app_sync_suite(const Context& ctx) {
         const auto later = compare(second + "h1[1]/text()[1].0", "0.01");
         assert(later.first == 1);
         driver.tap(342, 500);
-        assert(app.view() == View::Tools && app.canvas().pixel(518, 76) == 5);
+        assert(app.view() == View::Tools);
         driver.present(); driver.close(); driver.present();
         assert(compare(second + "h1[1]/text()[1].0", "0.99") == later);
         while (app.saved_record()->anchor.resource.find("chapter2") == std::string::npos) {
@@ -929,8 +930,8 @@ void run_app_sync_suite(const Context& ctx) {
         driver.sync_view();
         const auto initial = driver.check_remote();
         app.complete_network(initial.id, 200, "{}", ""); driver.present();
-        driver.tap(180, 1164); driver.present();
-        driver.tap(500, 1120); driver.present(); driver.complete_content();
+        driver.tap(Control::SyncUpload); driver.present();
+        driver.tap(Control::SyncConfirm); driver.present(); driver.complete_content();
         const auto upload = app.take_network_request();
         assert(upload);
         driver.confirm_upload(*upload);
@@ -947,7 +948,7 @@ void run_app_sync_suite(const Context& ctx) {
             app.complete_network(request.id, 200, R"({"progress":"/body/DocFragment[1]/body/h1/text().0","percentage":0.99})", "");
             driver.present(); driver.complete_content();
             assert(std::string_view(app.sync_state()) == "different" && app.sync_order() == -1);
-            driver.tap(180, 880); driver.present(); driver.complete_content();
+            driver.tap(Control::SyncStay); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && *app.saved_record() == local && !app.take_network_request());
         };
         keep_local();
@@ -990,7 +991,7 @@ void run_app_sync_suite(const Context& ctx) {
             app.complete_network(request.id, 200, "{}", ""); driver.present();
             assert(std::string(app.sync_state()) == "no-record");
             const auto empty = app.canvas().pixels();
-            driver.tap(180, 1164); driver.present(); driver.tap(500, 1120); driver.present();
+            driver.tap(Control::SyncUpload); driver.present(); driver.tap(Control::SyncConfirm); driver.present();
             driver.complete_content();
             assert(app.view() == View::Sync);
             return app.canvas().pixels() != empty;
@@ -1002,7 +1003,7 @@ void run_app_sync_suite(const Context& ctx) {
             driver.present(); driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "unmapped");
             const auto pixels = app.canvas().pixels();
-            driver.tap(504, 1164); driver.present(); driver.complete_content();
+            driver.tap(Control::Back); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && !app.take_network_request());
             return pixels;
         };
@@ -1015,10 +1016,10 @@ void run_app_sync_suite(const Context& ctx) {
             driver.present(); driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different" && app.sync_order() == 1);
             const auto choice = app.canvas().pixels();
-            driver.tap(342, 1090); driver.present();
+            driver.tap(Control::SyncUpload); driver.present();
             driver.drag(358, 1120, {320, 1120, 358, 1120});
             assert(app.view() == View::Confirmation && !app.pending_frame() && !app.take_network_request());
-            driver.tap(500, 1120); driver.present();
+            driver.tap(Control::SyncConfirm); driver.present();
             driver.complete_content();
             assert(app.view() == View::Sync && std::string(app.sync_state()) == "different");
             assert(!app.take_network_request() && *app.saved_record() == saved && app.canvas().pixels() != choice);
@@ -1051,7 +1052,7 @@ void run_app_sync_suite(const Context& ctx) {
         app.complete_network(readback->id, 200, R"({"progress":"/body/DocFragment[1]/body/img.0","percentage":0.5})", "");
         driver.present(); driver.complete_content();
         assert(std::string_view(app.sync_state()) == "uploaded" && !network::live(readback->session));
-        driver.tap(504, 1164); driver.present(); driver.complete_content();
+        driver.tap(Control::Back); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && !app.take_network_request());
         driver.sync_view();
         const auto again = driver.check_remote();
@@ -1067,14 +1068,16 @@ void run_app_sync_suite(const Context& ctx) {
         ReaderApp app(root.string()); Driver driver{app};
         assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
         const auto saved = *app.saved_record();
-        driver.tap(342, 500); driver.present(); driver.tap(68, 1150); driver.present();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Contents); driver.present();
         graphics::Font font; assert(font.open_fallback() && font.set_pixel_size(28));
         const auto metrics = font.metrics();
         const int line_height = std::max(36, metrics.ascender + metrics.descender);
         const int title_height = metrics.ascender + metrics.descender + line_height;
-        const int row_height = std::max(97, title_height + 28);
         graphics::Canvas expected;
-        const auto check_title = [&](int top, int height, const std::u32string& first, const std::u32string& second) {
+        const auto check_title = [&](int control, const std::u32string& first, const std::u32string& second) {
+            const auto row = app.control_bounds_for_test(control);
+            assert(row && row->height >= title_height + 28);
+            const int top = row->y, height = row->height;
             expected.clear();
             const int baseline = top + (height - title_height) / 2 + metrics.ascender;
             for (const auto& line : {std::pair{first, baseline}, std::pair{second, baseline + line_height}}) {
@@ -1085,7 +1088,7 @@ void run_app_sync_suite(const Context& ctx) {
                 }
             }
             for (int y = top; y < top + height - 2; ++y)
-                for (int x = 36; x < 492; ++x)
+                for (int x = 36; x < 552; ++x)
                     if (app.canvas().pixel(x, y) != expected.pixel(x, y)) {
                         std::cerr << "TOC title mismatch at " << x << ',' << y << " top=" << top
                                   << " row=" << height << " metrics=" << metrics.ascender << ',' << metrics.descender
@@ -1093,19 +1096,10 @@ void run_app_sync_suite(const Context& ctx) {
                         assert(false);
                     }
             for (int y = top + height - 12; y < top + height - 2; ++y)
-                for (int x = 36; x < 492; ++x) assert(app.canvas().pixel(x, y) == 15);
+                for (int x = 36; x < 552; ++x) assert(app.canvas().pixel(x, y) == 15);
         };
-        const int first_screen_rows = 5, spare = 582 - (2 * row_height + 3 * 97);
-        assert(spare > 0 && spare < 97);
-        const auto stretched = [&](int row, int height) {
-            return height + spare / first_screen_rows + (row < spare % first_screen_rows ? 1 : 0);
-        };
-        const int first_row = stretched(0, 97), second_row = stretched(1, row_height);
-        check_title(538 + first_row, second_row, std::u32string(15, U'甲'), U"甲）？");
-        check_title(538 + first_row + second_row, stretched(2, row_height),
-                    std::u32string(16, U'乙'), std::u32string(15, U'乙') + U"…");
-        assert(app.canvas().pixel(680, 1118) == 15 && app.canvas().pixel(680, 1119) == 1 &&
-               app.canvas().pixel(680, 1121) == 15);
+        check_title(Control::TocBase + 1, std::u32string(17, U'甲'), U"甲）？");
+        check_title(Control::TocBase + 2, std::u32string(18, U'乙'), std::u32string(17, U'乙') + U"…");
         driver.refresh();
         assert(*app.saved_record() == saved);
         driver.key(Input::K3); driver.present();

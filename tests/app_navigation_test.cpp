@@ -18,8 +18,8 @@ static void empty_chapter_test(const fs::path& root, const fs::path& fixtures, b
     driver.key(Input::K1); driver.present();
     assert(app.view() == View::Reading && app.saved_record() == start);
     driver.tap(342, 500); driver.present();
-    driver.tap(68, 1140); driver.present();
-    driver.tap(300, 550); driver.present(); driver.complete_content();
+    driver.tap(Control::Contents); driver.present();
+    driver.tap(Control::TocBase); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record());
     const auto first = *app.saved_record();
     assert(first.anchor.node == "/html[1]/body[1]/p[2]/text()[1]");
@@ -46,34 +46,31 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     const auto network_file = root / "PicoPage/network.toml", account_file = root / "PicoPage/sync.toml";
     ReaderApp app(root.string(), "setup-test", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
-    const auto letter = [&](char c) {
-        const std::string rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-        const int lefts[] = {40, 73, 140};
-        for (int row = 0; row < 3; ++row)
-            if (const auto column = rows[row].find(c); column != std::string::npos)
-                return driver.tap(lefts[row] + 67 * static_cast<int>(column), 860 + 100 * row);
-        std::abort();
-    };
+    const auto letter = [&](char c) { driver.type_key(std::string(1, c)); };
     const auto type = [&](const std::string& text) {
         for (const char c : text) letter(c);
         app.poll_background(); driver.present();
     };
     std::vector<provision::SavedWifi> saved; std::optional<provision::SavedWifi> pinned; std::string error;
 
-    driver.tap(600, 50); driver.present(); driver.tap(300, 180); driver.present();
-    driver.tap(300, 570); driver.present(); assert(app.view() == View::WifiSettings);
-    driver.tap(300, 740); assert(!app.pending_frame() && !app.take_wifi_request());
-    driver.tap(300, 590); driver.present();
+    driver.tap(Control::Import); driver.present();
+    driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
+    assert(!app.control_bounds_for_test(Control::WifiConnect));
+    driver.tap(300, 1136); assert(!app.pending_frame() && !app.take_wifi_request());
+    driver.tap(Control::WifiAdd); driver.present();
     auto scan = app.take_wifi_request();
     assert(scan && scan->kind == WifiOperation::Kind::Scan);
     app.complete_wifi(scan->id, {{"Office-2.4", -40, false}, {"Guest", -60, true}}, ""); driver.present();
-    driver.tap(300, 220); driver.present(); assert(app.view() == View::TextEntry && app.keyboard_visible());
-    driver.tap(579, 1160); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
+    driver.tap(Control::WifiNearbyBase); driver.present(); assert(app.view() == View::TextEntry && app.keyboard_visible());
+    driver.type_key("\n"); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
 
     const auto empty = app.canvas().pixels();
-    driver.tap(40, 860);
+    driver.type_key("q");
     assert(!app.pending_frame() && app.canvas().pixels() == empty);
-    driver.input_during_refresh(Input::TouchCenter, true, 107, 860);
+    {
+        const auto [x, y] = driver.key_center("w");
+        driver.input_during_refresh(Input::TouchCenter, true, x, y);
+    }
     driver.key(Input::K1); driver.key(Input::K3);
     app.poll_background(true);
     assert(!app.pending_frame() && app.view() == View::TextEntry);
@@ -81,115 +78,128 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content && app.pending_frame()->region);
     assert(app.pending_frame()->changed_pixels_only);
     driver.present(); assert(app.canvas().pixels() != empty);
-    driver.tap(174, 860); app.poll_background();
+    driver.type_key("e"); app.poll_background();
     assert(app.pending_frame() && app.pending_frame()->region->y == 104 && app.pending_frame()->region->height == 416);
     assert(app.pending_frame()->changed_pixels_only);
     driver.present();
-    driver.tap(579, 1160); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
-    driver.drag(241, 860, {241, 860, 330, 860}); app.poll_background(); assert(!app.pending_frame());
-    driver.tap(74, 1160);
-    assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 796);
+    driver.type_key("\n"); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
+    {
+        const auto [x, y] = driver.key_center("r");
+        driver.drag(x, y, {x, y, x + 90, y});
+    }
+    app.poll_background(); assert(!app.pending_frame());
+    driver.type_key("123");
+    assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 758);
     assert(app.pending_frame()->changed_pixels_only);
     driver.present();
-    for (int digit = 0; digit < 5; ++digit) driver.tap(40 + 67 * digit, 860);
+    for (const auto* digit : {"1", "2", "3", "4", "5"}) driver.type_key(digit);
     app.poll_background(); driver.present();
-    driver.tap(74, 1160); driver.present();
-    driver.tap(57, 1060);
+    driver.type_key("abc"); driver.present();
+    driver.type_key("大写");
     assert(app.pending_frame() && app.pending_frame()->changed_pixels_only);
     driver.present();
-    driver.tap(40, 860); driver.present();
-    driver.tap(57, 1108); assert(!app.pending_frame());
-    driver.tap(57, 1060); driver.present();
-    letter('w'); driver.present();
-    letter('q'); letter('z'); driver.tap(627, 1060);
+    driver.type_key("Q"); driver.present();
+    driver.type_key("大写"); driver.present();
+    letter('W'); driver.present();
+    letter('q'); letter('z'); driver.type_key("\b");
     app.poll_background(); driver.present();
     driver.refresh();
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::WifiSettings);
     auto join = app.take_wifi_request();
     assert(join && join->kind == WifiOperation::Kind::Join && !join->targets.automatic && join->targets.networks.size() == 1);
     assert(join->targets.networks[0].ssid == "Office-2.4" && join->targets.networks[0].password == "qwe12345QWq");
     assert(!fs::exists(network_file));
-    driver.tap(300, 1040); driver.present();
+    driver.tap(Control::WifiJoinCancel); driver.present();
     assert(app.view() == View::TextEntry && join->cancelled->load());
     app.complete_wifi(join->id, {}, ""); assert(!app.pending_frame() && !fs::exists(network_file));
-    for (int i = 0; i < 4; ++i) driver.tap(627, 1060);
+    for (int i = 0; i < 4; ++i) driver.type_key("\b");
     app.poll_background(); driver.present();
-    driver.tap(579, 1160); assert(!app.pending_frame() && app.view() == View::TextEntry);
-    driver.tap(74, 1160); driver.present();
-    driver.tap(308, 860); assert(!app.pending_frame());
-    driver.input_during_refresh(Input::TouchCenter, true, 579, 1160);
+    driver.type_key("\n"); assert(!app.pending_frame() && app.view() == View::TextEntry);
+    driver.type_key("123"); driver.present();
+    driver.type_key("5"); assert(!app.pending_frame());
+    {
+        const auto [x, y] = driver.key_center("\n");
+        driver.input_during_refresh(Input::TouchCenter, true, x, y);
+    }
     driver.present(); assert(app.view() == View::WifiSettings);
     join = app.take_wifi_request();
     assert(join && join->targets.networks[0].password == "qwe12345");
     app.complete_wifi(join->id, {}, "无法连接「Office-2.4」，密码可能不正确。", LinkFailure::Password);
     driver.present(); assert(app.view() == View::WifiSettings && !fs::exists(network_file));
-    driver.tap(300, 920); driver.present(); assert(app.view() == View::TextEntry);
-    driver.tap(579, 1160); driver.present();
+    driver.tap(Control::WifiJoinEdit); driver.present(); assert(app.view() == View::TextEntry);
+    driver.type_key("\n"); driver.present();
     join = app.take_wifi_request();
     assert(join && join->targets.networks[0].password == "qwe12345");
     app.show_wifi({1, WifiPhase::Connected, "Office-2.4", "", false}); app.poll_background();
     assert(!app.pending_frame() && !fs::exists(network_file));
     const AppInput::TouchBounds done_tap{290, 1130, 310, 1150};
     const AppInput::TouchBounds cancel_tap{290, 1030, 310, 1050};
-    const AppInput::TouchBounds connect_tap{290, 740, 310, 760};
     assert(!app.accepts_tap_during_refresh(done_tap));
     app.complete_wifi(join->id, {}, "");
     assert(!app.accepts_tap_during_refresh(done_tap));
     driver.present();
     assert(app.accepts_tap_during_refresh(done_tap) && !app.accepts_tap_during_refresh(cancel_tap));
-    assert(!app.accepts_tap_during_refresh({290, 1095, 310, 1150}));
+    const auto done = app.control_bounds_for_test(Control::WifiJoinDone);
+    assert(done && !app.accepts_tap_during_refresh({290, done->y - 5, 310, done->y + 50}));
     app.show_wifi({2, WifiPhase::Offline, "", "", false}); app.poll_background();
     assert(provision::load_networks(root.string(), saved, error) && saved.size() == 1 &&
            saved[0].ssid == "Office-2.4" && saved[0].password == "qwe12345" && saved[0].last_connected > 0);
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
 
-    driver.tap(300, 1140); driver.present(); assert(app.view() == View::WifiSettings);
-    assert(app.accepts_tap_during_refresh(connect_tap) && !app.accepts_tap_during_refresh(done_tap));
-    for (int y = 1056; y < 1100; ++y)
+    driver.tap(Control::WifiJoinDone); driver.present(); assert(app.view() == View::WifiSettings);
+    const auto connect = app.control_bounds_for_test(Control::WifiConnect);
+    assert(connect && !app.control_bounds_for_test(Control::WifiJoinDone));
+    const AppInput::TouchBounds connect_tap{connect->x + 10, connect->y + 10, connect->x + 30, connect->y + 30};
+    assert(app.accepts_tap_during_refresh(connect_tap));
+    for (int y = 1000; y < connect->y; ++y)
         for (int x = 36; x < 648; ++x) assert(app.canvas().pixel(x, y) == 15);
-    driver.tap(300, 590); driver.present();
+    driver.tap(Control::WifiAdd); driver.present();
     scan = app.take_wifi_request(); assert(scan);
     app.complete_wifi(scan->id, {}, ""); driver.present();
-    driver.tap(300, 770); driver.present(); assert(app.view() == View::TextEntry);
+    driver.tap(Control::WifiManualName); driver.present(); assert(app.view() == View::TextEntry);
     type("cafe");
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::TextEntry);
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::TextEntry);
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::WifiSettings);
     join = app.take_wifi_request();
     assert(join && join->targets.networks[0].ssid == "cafe" && join->targets.networks[0].password.empty());
-    driver.tap(300, 1040); driver.present(); assert(app.view() == View::TextEntry && join->cancelled->load());
+    driver.tap(Control::WifiJoinCancel); driver.present(); assert(app.view() == View::TextEntry && join->cancelled->load());
     for (int i = 0; i < 64; ++i) letter('a');
     letter('a');
     app.poll_background(); driver.present();
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::WifiSettings);
     join = app.take_wifi_request();
     assert(join && join->targets.networks[0].ssid == "cafe" && join->targets.networks[0].password == std::string(64, 'a'));
     app.complete_wifi(join->id, {}, "找不到名为「cafe」的网络。", LinkFailure::NotNearby); driver.present();
     assert(provision::load_networks(root.string(), saved, error) && saved.size() == 1);
-    driver.tap(300, 1040); driver.present(); driver.tap(300, 770); driver.present(); type("cafe");
-    driver.tap(579, 1160); driver.present(); driver.tap(579, 1160); driver.present();
+    driver.tap(Control::WifiJoinList); driver.present(); driver.tap(Control::WifiManualName); driver.present(); type("cafe");
+    driver.type_key("\n"); driver.present(); driver.type_key("\n"); driver.present();
     join = app.take_wifi_request(); assert(join && join->targets.networks[0].password.empty());
     app.complete_wifi(join->id, {}, "无法连接「cafe」，密码可能不正确。", LinkFailure::Password); driver.present();
-    driver.tap(300, 920); driver.present(); assert(app.view() == View::TextEntry && !app.take_wifi_request());
-    driver.tap(60, 50); driver.present(); driver.tap(60, 50); driver.present();
+    driver.tap(Control::WifiJoinEdit); driver.present(); assert(app.view() == View::TextEntry && !app.take_wifi_request());
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present();
     assert(app.view() == View::WifiSettings);
-    driver.tap(300, 770); driver.present(); type("cafe");
-    driver.tap(579, 1160); driver.present();
+    driver.tap(Control::WifiManualName); driver.present(); type("cafe");
+    driver.type_key("\n"); driver.present();
     for (int i = 0; i < 64; ++i) letter('z');
     app.poll_background(); driver.present();
-    driver.tap(579, 1160); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
-    driver.tap(60, 50); driver.present(); driver.tap(60, 50); driver.present();
+    driver.type_key("\n"); assert(!app.pending_frame() && app.view() == View::TextEntry && !app.take_wifi_request());
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present();
     assert(app.view() == View::WifiSettings);
-    driver.tap(60, 50); driver.present(); driver.tap(60, 50); driver.present();
-    driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present();
+    assert(app.view() == View::Import);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Library);
+    driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::SyncSettings); driver.present(); assert(app.view() == View::SyncSettings);
 
-    driver.tap(300, 620); assert(!app.pending_frame() && !app.take_network_request());
-    driver.tap(300, 310); driver.present(); assert(app.view() == View::TextEntry);
+    assert(!app.control_bounds_for_test(Control::AccountVerify));
+    driver.tap(300, 1136); assert(!app.pending_frame() && !app.take_network_request());
+    driver.tap(Control::AccountUser); driver.present(); assert(app.view() == View::TextEntry);
     type("reader");
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::SyncSettings);
-    driver.tap(300, 410); driver.present();
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::SyncSettings);
+    driver.tap(Control::AccountPassword); driver.present();
     type("secret");
-    driver.tap(579, 1160); driver.present();
-    driver.tap(300, 620); driver.present();
+    driver.type_key("\n"); driver.present();
+    driver.tap(Control::AccountVerify); driver.present();
     auto check = app.take_network_request();
     assert(check && check->request.method == "GET" && check->request.url == std::string(provision::default_endpoint) + "/users/auth");
     assert(check->targets.automatic && check->targets.networks.size() == 1 && check->targets.networks[0].ssid == "Office-2.4");
@@ -200,11 +210,11 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(has_header("x-auth-key", "5ebe2294ecd0e0f08eab7690d2a6ee69") && !fs::exists(account_file));
     app.complete_network(check->id, 401, "{}", ""); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file) && !network::live(check->session));
-    driver.tap(300, 620); driver.present();
+    driver.tap(Control::AccountVerify); driver.present();
     check = app.take_network_request(); assert(check);
     app.complete_network(check->id, 0, "", "附近没有已保存的网络。", LinkFailure::NotNearby); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file));
-    driver.tap(300, 620); driver.present();
+    driver.tap(Control::AccountVerify); driver.present();
     check = app.take_network_request(); assert(check);
     app.complete_network(check->id, 200, "{}", ""); driver.present();
     sync::Config account;
@@ -213,51 +223,50 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
            account.device_id == "setup-test");
     const auto account_bytes = read(account_file);
     const auto append_slashes = [&] {
-        driver.tap(300, 210); driver.present();
-        driver.tap(379, 1160); driver.tap(379, 1160);
+        driver.tap(Control::AccountEndpoint); driver.present();
+        driver.type_key("/"); driver.type_key("/");
         app.poll_background(); driver.present();
-        driver.tap(579, 1160); driver.present();
+        driver.type_key("\n"); driver.present();
     };
     append_slashes();
-    driver.tap(300, 620); driver.present();
+    driver.tap(Control::AccountVerify); driver.present();
     check = app.take_network_request(); assert(check);
     app.complete_network(check->id, 200, "{}", ""); driver.present();
     assert(read(account_file) == account_bytes);
 
-    constexpr int endpoint_y = 210, username_y = 310;
-    for (const int field_y : {endpoint_y, username_y}) {
+    for (const int field : {Control::AccountEndpoint, Control::AccountUser}) {
         const auto require_password_after_change = [&] {
-            driver.tap(300, field_y); driver.present();
+            driver.tap(field); driver.present();
             type("x");
-            driver.tap(579, 1160); driver.present();
+            driver.type_key("\n"); driver.present();
             assert(app.view() == View::SyncSettings);
-            driver.tap(300, 620);
-            if (app.pending_frame()) driver.present();
-            assert(!app.take_network_request());
+            assert(!app.control_bounds_for_test(Control::AccountVerify));
+            driver.tap(300, 1136);
+            assert(!app.pending_frame() && !app.take_network_request());
             assert(read(account_file) == account_bytes);
         };
         require_password_after_change();
-        driver.tap(300, 410); driver.present();
+        driver.tap(Control::AccountPassword); driver.present();
         type("newpassword");
-        driver.tap(579, 1160); driver.present();
+        driver.type_key("\n"); driver.present();
         append_slashes();
-        driver.tap(300, 620); driver.present();
+        driver.tap(Control::AccountVerify); driver.present();
         check = app.take_network_request();
-        const auto endpoint = account.endpoint + (field_y == endpoint_y ? "x" : "");
+        const auto endpoint = account.endpoint + (field == Control::AccountEndpoint ? "x" : "");
         assert(check && check->request.url == endpoint + "/users/auth");
-        assert(has_header("x-auth-user", field_y == username_y ? "readerx" : "reader"));
+        assert(has_header("x-auth-user", field == Control::AccountUser ? "readerx" : "reader"));
         assert(has_header("x-auth-key", "5e9d11a14ad1c8dd77e98ef9b53fd1ba"));
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::AccountCancel); driver.present();
         assert(check->cancelled->load() && app.view() == View::NetworkClosing);
         app.complete_network(check->id, 200, "{}", ""); driver.present();
         assert(app.view() == View::SyncSettings && read(account_file) == account_bytes);
-        driver.tap(300, 620); driver.present();
+        driver.tap(Control::AccountVerify); driver.present();
         check = app.take_network_request(); assert(check);
         app.complete_network(check->id, 401, "", ""); driver.present();
         assert(read(account_file) == account_bytes);
         require_password_after_change();
-        driver.tap(60, 50); driver.present();
-        driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
+        driver.tap(Control::Back); driver.present();
+        driver.tap(Control::SyncSettings); driver.present(); assert(app.view() == View::SyncSettings);
     }
 
     opened(app, "Books/book.epub"); driver.present();
@@ -268,62 +277,63 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     app.complete_network(query.id, 200, R"({"progress":"/body[1]/DocFragment[9]/body[1]/p[77]/text()[1].0","percentage":0.42,"device":"Kindle"})", "");
     driver.present(); driver.complete_content();
     assert(app.view() == View::Sync && *app.saved_record() == reading);
-    driver.tap(504, 1164); driver.present(); driver.complete_content();
+    driver.tap(Control::Back); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && !app.take_network_request() && *app.saved_record() == reading);
 
-    driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.complete_content();
+    driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); driver.complete_content();
     assert(app.view() == View::Library);
-    driver.tap(600, 50); driver.present();
-    driver.tap(300, 180); driver.present(); driver.tap(300, 570); driver.present();
+    driver.tap(Control::Import); driver.present(); driver.tap(Control::WifiSettings); driver.present();
     assert(app.view() == View::WifiSettings);
-    driver.tap(300, 390); driver.present(); driver.tap(300, 370); driver.present();
+    driver.tap(Control::WifiModeOpen); driver.present(); driver.tap(Control::WifiModeBase); driver.present();
     assert(provision::load_selected_network(root.string(), pinned, error) && pinned && pinned->ssid == "Office-2.4");
-    driver.tap(300, 180); driver.present();
+    driver.tap(Control::WifiModeAuto); driver.present();
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
-    driver.tap(300, 370); driver.present();
-    driver.tap(60, 50); driver.present(); driver.tap(300, 490); driver.present();
-    driver.tap(300, 230); driver.present(); driver.tap(300, 420); driver.present();
+    driver.tap(Control::WifiModeBase); driver.present();
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::WifiManage); driver.present();
+    driver.tap(Control::WifiSavedBase); driver.present(); driver.tap(Control::WifiForget); driver.present();
     driver.refresh();
     const auto saved_networks = read(network_file);
     driver.drag(358, 1120, {320, 1120, 358, 1120});
     assert(!app.pending_frame() && read(network_file) == saved_networks);
-    driver.tap(500, 1120); driver.present();
+    driver.tap(Control::WifiForgetConfirm); driver.present();
     assert(provision::load_networks(root.string(), saved, error) && saved.empty());
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
 
-    driver.tap(60, 50); driver.present(); driver.tap(60, 50); driver.present();
-    assert(app.view() == View::Settings);
-    driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
-    driver.tap(300, 740); driver.present(); assert(fs::exists(account_file));
+    for (const auto expected : {View::WifiSettings, View::Import, View::Library}) {
+        driver.tap(Control::Back); driver.present(); assert(app.view() == expected);
+    }
+    driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::SyncSettings); driver.present(); assert(app.view() == View::SyncSettings);
+    driver.tap(Control::AccountRemove); driver.present(); assert(fs::exists(account_file));
     driver.drag(358, 1120, {320, 1120, 358, 1120});
     assert(!app.pending_frame() && read(account_file) == account_bytes);
-    driver.tap(500, 1120); driver.present();
+    driver.tap(Control::AccountRemoveConfirm); driver.present();
     assert(app.view() == View::SyncSettings && !fs::exists(account_file));
 
     write(account_file, "schema_version = 1\ndom_version = 20260812\nendpoint = \"https://example.invalid\"\n"
                         "username = \"读者ab\"\nuserkey = \"test-only-placeholder\"\ndevice_id = \"setup-test\"\n");
     write(network_file, "schema_version=2\n[[wifi]]\nssid=\"home\"\npassword=\"password\"\n");
-    driver.tap(60, 50); driver.present(); driver.tap(300, 310); driver.present();
-    driver.tap(300, 310); driver.present(); assert(app.view() == View::TextEntry);
-    for (int i = 0; i < 3; ++i) driver.tap(627, 1060);
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::SyncSettings); driver.present();
+    driver.tap(Control::AccountUser); driver.present(); assert(app.view() == View::TextEntry);
+    for (int i = 0; i < 3; ++i) driver.type_key("\b");
     app.poll_background(); driver.present();
-    driver.tap(579, 1160); driver.present(); assert(app.view() == View::SyncSettings);
-    driver.tap(300, 410); driver.present();
+    driver.type_key("\n"); driver.present(); assert(app.view() == View::SyncSettings);
+    driver.tap(Control::AccountPassword); driver.present();
     type("secret");
-    driver.tap(579, 1160); driver.present();
-    driver.tap(300, 620); driver.present();
+    driver.type_key("\n"); driver.present();
+    driver.tap(Control::AccountVerify); driver.present();
     check = app.take_network_request();
     bool named = false;
     for (const auto& header : check->request.headers) named |= header.first == "x-auth-user" && header.second == "读";
     assert(check && named);
-    driver.tap(300, 1040); driver.present();
+    driver.tap(Control::AccountCancel); driver.present();
     assert(app.view() == View::NetworkClosing && check->cancelled->load());
     app.complete_network(check->id, 200, "{}", ""); driver.present();
     assert(app.view() == View::SyncSettings && read(account_file).find("读者ab") != std::string::npos);
 
-    driver.tap(60, 50); driver.present(); driver.tap(300, 180); driver.present();
-    driver.tap(300, 570); driver.present(); assert(app.view() == View::WifiSettings);
-    driver.tap(300, 740); driver.present();
+    driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present(); driver.tap(Control::Import); driver.present();
+    driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
+    driver.tap(Control::WifiConnect); driver.present();
     const auto kept = app.take_wifi_request();
     assert(kept && kept->kind == WifiOperation::Kind::Connect && kept->targets.automatic);
     app.complete_wifi(kept->id, {}, ""); driver.present();
@@ -333,7 +343,7 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.refresh();
     assert(app.accepts_tap_during_refresh(connect_tap));
     assert(network::live(kept->cancelled));
-    driver.tap(300, 740); driver.present();
+    driver.tap(Control::WifiConnect); driver.present();
     const auto resumed = app.take_wifi_request();
     assert(resumed && resumed->kind == WifiOperation::Kind::Connect && kept->cancelled->load());
     app.stop_wifi();
@@ -348,8 +358,8 @@ static void storage_feedback_test(const fs::path& root, bool async) {
     const auto settings = read(root / "PicoPage/settings.toml");
     ReaderApp app(root.string(), "storage-test", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
-    driver.tap(600, 50); driver.present();
-    driver.tap(300, 760);
+    driver.tap(Control::Settings); driver.present();
+    driver.tap(Control::StorageSettings);
     assert(app.view() == View::Loading && app.pending_frame());
     driver.present(); driver.complete_content();
     assert(app.view() == View::StorageSettings);
@@ -360,31 +370,31 @@ static void storage_feedback_test(const fs::path& root, bool async) {
         assert(read(root / "Books/keep.txt.picopage/progress.json") == "saved position");
         assert(read(root / "Dictionaries/keep.ifo") == "dictionary source");
     };
-    driver.tap(300, 1120); app.poll_background();
+    driver.tap(Control::ClearCache); app.poll_background();
     assert(app.view() == View::Loading && fs::exists(root / "PicoPage/cache/entry"));
     driver.present();
-    driver.tap(550, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
     assert(app.view() == View::StorageSettings && fs::exists(root / "PicoPage/cache/entry"));
     assert(app.status() == "已取消清理，部分缓存可能已删除");
     keep();
     ContentJob::delay_starts_for_test(ContentJob::Kind::ClearCache, std::chrono::seconds(1));
-    driver.tap(300, 1120); driver.present(); app.poll_background();
+    driver.tap(Control::ClearCache); driver.present(); app.poll_background();
     assert(app.content_busy()); driver.refresh();
-    driver.tap(550, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
     assert(app.view() == View::StorageSettings && fs::exists(root / "PicoPage/cache/entry"));
     ContentJob::delay_starts_for_test(ContentJob::Kind::ClearCache, std::chrono::milliseconds(0));
     keep();
     ContentJob::fail_starts_for_test(ContentJob::Kind::ClearCache, 1, ContentJob::StartFailure::TaskCreate);
-    driver.tap(300, 1120); driver.present(); driver.complete_content();
+    driver.tap(Control::ClearCache); driver.present(); driver.complete_content();
     assert(app.view() == View::StorageSettings && fs::exists(root / "PicoPage/cache/entry"));
     assert(app.status() == "暂时无法开始，请稍后重试");
     keep();
-    driver.tap(300, 1120); driver.present(); driver.complete_content();
+    driver.tap(Control::ClearCache); driver.present(); driver.complete_content();
     assert(app.view() == View::StorageSettings && !fs::exists(root / "PicoPage/cache/entry"));
     assert(app.status() == "缓存已清理，书籍、设置和阅读进度保留");
     keep();
     write(root / "PicoPage/cache/entry", "derived data");
-    driver.tap(300, 1120); assert(app.pending_frame()); app.complete_frame(false); driver.present();
+    driver.tap(Control::ClearCache); assert(app.pending_frame()); app.complete_frame(false); driver.present();
     driver.complete_content();
     assert(fs::exists(root / "PicoPage/cache/entry"));
     keep();
@@ -398,13 +408,24 @@ static void help_test(const fs::path& root, const fs::path& fixtures, bool async
         fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
         opened(app, "Books/book.epub"); driver.present();
         driver.tap(342, 500); driver.present(); assert(app.view() == View::Tools);
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Library);
+        driver.tap(Control::Library); driver.present(); assert(app.view() == View::Library);
     }
     const auto saved = app.saved_record();
     const auto progress = read(root / "Books/book.epub.picopage/progress.json");
     const auto recent = read(root / "PicoPage/data/last-book.txt");
-    driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
-    driver.tap(300, 948); driver.present(); assert(app.view() == View::Help);
+    driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::Help); driver.present(); assert(app.view() == View::Help);
+    const auto contents = app.canvas().pixels();
+    driver.key(Input::K1); driver.key(Input::K3); driver.tap(60, 1200); assert(!app.pending_frame());
+    for (std::size_t index = 0; index < kHelpPages.size(); ++index) {
+        driver.tap(Control::HelpPageBase + static_cast<int>(index)); driver.present();
+        assert(app.view() == View::Help && app.canvas().pixels() != contents);
+        if (index == 3) driver.key(Input::K1); else driver.tap(Control::Back);
+        driver.present();
+        if (index == 3) { driver.tap(Control::Back); driver.present(); }
+        assert(app.view() == View::Help && app.canvas().pixels() == contents);
+    }
+    driver.tap(Control::HelpPageBase); driver.present();
     const auto first = app.canvas().pixels();
     driver.key(Input::K1); driver.tap(60, 1160); assert(!app.pending_frame());
     graphics::Font fallback; assert(fallback.open_fallback());
@@ -413,7 +434,7 @@ static void help_test(const fs::path& root, const fs::path& fixtures, bool async
         for (const auto text : {page.title, page.sections[0].title, page.sections[0].body,
                               page.sections[1].title, page.sections[1].body, page.sections[2].title, page.sections[2].body})
             for (const auto scalar : graphics::decode_utf8(text)) assert(fallback.contains(scalar));
-        for (int y = 1100; index != 3 && y < 1119; ++y)
+        for (int y = 1132; index != 3 && y < 1144; ++y)
             for (int x = 24; x < 660; ++x)
                 if (app.canvas().pixel(x, y) != 15) {
                     std::cerr << "Help page " << index + 1 << " overlaps the pager at " << x << ',' << y << '\n';
@@ -421,31 +442,31 @@ static void help_test(const fs::path& root, const fs::path& fixtures, bool async
                 }
         if (index == 2 || index == 3) {
             const auto original = app.canvas().pixels();
-            driver.tap(index == 2 ? 60 : 600, index == 2 ? 350 : 400); driver.present();
+            driver.tap(index == 2 ? Control::HelpPrevious : Control::HelpNext); driver.present();
             assert(app.canvas().pixels() != original && app.view() == View::Help);
             if (index == 2) {
-                for (const int x : {235, 236, 448}) {
-                    driver.tap(x, 929); driver.present();
-                    const int selected = x < 236 ? 0 : x < 448 ? 1 : 2;
+                for (const int key : {Control::HelpKey1, Control::HelpKey2, Control::HelpKey3}) {
+                    driver.tap(key); driver.present();
+                    const int selected = key - Control::HelpKey1;
                     for (int cell = 0; cell < 3; ++cell)
-                        assert(app.canvas().pixel(32 + cell * 212, 850) == (cell == selected ? 1 : 15));
+                        assert(app.canvas().pixel(38 + cell * 96, 798) == (cell == selected ? 1 : 12));
                 }
             }
             if (index == 3) {
                 for (const auto& cycle : {std::pair<int, int>{100, 5}, {600, 3}}) {
-                    driver.tap(cycle.first, 1160); driver.present();
+                    driver.tap(cycle.first == 100 ? Control::HelpPosition : Control::HelpDevice); driver.present();
                     const auto selected = app.canvas().pixels();
                     for (int step = 0; step < cycle.second; ++step) {
-                        driver.tap(cycle.first, 1160); driver.present();
+                        driver.tap(cycle.first == 100 ? Control::HelpPosition : Control::HelpDevice); driver.present();
                     }
                     assert(app.canvas().pixels() == selected);
                     for (int step = 0; step < cycle.second - 2; ++step) {
-                        driver.tap(cycle.first, 1160); driver.present();
+                        driver.tap(cycle.first == 100 ? Control::HelpPosition : Control::HelpDevice); driver.present();
                     }
                     assert(app.canvas().pixel(cycle.first, 1140) == 15);
                     driver.refresh();
                     assert(app.canvas().pixel(cycle.first, 1140) == 15);
-                    driver.tap(cycle.first, 1160); driver.present();
+                    driver.tap(cycle.first == 100 ? Control::HelpPosition : Control::HelpDevice); driver.present();
                     assert(app.canvas().pixel(cycle.first, 1140) == 1);
                 }
             }
@@ -458,7 +479,7 @@ static void help_test(const fs::path& root, const fs::path& fixtures, bool async
         assert(app.take_portal_action() == PortalAction::None && app.take_usb_transfer_action() == UsbTransferAction::None);
         if (index + 1 < kHelpPages.size()) {
             if (index == 3) driver.key(Input::K3);
-            else if (index % 2) driver.tap(600, 1160); else driver.swipe(true);
+            else if (index % 2) driver.tap(Control::Next); else driver.swipe(true);
             assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Overlay);
             driver.present(); assert(app.canvas().pixels() != pixels);
         }
@@ -466,17 +487,18 @@ static void help_test(const fs::path& root, const fs::path& fixtures, bool async
     driver.key(Input::K3); driver.tap(600, 1160); assert(!app.pending_frame());
     for (std::size_t index = 1; index < kHelpPages.size(); ++index) {
         if (kHelpPages.size() - index == 3) driver.key(Input::K1);
-        else if (index % 2) driver.tap(60, 1160); else driver.swipe(false);
+        else if (index % 2) driver.tap(Control::Prev); else driver.swipe(false);
         driver.present(); assert(app.view() == View::Help);
     }
     assert(app.canvas().pixels() == first && app.saved_record() == saved);
     assert(read(root / "Books/book.epub.picopage/progress.json") == progress);
     assert(read(root / "PicoPage/data/last-book.txt") == recent);
     driver.key(Input::K3); driver.present();
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Settings);
-    driver.tap(300, 948); driver.present(); assert(app.canvas().pixels() == first);
-    assert(app.show_power_menu()); driver.present(); driver.tap(300, 1120); driver.present();
-    assert(app.view() == View::Help && app.canvas().pixels() == first && app.saved_record() == saved);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Help && app.canvas().pixels() == contents);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::Help); driver.present(); assert(app.canvas().pixels() == contents);
+    assert(app.show_power_menu()); driver.present(); driver.tap(Control::PowerCancel); driver.present();
+    assert(app.view() == View::Help && app.canvas().pixels() == contents && app.saved_record() == saved);
     if (!with_book) assert(!fs::exists(root));
 }
 
@@ -484,34 +506,41 @@ static void release_review_test(const fs::path& root, const fs::path& fixtures, 
     fs::create_directories(root / "Books");
     ReaderApp app(root.string(), "release-review", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
-    driver.tap(300, 620); assert(!app.pending_frame() && app.view() == View::Library);
-    driver.tap(300, 350);
+    {
+        const auto wifi_row = app.control_bounds_for_test(Control::WifiUpload);
+        assert(wifi_row);
+        driver.tap(300, wifi_row->y + wifi_row->height * 3 / 2);
+        assert(!app.pending_frame() && app.view() == View::Library);
+    }
+    driver.tap(Control::UsbStart);
     driver.key(Input::K2);
     assert(app.pending_frame() && app.take_usb_transfer_action() == UsbTransferAction::None);
     driver.present();
     assert(app.take_usb_transfer_action() == UsbTransferAction::Start);
-    driver.tap(300, 350);
-    driver.tap(300, 790); driver.present(); assert(app.view() == View::Help);
+    driver.tap(Control::UsbStart);
+    driver.tap(Control::Help); driver.present(); assert(app.view() == View::Help);
     assert(app.take_usb_transfer_action() == UsbTransferAction::None);
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Library);
-    driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
-    driver.tap(300, 1030); driver.present(); assert(app.view() == View::About);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Library);
+    driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::About); driver.present(); assert(app.view() == View::About);
     driver.refresh();
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Settings);
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Library);
-    driver.tap(300, 480); assert(app.take_portal_action() == PortalAction::Upload);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Settings);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Library);
+    driver.tap(Control::WifiUpload); assert(app.take_portal_action() == PortalAction::Upload);
     driver.portal({PortalPhase::Closed, "", "", "", "设备热点没有启动，请重试。", "", 0, ""}); driver.present();
     assert(app.view() == View::Import && app.status() == "设备热点没有启动，请重试。");
-    driver.tap(60, 50); driver.present(); assert(app.view() == View::Library);
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Library);
 
     fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
     opened(app, "Books/book.epub"); driver.present();
     driver.tap(342, 500); driver.present(); assert(app.view() == View::Tools);
-    driver.tap(342, 1046); driver.present(); driver.complete_content(); assert(app.view() == View::Reading);
+    driver.tap(Control::Dismiss); driver.present(); driver.complete_content(); assert(app.view() == View::Reading);
     driver.tap(342, 500); driver.present(); assert(app.view() == View::Tools);
-    driver.tap(683, 1150);
+    driver.tap(Control::Refresh); driver.present(); assert(app.view() == View::Refresh);
+    driver.tap(Control::FullRefresh);
     assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::ManualRefresh);
     driver.present(); driver.close(); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading);
 
     const auto save = [&] {
         app.save_progress();
@@ -523,11 +552,11 @@ static void release_review_test(const fs::path& root, const fs::path& fixtures, 
     fs::remove_all(sidecar); write(sidecar, "not a directory");
     driver.key(Input::K3); driver.present(); driver.complete_content(); save();
     assert(app.view() == View::Error && app.saved_record() == saved);
-    driver.tap(100, 1100); assert(app.view() == View::Reading); app.complete_frame(true);
+    driver.tap(Control::Back); assert(app.view() == View::Reading); app.complete_frame(true);
     app.show_error("进度未保存。请重试。"); driver.present();
-    driver.tap(500, 1120); driver.present(); assert(app.view() == View::Error && app.saved_record() == saved);
+    driver.tap(Control::SaveRetry); driver.present(); assert(app.view() == View::Error && app.saved_record() == saved);
     fs::remove(sidecar);
-    driver.tap(500, 1120); driver.present(); driver.complete_content();
+    driver.tap(Control::SaveRetry); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && !(app.saved_record() == saved));
 
     const fs::path offline = root.string() + "Offline";
@@ -535,12 +564,12 @@ static void release_review_test(const fs::path& root, const fs::path& fixtures, 
     write(offline / "PicoPage/settings.toml", "schema_version=1\n[network]\nwifi_enabled=false\n");
     ReaderApp disabled(offline.string(), "release-review-offline", true, async); Driver offline_driver{disabled};
     assert(disabled.initialize()); offline_driver.present();
-    offline_driver.tap(300, 480); offline_driver.present();
+    offline_driver.tap(Control::WifiUpload); offline_driver.present();
     assert(disabled.view() == View::Import && disabled.take_portal_action() == PortalAction::None);
-    offline_driver.tap(342, 700); offline_driver.present(); assert(disabled.view() == View::WifiSettings);
-    offline_driver.tap(300, 288); offline_driver.present(); assert(disabled.wifi_enabled());
-    offline_driver.tap(60, 50); offline_driver.present(); assert(disabled.view() == View::Import);
-    offline_driver.tap(60, 50); offline_driver.present(); assert(disabled.view() == View::Library);
+    offline_driver.tap(Control::WifiSettings); offline_driver.present(); assert(disabled.view() == View::WifiSettings);
+    offline_driver.tap(Control::WifiToggle); offline_driver.present(); assert(disabled.wifi_enabled());
+    offline_driver.tap(Control::Back); offline_driver.present(); assert(disabled.view() == View::Import);
+    offline_driver.tap(Control::Back); offline_driver.present(); assert(disabled.view() == View::Library);
 
     const auto first_use = [&](const char* name, const std::string& library) {
         const fs::path card = root.string() + name;
@@ -610,10 +639,7 @@ static void library_root_state_test(const fs::path& base, bool async) {
         auto app = open(recent, "library-recent");
         Driver driver{*app};
         app->card_unavailable(CardIssue::Removed); driver.present();
-        for (int y = 400; y < 1000 && app->view() != View::PowerMenu; y += 24) {
-            driver.tap(300, y);
-            if (app->pending_frame()) driver.present();
-        }
+        driver.tap(Control::PowerMenu); driver.present();
         assert(app->view() == View::PowerMenu);
     }
 
@@ -624,7 +650,7 @@ static void library_root_state_test(const fs::path& base, bool async) {
         {
             auto app = open(shared, "library-roots-read-only");
             Driver driver{*app};
-            driver.tap(300, 250); assert(app->pending_frame());
+            driver.tap(Control::EntryBase); assert(app->pending_frame());
         }
         fs::permissions(shared, fs::perms::owner_all);
         assert(!fs::exists(shared / "Books"));
@@ -655,10 +681,7 @@ static void library_root_state_test(const fs::path& base, bool async) {
         shot(names[static_cast<int>(issue)], *app);
         pages.push_back(app->canvas().pixels());
         driver.tap(450, 50); assert(!app->pending_frame());
-        for (int y = 400; y < 1000 && app->view() != View::PowerMenu; y += 24) {
-            driver.tap(300, y);
-            if (app->pending_frame()) driver.present();
-        }
+        driver.tap(Control::PowerMenu); driver.present();
         assert(app->view() == View::PowerMenu);
     }
     for (std::size_t i = 0; i < pages.size(); ++i)
@@ -772,10 +795,10 @@ static void library_saved_heading_test(const fs::path& root, const fs::path& fix
         assert(app.initialize()); driver.present();
         opened(app, path); driver.present();
         open_contents(driver);
-        driver.tap(200, 660); driver.present(); driver.complete_content();
+        driver.tap(Control::TocBase + 1); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record());
         driver.tap(342, 500); driver.present();
-        driver.tap(60, 50); driver.present(); driver.complete_content();
+        driver.tap(Control::Library); driver.present(); driver.complete_content();
         assert(app.view() == View::Library);
     }
     FileStore store(root.string());
@@ -784,20 +807,20 @@ static void library_saved_heading_test(const fs::path& root, const fs::path& fix
     ReaderApp app(root.string(), "heading", true, async);
     Driver driver{app};
     assert(app.initialize()); driver.present();
-    driver.hold(200, 250); driver.present(); driver.complete_content();
+    driver.hold(Control::Tools); driver.present(); driver.complete_content();
     assert(app.view() == View::BookDetails);
     graphics::Canvas expected;
     graphics::Font font;
     assert(font.open_fallback() && font.set_pixel_size(24));
     int above = 0, rows = 0;
     assert(font.ink_rows(U'中', above, rows));
-    int x = 186;
+    int x = 216;
     for (const auto scalar : graphics::decode_utf8(title)) {
-        font.draw(expected, scalar, x, 430 + above - rows / 2, 1);
+        font.draw(expected, scalar, x, 314 + above - rows / 2, 1);
         x += font.advance(scalar);
     }
-    for (int y = 408; y < 452; ++y)
-        for (int column = 186; column < 648; ++column)
+    for (int y = 298; y < 330; ++y)
+        for (int column = 216; column < 560; ++column)
             assert(app.canvas().pixel(column, y) == expected.pixel(column, y));
 }
 
@@ -811,17 +834,19 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     assert(store.save_cache(FileStore::position_cache_name(path), old_position) == StoreStatus::Ok);
     ReaderApp app(root.string(), "library-navigation-cover-cache", true, true); Driver driver{app};
     assert(app.initialize()); driver.present();
-    driver.tap(300, 250); driver.present();
-    const auto title_pixels = [&] {
+    driver.tap(Control::EntryBase); driver.present();
+    const auto entry_pixels = [&](int left, int right, int height = 76) {
+        const auto row = app.control_bounds_for_test(Control::EntryBase);
+        assert(row);
         std::vector<std::uint8_t> pixels;
-        for (int y = 220; y < 300; ++y)
-            for (int x = 112; x < 550; ++x) pixels.push_back(app.canvas().pixel(x, y));
+        for (int y = row->y + 10; y < row->y + 10 + height; ++y)
+            for (int x = left; x < right; ++x) pixels.push_back(app.canvas().pixel(x, y));
         return pixels;
     };
+    const auto cover_pixels = [&] { return entry_pixels(36, 93); };
+    const auto title_pixels = [&] { return entry_pixels(117, 550, 40); };
     assert(!app.cache_usage().cover_pixels);
-    const auto pending_cover_border = app.canvas().pixel(36, 216);
-    assert(app.canvas().pixel(56, 245) == 15);
-    const auto title_before_cover = title_pixels();
+    const auto pending_cover = cover_pixels();
     const auto settle = [&] {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (app.background_due()) {
@@ -833,18 +858,17 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     };
     settle();
     const auto cached_bytes = app.cache_usage().cover_pixels;
-    const auto cover_border = app.canvas().pixel(36, 216);
-    assert(cached_bytes && cover_border == 1 && pending_cover_border == cover_border);
-    assert(app.canvas().pixel(56, 245) != 15);
+    const auto cover = cover_pixels();
+    assert(cached_bytes && pending_cover.front() == cover.front() && cover.front() == 1);
+    assert(cover != pending_cover && std::count(cover.begin(), cover.end(), 5) > 100);
     const auto title_after_cover = title_pixels();
     assert(std::any_of(title_after_cover.begin(), title_after_cover.end(), [](auto pixel) { return pixel != 15; }));
-    assert(title_after_cover == title_before_cover);
-    driver.tap(50, 50); driver.present();
+    driver.tap(Control::Back); driver.present();
     assert(app.cache_usage().cover_pixels == cached_bytes);
-    driver.tap(300, 250); driver.present();
-    assert(app.can_long_press_at(300, 250) && app.canvas().pixel(36, 216) == cover_border);
+    driver.tap(Control::EntryBase); driver.present();
+    assert(can_hold(app, Control::EntryBase) && cover_pixels() == cover && title_pixels() == title_after_cover);
 
-    driver.tap(50, 50);
+    driver.tap(Control::Back);
     assert(app.pending_frame() && app.prepare_frame());
     app.complete_frame(true);
     assert(app.cache_usage().cover_pixels == cached_bytes);
@@ -858,27 +882,22 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     assert(std::string_view(app.background_state()) == "library-scan");
     host_work::memory_pressure = false;
     settle();
-    driver.tap(300, 250); driver.present();
-    assert(app.can_long_press_at(300, 250));
+    driver.tap(Control::EntryBase); driver.present();
+    assert(can_hold(app, Control::EntryBase));
     settle();
     assert(app.cache_usage().cover_pixels == cached_bytes);
 
-    const auto progress_pixels = [&] {
-        std::vector<std::uint8_t> pixels;
-        for (int y = 230; y < 282; ++y)
-            for (int x = 580; x < 648; ++x) pixels.push_back(app.canvas().pixel(x, y));
-        return pixels;
-    };
+    const auto progress_pixels = [&] { return entry_pixels(580, 648); };
     const auto has_progress = [](const auto& pixels) {
         return std::any_of(pixels.begin(), pixels.end(), [](auto pixel) { return pixel != 15; });
     };
     const auto old_progress = progress_pixels();
     assert(has_progress(old_progress));
-    driver.tap(300, 250); driver.present(); driver.complete_content();
+    driver.tap(Control::EntryBase); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading);
     driver.tap(342, 500); driver.present();
     assert(app.view() == View::Tools);
-    driver.tap(50, 50);
+    driver.tap(Control::Library);
     assert(app.view() == View::Library && app.pending_frame());
     assert(progress_pixels() == old_progress);
     driver.frame_observer = [&](const Frame&) { assert(has_progress(progress_pixels())); };
@@ -893,7 +912,7 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     fs::create_directories(root / "Books");
     fs::create_directories(root / "Archive");
     fs::copy_file(fixtures / "valid.epub", root / "Archive/resume.epub");
-    constexpr int page_size = 6, books = page_size * 2 + 1;
+    constexpr int home_entries = 6, page_entries = 9, books = home_entries + page_entries + 1;
     const auto book_path = [](int index) {
         return "Books/book" + std::string(index < 10 ? "0" : "") + std::to_string(index) + ".epub";
     };
@@ -905,29 +924,27 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
         assert(store.save_last_book("Archive/resume.epub", detail, 0) == StoreStatus::Ok);
         ReaderApp app(root.string(), "library-resume-pages", true, async); Driver driver{app};
         assert(app.initialize()); driver.present();
-        const auto first = app.canvas().pixels();
-        const auto stride = app.canvas().stride();
-        const auto card_begin = first.begin() + 128 * stride, card_end = first.begin() + 334 * stride;
+        assert(can_hold(app, Control::Tools));
         for (int page = 0; page < target; ++page) {
             if (page == 0) driver.key(Input::K3); else driver.swipe(true);
             assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Overlay);
             assert(app.pending_frame()->refresh == RefreshIntent::Content && !app.pending_frame()->region);
             assert(app.pending_frame()->changed_pixels_only);
             driver.present();
-            assert(std::equal(card_begin, card_end, app.canvas().pixels().begin() + 128 * stride));
-            assert(app.can_long_press_at(300, 220));
+            assert(!app.control_bounds_for_test(Control::Tools));
         }
         if (target == 2) {
             driver.refresh();
             const auto last = app.canvas().pixels();
             driver.tap(600, 1160); assert(!app.pending_frame() && app.canvas().pixels() == last);
             driver.key(Input::K1); driver.present();
-            driver.tap(600, 1160); driver.present(); assert(app.canvas().pixels() == last);
-            assert(!app.can_long_press_at(grid ? 300 : 100, grid ? 700 : 640));
+            driver.tap(Control::Next); driver.present(); assert(app.canvas().pixels() == last);
+            assert(!app.control_bounds_for_test(Control::EntryBase + books));
         }
-        const int slot = target == 2 ? 0 : page_size - 1;
-        const int x = grid ? 36 + (slot % 3) * 214 + 80 : 100;
-        const int y = grid ? 466 + (slot / 3) * 320 + 100 : 452 + slot * 110 + 55;
+        const int last_entry = target == 0 ? home_entries - 1 : target == 1 ? home_entries + page_entries - 1 : books - 1;
+        const auto entry = app.control_bounds_for_test(Control::EntryBase + last_entry);
+        assert(entry);
+        const int x = entry->x + entry->width / 2, y = entry->y + entry->height / 2;
         if (target == 0) {
             using namespace pico_page::platform;
             using namespace pico_page::input;
@@ -961,18 +978,17 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
                                         50, 50, begin.time_us + 2 * kLongPressUs}, 2));
                 assert(app.view() == View::BookDetails && !app.pending_frame() && app.canvas().pixels() == pixels);
                 assert(store.load_last_book(detail) == std::optional<std::string>("Archive/resume.epub"));
-                driver.tap(50, 50); driver.present();
+                driver.tap(Control::Back); driver.present();
                 assert(app.view() == View::Library);
             }
         }
         driver.tap(x, y); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading);
-        assert(store.load_last_book(detail) == std::optional<std::string>(book_path(target * page_size + slot)));
+        assert(store.load_last_book(detail) == std::optional<std::string>(book_path(last_entry)));
     }
     assert(store.save_last_book("Archive/resume.epub", detail, 0) == StoreStatus::Ok);
     ReaderApp app(root.string(), "library-resume-open", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
-    driver.key(Input::K3); driver.present(); driver.key(Input::K3); driver.present();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (async && std::string_view(app.background_state()) == "covers") {
         app.poll_background();
@@ -984,23 +1000,23 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     const auto& pixels = app.canvas().pixels();
     const std::vector<std::uint8_t> page_footer(pixels.begin() + footer_offset, pixels.end());
     const auto title_pixels = [&] {
-        const bool has_list_cover_slot = !grid && app.canvas().pixel(36, 466) == 1;
-        const int left = grid ? 54 : (has_list_cover_slot ? 118 : 36);
-        const int width = grid ? 148 : 188;
-        const int top = grid ? 486 : 480, bottom = grid ? 568 : 542;
+        const auto entry = app.control_bounds_for_test(Control::EntryBase);
+        assert(entry);
+        const int left = grid ? entry->x + 18 : 117, width = grid ? 100 : 188;
+        const int top = grid ? entry->y + 240 : entry->y + 12, bottom = top + (grid ? 28 : 36);
         std::vector<std::uint8_t> title;
         for (int y = top; y < bottom; ++y)
             for (int x = left; x < left + width; ++x) title.push_back(app.canvas().pixel(x, y));
         return title;
     };
     const auto expected_title = title_pixels();
-    driver.tap(300, 220); driver.present(); driver.complete_content();
+    driver.tap(Control::Tools); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Archive/resume.epub"));
     if (!async) return;
 
     driver.tap(342, 500); driver.present();
     assert(app.view() == View::Tools);
-    driver.tap(50, 50);
+    driver.tap(Control::Library);
     assert(app.view() == View::Library && app.pending_frame() &&
            app.pending_frame()->refresh == RefreshIntent::FullClean);
     assert(std::any_of(expected_title.begin(), expected_title.end(), [](auto pixel) { return pixel != 15; }));
@@ -1008,10 +1024,9 @@ static void library_resume_pagination_test(const fs::path& root, const fs::path&
     assert(std::equal(page_footer.begin(), page_footer.end(), pixels.begin() + footer_offset));
     assert(app.prepare_frame()); app.complete_frame(true);
     app.poll_background();
-    const int first_row_y = grid ? 566 : 507;
-    assert(!app.pending_frame() && app.can_long_press_at(100, first_row_y));
-    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
-    assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>(book_path(12)));
+    assert(!app.pending_frame() && can_hold(app, Control::EntryBase));
+    driver.tap(Control::EntryBase + home_entries - 1); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>(book_path(home_entries - 1)));
 }
 
 static void library_recent_return_test(const fs::path& root) {
@@ -1024,8 +1039,7 @@ static void library_recent_return_test(const fs::path& root) {
     assert(store.save_last_book("Books/a.txt", detail, 0) == StoreStatus::Ok);
     ReaderApp app(root.string(), "library-recent-return", true, true); Driver driver{app};
     assert(app.initialize()); driver.present();
-    constexpr int first_row_y = 507;
-    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
+    driver.tap(Control::EntryBase); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Books/b.txt"));
     driver.tap(342, 500); driver.present();
 #ifdef PICO_PAGE_WRAP_LIBRARY_IO_TEST
@@ -1035,17 +1049,17 @@ static void library_recent_return_test(const fs::path& root) {
     library_fault_device = info.st_dev;
     library_read_entries = 0;
 #endif
-    driver.tap(50, 50);
+    driver.tap(Control::Library);
     assert(app.view() == View::Library && app.pending_frame() &&
            app.pending_frame()->refresh == RefreshIntent::FullClean);
-    assert(app.can_long_press_at(100, first_row_y));
-    assert(app.can_long_press_at(100, first_row_y + 110));
-    assert(!app.can_long_press_at(100, first_row_y + 220));
+    assert(can_hold(app, Control::EntryBase));
+    assert(can_hold(app, Control::EntryBase + 1));
+    assert(!can_hold(app, Control::EntryBase + 2));
     assert(app.prepare_frame()); app.complete_frame(true);
     ContentJob::fail_starts_for_test(ContentJob::Kind::LibraryScan, 1, ContentJob::StartFailure::TaskCreate);
     app.poll_background();
     assert(std::string_view(app.background_state()) == "library-scan");
-    assert(app.can_long_press_at(100, first_row_y));
+    assert(can_hold(app, Control::EntryBase));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     unsigned spins = 0;
     while (std::string_view(app.background_state()) == "library-scan") {
@@ -1060,21 +1074,20 @@ static void library_recent_return_test(const fs::path& root) {
     library_fault_device = 0;
 #endif
     assert(!app.pending_frame());
-    driver.tap(100, first_row_y); driver.present(); driver.complete_content();
+    driver.tap(Control::EntryBase); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Books/a.txt"));
 }
 
 static void swipe_test(const fs::path& root, const fs::path& fixtures, bool grid) {
     fs::create_directories(root / "Books");
-    for (int i = 0; i < 17; ++i)
+    for (int i = 0; i < 20; ++i)
         fs::copy_file(fixtures / "swipe.epub", root / ("Books/book" + std::to_string(i) + ".epub"));
     write(root / "PicoPage/settings.toml", std::string("schema_version = 1\n[library]\nview = '") + (grid ? "grid" : "list") + "'\n");
     ReaderApp app(root.string(), "swipe-test", true, true); Driver driver{app};
     assert(app.initialize()); driver.present();
     const auto first = app.canvas().pixels();
     if (!grid) {
-        assert(app.can_long_press_at(300, 202 + 7 * 110 + 55));
-        assert(!app.can_long_press_at(300, 202 + 8 * 110));
+        assert(can_hold(app, Control::EntryBase + 8) && !app.control_bounds_for_test(Control::EntryBase + 9));
     }
     driver.swipe(false); assert(!app.pending_frame() && app.canvas().pixels() == first);
     assert(app.can_long_press_at(300, 480));
@@ -1101,13 +1114,13 @@ static void swipe_test(const fs::path& root, const fs::path& fixtures, bool grid
     const auto after_turn = app.saved_record();
     for (bool next : {false, true}) driver.swipe(next);
     assert(!app.pending_frame() && app.view() == View::Tools && app.saved_record() == after_turn);
-    driver.tap(205, 1140); driver.present(); assert(app.view() == View::Typography);
+    driver.tap(Control::Typography); driver.present(); assert(app.view() == View::Typography);
     const auto preview = app.canvas().pixels();
     for (bool next : {false, true}) driver.swipe(next);
     assert(!app.pending_frame() && app.canvas().pixels() == preview && app.saved_record() == after_turn);
     driver.close(); driver.present();
     if (app.view() == View::Reading) { driver.tap(342, 500); driver.present(); }
-    driver.tap(68, 1140); driver.present(); assert(app.view() == View::Contents);
+    driver.tap(Control::Contents); driver.present(); assert(app.view() == View::Contents);
     const auto contents = app.canvas().pixels();
     driver.swipe(true);
     assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Overlay);
@@ -1133,17 +1146,17 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
         driver.tap(342, 500); driver.present();
         assert(app.view() == View::Tools);
         graphics::Canvas expected;
-        graphics::Font font; assert(font.open_fallback() && font.set_pixel_size(30));
+        graphics::Font font; assert(font.open_fallback() && font.set_pixel_size(28));
         int above_baseline = 0, glyph_rows = 0;
         assert(font.ink_rows(U'中', above_baseline, glyph_rows, true));
-        const int baseline = 33 + above_baseline - glyph_rows / 2;
-        int x = 132;
+        const int baseline = 34 + above_baseline - glyph_rows / 2;
+        int x = 152;
         for (auto scalar : graphics::decode_utf8(title)) {
             font.draw(expected, scalar, x, baseline, 1, true);
             x += font.advance(scalar);
         }
-        for (int y = 0; y < 55; ++y)
-            for (int column = 132; column < 400; ++column)
+        for (int y = 16; y < 52; ++y)
+            for (int column = 152; column < 400; ++column)
                 assert(app.canvas().pixel(column, y) == expected.pixel(column, y));
         driver.close(); driver.present();
     }
@@ -1161,17 +1174,20 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
     };
     const auto expect_text = [&](const std::string& value) {
         graphics::Canvas expected;
-        graphics::Font font; assert(font.open_fallback() && font.set_pixel_size(24));
+        graphics::Font font; assert(font.open_fallback() && font.set_pixel_size(20));
+        int above = 0, rows = 0;
+        assert(font.ink_rows(U'中', above, rows) && rows > 0);
+        const int baseline = 1168 + above - rows / 2;
         int x = 36, width = 0;
         const auto scalars = graphics::decode_utf8(value);
         for (auto scalar : scalars) width += font.advance(scalar);
-        const int available = width > 476 ? 476 - font.advance(U'…') : 476;
+        const int available = width > 504 ? 504 - font.advance(U'…') : 504;
         for (const auto scalar : scalars) {
             if (x - 36 + font.advance(scalar) > available) {
-                font.draw(expected, U'…', x, 1156 + font.metrics().ascender, 3);
+                font.draw(expected, U'…', x, baseline, 4);
                 break;
             }
-            font.draw(expected, scalar, x, 1156 + font.metrics().ascender, 3);
+            font.draw(expected, scalar, x, baseline, 4);
             x += font.advance(scalar);
         }
         for (int y = 1128; y < 1216; ++y)
@@ -1337,20 +1353,17 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
 
     if (fixture == "valid.epub") {
         std::vector<std::uint8_t> empty_battery;
-        for (const auto& [percent, cells] : {std::pair{0, 0}, {1, 1}, {20, 1}, {21, 2}, {40, 2},
-                                          {41, 3}, {60, 3}, {61, 4}, {80, 4}, {81, 5}, {100, 5}}) {
+        for (const auto& [percent, fill_px] : {std::pair{0, 0}, {20, 7}, {50, 18}, {81, 29}, {100, 36}}) {
             app.set_battery(percent);
             assert(!app.pending_frame());
             toggle(600); toggle(600); toggle(600);
             for (int y = 1128; y < 1216; ++y) {
                 for (int x = 540; x < 684; ++x) {
-                    const bool edge = x >= 599 && x < 645 && y >= 1164 && y < 1186 &&
-                        (x < 601 || x >= 643 || y < 1166 || y >= 1184);
-                    const bool terminal = x >= 645 && x < 648 && y >= 1171 && y < 1179;
-                    bool filled = false;
-                    for (int cell = 0; cell < cells; ++cell)
-                        filled |= x >= 603 + cell * 8 && x < 609 + cell * 8 && y >= 1168 && y < 1182;
-                    assert(app.canvas().pixel(x, y) == (edge || terminal ? 3 : filled ? 5 : 15));
+                    const bool edge = x >= 600 && x < 644 && y >= 1157 && y < 1179 &&
+                        (x < 602 || x >= 642 || y < 1159 || y >= 1177);
+                    const bool terminal = x >= 644 && x < 648 && y >= 1164 && y < 1172;
+                    const bool filled = x >= 604 && x < 604 + fill_px && y >= 1161 && y < 1175;
+                    assert(app.canvas().pixel(x, y) == (edge || terminal || filled ? 4 : 15));
                 }
             }
             shot(("footer-battery-" + std::to_string(percent)).c_str(), app);
@@ -1373,9 +1386,9 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
 
     if (fixture == "nonlinear-footer.epub") {
         driver.tap(342, 500); driver.present();
-        driver.tap(68, 1140); driver.present();
+        driver.tap(Control::Contents); driver.present();
         assert(app.view() == View::Contents);
-        driver.tap(300, 675); driver.present(); driver.complete_content();
+        driver.tap(Control::TocBase + 1); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor.resource.find("chapter2") != std::string::npos);
         for (int i = 0; i < 9; ++i) { driver.tap(36, 1160); driver.present(); }
         expect_text("100.00%");
@@ -1427,11 +1440,11 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
     const auto saved = *app.saved_record();
     const auto body = app.canvas().pixels();
     const auto library = [&] {
-        driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
         assert(app.view() == View::Library);
     };
     const auto settings = [&] {
-        library(); driver.tap(600, 50); driver.present();
+        library(); driver.tap(Control::Settings); driver.present();
         assert(app.view() == View::Settings);
     };
     View expected = View::Library;
@@ -1441,11 +1454,11 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
              scenario == "sleep-settings" || scenario == "sleep-settings-custom" || scenario == "sleep-power" || scenario == "offline-settings" || scenario == "card-settings" || scenario == "local-settings") {
         settings(); expected = View::Settings;
         if (scenario == "settings" || scenario == "sleep-power") {
-            driver.tap(340, 640); driver.present(); assert(app.view() == View::PowerSettings);
-            driver.tap(600, 750); driver.present();
+            driver.tap(Control::PowerSettings); driver.present(); assert(app.view() == View::PowerSettings);
+            driver.tap(Control::SleepMore); driver.present();
         } else if (scenario == "typography-settings") {
-            driver.tap(300, 480); driver.present(); assert(app.view() == View::Refresh);
-            driver.tap(300, 280); driver.present(); driver.complete_content();
+            driver.tap(Control::Refresh); driver.present(); assert(app.view() == View::Refresh);
+            driver.tap(Control::Typography); driver.present(); driver.complete_content();
             assert(app.view() == View::Typography);
         }
     } else {
@@ -1457,9 +1470,9 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             fs::rename(sidecar, sidecar.string() + ".held"); write(sidecar, "blocked");
             assert(app.open_book("Books/Sub/a0.epub"));
             app.complete_frame(true);
-            driver.tap(580, 1170); assert(app.view() == View::Library);
+            driver.tap(Control::Dismiss); assert(app.view() == View::Library);
             app.complete_frame(true);
-            if (scenario == "retry-settings") { driver.tap(600, 50); app.complete_frame(true); }
+            if (scenario == "retry-settings") { driver.tap(Control::Settings); app.complete_frame(true); }
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             while (app.save_busy()) {
                 app.poll_background(); assert(std::chrono::steady_clock::now() < deadline);
@@ -1469,39 +1482,39 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
             driver.present();
             if (scenario == "retry-settings") {
                 driver.close(); driver.present(); assert(app.view() == View::Settings);
-                driver.tap(342, 1160); driver.present(); assert(app.view() == View::Error);
+                driver.tap(Control::SaveRetry); driver.present(); assert(app.view() == View::Error);
             } else {
-                driver.tap(500, 1120); driver.present(); assert(app.view() == View::Error);
+                driver.tap(Control::SaveRetry); driver.present(); assert(app.view() == View::Error);
             }
             fs::remove(sidecar); fs::rename(sidecar.string() + ".held", sidecar);
-            driver.tap(500, 1120); driver.present(); driver.complete_content();
+            driver.tap(Control::SaveRetry); driver.present(); driver.complete_content();
             assert(app.view() == (scenario == "retry-settings" ? View::Settings : View::Library) &&
                    app.saved_record()->local_revision == saved.local_revision + 1);
             return;
         }
-        driver.tap(300, 480); driver.present(); assert(app.view() == View::Library);
+        driver.tap(Control::EntryBase); driver.present(); assert(app.view() == View::Library);
         driver.key(Input::K3); driver.present();
         library_pixels = app.canvas().pixels();
         if (scenario == "details" || scenario == "management") {
-            driver.hold(300, 220); driver.present(); driver.complete_content();
+            driver.hold(Control::EntryBase + 9); driver.present(); driver.complete_content();
             assert(app.view() == View::BookDetails);
             if (scenario == "management") {
-                driver.tap(342, 1010); driver.present();
+                driver.tap(Control::DetailDelete); driver.present();
                 assert(app.view() == View::Loading);
-                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
                 assert(app.view() == View::BookDetails);
-                driver.tap(342, 1010); driver.present(); driver.complete_content();
+                driver.tap(Control::DetailDelete); driver.present(); driver.complete_content();
                 assert(app.view() == View::BookManagement);
                 ContentJob::delay_starts_for_test(ContentJob::Kind::ManageBook, std::chrono::seconds(1));
-                driver.tap(500, 1120); driver.present(); app.poll_background();
+                driver.tap(Control::ManageConfirm); driver.present(); app.poll_background();
                 assert(app.view() == View::Loading);
                 driver.refresh();
-                driver.tap(550, 1160); driver.present(); driver.complete_content();
+                driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
                 ContentJob::delay_starts_for_test(ContentJob::Kind::ManageBook, std::chrono::milliseconds(0));
                 assert(app.view() == View::BookDetails && app.saved_record() == saved);
                 for (int i = 0; i < 10; ++i)
                     assert(fs::exists(root / ("Books/Sub/a" + std::to_string(i) + ".epub")));
-                driver.tap(342, 918);
+                driver.tap(Control::DetailDelete);
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
                 unsigned spins = 0;
                 while (!app.pending_frame()) {
@@ -1513,7 +1526,7 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
                 assert(app.view() == View::BookManagement);
                 for (int i = 0; i < 10; ++i)
                     write(root / ("Books/Sub/a" + std::to_string(i) + ".epub"), "changed");
-                driver.tap(500, 1120); driver.present();
+                driver.tap(Control::ManageConfirm); driver.present();
                 driver.complete_content();
                 assert(app.view() == View::Error);
             }
@@ -1525,14 +1538,14 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
         write(root / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid='home'\npassword='password'\n");
         std::optional<NetworkOperation> request;
         if (scenario == "offline-settings") {
-            driver.tap(300, 310); driver.present(); assert(app.view() == View::SyncSettings);
-            driver.tap(300, 620); driver.present(); request = app.take_network_request();
-            driver.tap(300, 1040);
+            driver.tap(Control::SyncSettings); driver.present(); assert(app.view() == View::SyncSettings);
+            driver.tap(Control::AccountVerify); driver.present(); request = app.take_network_request();
+            driver.tap(Control::AccountCancel);
         } else {
             driver.sync_view(); request = driver.check_remote(); driver.close();
         }
         assert(request && request->cancelled->load() && app.view() == View::NetworkClosing);
-        driver.present(); driver.tap(300, 1120); driver.present();
+        driver.present(); driver.tap(Control::ContinueOffline); driver.present();
         const auto returned = app.canvas().pixels();
         app.complete_network(request->id, 200, "{}", "");
         assert(!app.pending_frame() && app.canvas().pixels() == returned && app.view() == expected && *app.saved_record() == saved);
@@ -1543,14 +1556,14 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
     } else {
         if (scenario == "settings") {
             fs::create_directory(config.string() + ".tmp");
-            driver.tap(500, 1120); assert(app.view() == View::Error);
+            driver.tap(Control::SleepMore); assert(app.view() == View::Error);
         } else if (scenario == "invalid-settings") {
             write(config, "schema_version=9\n");
-            driver.tap(300, 480); assert(app.view() == View::Error);
+            driver.tap(Control::Refresh); assert(app.view() == View::Error);
         } else if (scenario == "local-settings") {
-            driver.tap(300, 310); driver.present();
-            driver.tap(300, 210); driver.present(); assert(app.view() == View::TextEntry);
-            driver.tap(40, 860); app.poll_background();
+            driver.tap(Control::SyncSettings); driver.present();
+            driver.tap(Control::AccountEndpoint); driver.present(); assert(app.view() == View::TextEntry);
+            driver.type_key("q"); app.poll_background();
             assert(app.pending_frame() && app.pending_frame()->region);
             app.complete_frame(false);
             assert(app.status() == "屏幕局部更新失败。返回将回到设置首页。");
@@ -1591,90 +1604,86 @@ static void quick_chapter_jump_test(const fs::path& root, const fs::path& fixtur
     const auto origin = *app.saved_record();
     const auto saved = read(progress);
     const auto has_return = [&] { return app.canvas().pixel(0, 102) == 1; };
-    const auto target_row_y = [&] {
-        for (int y = 545; y < 1105; ++y)
-            if (app.canvas().pixel(2, y) == 1 && app.canvas().pixel(16, y) == 15) return y;
+    const auto located_row = [&] {
+        for (std::size_t index = 0; index < 600; ++index)
+            if (toc_row_located(app, index)) return static_cast<int>(index);
         return -1;
     };
     const auto enter_jump = [&] {
-        driver.tap(620, 452); driver.present();
-        assert(app.view() == View::Contents && app.canvas().pixel(24, 630) == 1);
+        driver.tap(Control::ContentsJumpOpen); driver.present();
+        assert(app.view() == View::Contents && app.control_bounds_for_test(Control::ContentsJumpBack));
     };
 
     open_contents(driver);
-    driver.tap(215, 490); driver.present();
-    driver.tap(620, 490);
-    assert(!app.pending_frame());
-    driver.tap(65, 490); driver.present();
+    driver.tap(Control::ContentsBookmarks); driver.present();
+    assert(!app.control_bounds_for_test(Control::ContentsJumpOpen));
+    driver.tap(Control::ContentsToc); driver.present();
     enter_jump();
     const auto empty = app.canvas().pixels();
-    assert(app.canvas().pixel(348, 1116) == 15);
-    driver.input_during_refresh(Input::TouchCenter, true, 342, 908);
-    driver.tap(126, 1066); driver.tap(558, 1066); driver.tap(500, 1160);
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.input_during_refresh(Input::TouchCenter, true, 342, 858);
+    driver.tap(138, 1026); driver.tap(546, 1026); driver.tap(507, 1136);
     driver.key(Input::K1); driver.key(Input::K3);
     driver.swipe(false, 300, 829); driver.swipe(true, 300, 829);
     assert(!app.pending_frame() && app.canvas().pixels() == empty && app.saved_record() == origin);
     driver.refresh();
 
     jump_digits(driver, "0");
-    assert(app.canvas().pixel(26, 651) == 1 && app.canvas().pixel(348, 1116) == 15);
-    driver.tap(160, 1160); driver.tap(500, 1160);
+    assert(!app.control_bounds_for_test(Control::ContentsJumpLocate) && !app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(177, 1136); driver.tap(507, 1136);
     assert(!app.pending_frame() && app.saved_record() == origin);
-    driver.tap(620, 662); driver.present();
-    assert(app.canvas().pixel(26, 651) == 15);
-    driver.tap(126, 1066); driver.present();
-    driver.tap(540, 662); driver.present();
+    driver.tap(Control::ContentsJumpPlus); driver.present();
+    assert(app.control_bounds_for_test(Control::ContentsJumpLocate));
+    driver.tap(Control::ContentsJumpClear); driver.present();
+    driver.tap(Control::ContentsJumpMinus); driver.present();
     const auto decremented = app.canvas().pixels();
-    driver.tap(126, 1066); driver.present(); jump_digits(driver, "1");
+    driver.tap(Control::ContentsJumpClear); driver.present(); jump_digits(driver, "1");
     assert(app.canvas().pixels() == decremented);
-    driver.tap(126, 1066); driver.present(); jump_digits(driver, "2");
-    assert(app.canvas().pixel(348, 1116) == 15);
-    driver.tap(126, 1066); driver.present();
-    driver.tap(620, 662); driver.present();
-    assert(app.canvas().pixel(348, 1116) == 1);
-    if (async) {
-        driver.tap(65, 490); driver.present();
-    } else {
-        driver.tap(256, 400); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpClear); driver.present(); jump_digits(driver, "2");
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(Control::ContentsJumpClear); driver.present();
+    driver.tap(Control::ContentsJumpPlus); driver.present();
+    assert(app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(Control::ContentsJumpBack); driver.present();
+    if (!async) {
+        driver.tap(Control::Typography); driver.present(); driver.complete_content();
         assert(app.view() == View::Typography);
         driver.close(); driver.present(); driver.complete_content();
         open_contents(driver);
     }
     enter_jump();
-    assert(app.canvas().pixel(348, 1116) == 15);
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
 
     jump_digits(driver, "499");
     const auto before_step = app.canvas().pixels();
-    driver.tap(620, 662); driver.present();
-    driver.tap(540, 662); driver.present();
+    driver.tap(Control::ContentsJumpPlus); driver.present();
+    driver.tap(Control::ContentsJumpMinus); driver.present();
     assert(app.canvas().pixels() == before_step);
-    driver.tap(620, 662); driver.present();
-    driver.tap(160, 1160); driver.present();
-    assert(app.view() == View::Contents && target_row_y() >= 530);
-    assert(app.canvas().pixel(680, 538 + 5 * 97 - 1) == 1 && app.canvas().pixel(680, 1118) == 15 &&
-           app.canvas().pixel(680, 1119) == 1);
+    driver.tap(Control::ContentsJumpPlus); driver.present();
+    driver.tap(Control::ContentsJumpLocate); driver.present();
+    assert(app.view() == View::Contents && located_row() == 499);
     assert(app.saved_record() == origin && read(progress) == saved);
     driver.key(Input::K3); driver.present();
     driver.key(Input::K1); driver.present();
-    assert(target_row_y() < 0);
+    assert(located_row() < 0);
 
     if (async) {
         enter_jump(); jump_digits(driver, "5");
         for (int zero = 0; zero < 2; ++zero) {
-            driver.input_during_refresh(Input::TouchCenter, true, 342, 1066);
+            driver.input_during_refresh(Input::TouchCenter, true, 342, 1026);
             driver.present();
         }
         const auto entered_while_refreshing = app.canvas().pixels();
-        driver.input_during_refresh(Input::TouchCenter, true, 500, 1160);
-        driver.input_during_refresh(Input::TouchCenter, true, 65, 490);
+        driver.input_during_refresh(Input::TouchCenter, true, 507, 1136);
+        driver.input_during_refresh(Input::TouchCenter, true, 65, 440);
         assert(!app.pending_frame() && app.canvas().pixels() == entered_while_refreshing);
-        driver.tap(126, 1066); driver.present(); jump_digits(driver, "500");
+        driver.tap(Control::ContentsJumpClear); driver.present(); jump_digits(driver, "500");
         assert(app.canvas().pixels() == entered_while_refreshing);
         ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds(5000));
-        driver.tap(500, 1160); driver.present();
+        driver.tap(Control::ContentsJumpGo); driver.present();
         assert(app.view() == View::Loading && app.saved_record() == origin && read(progress) == saved);
         ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
-        driver.tap(560, 1170); driver.present(); driver.complete_content();
+        driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && !has_return() && app.saved_record()->anchor == origin.anchor);
         open_contents(driver);
     }
@@ -1683,13 +1692,13 @@ static void quick_chapter_jump_test(const fs::path& root, const fs::path& fixtur
     driver.frame_observer = [&](const Frame& frame) {
         if (frame.purpose == FramePurpose::Body) assert(app.saved_record() == origin && read(progress) == saved);
     };
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     driver.frame_observer = {};
     const auto jumped = *app.saved_record();
     assert(app.view() == View::Reading && has_return() && jumped.anchor.resource == "EPUB/chapter494.xhtml");
     const auto jumped_file = read(progress);
     open_contents(driver); enter_jump(); jump_digits(driver, "502");
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     assert(app.view() == View::Error && app.saved_record() == jumped && read(progress) == jumped_file);
     driver.close(); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && has_return() && app.saved_record()->anchor == jumped.anchor);
@@ -1698,19 +1707,17 @@ static void quick_chapter_jump_test(const fs::path& root, const fs::path& fixtur
     assert(app.view() == View::Reading && !has_return() && app.saved_record()->anchor == origin.anchor);
 
     open_contents(driver); enter_jump(); jump_digits(driver, "500");
-    driver.tap(160, 1160); driver.present();
-    const int y = target_row_y();
-    assert(y >= 530);
-    driver.tap(200, y + 12); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpLocate); driver.present();
+    assert(located_row() == 499);
+    driver.tap(Control::TocBase + 499); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == jumped.anchor);
 
     open_contents(driver); enter_jump(); jump_digits(driver, "20");
-    driver.tap(500, 580); driver.present();
-    assert(app.canvas().pixel(348, 1116) == 15);
+    driver.tap(Control::ContentsJumpPercent); driver.present();
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
     jump_digits(driver, "100");
-    driver.tap(620, 662);
-    assert(!app.pending_frame());
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    assert(!app.control_bounds_for_test(Control::ContentsJumpPlus));
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && has_return() && app.saved_record()->anchor.resource == "EPUB/chapter2999.xhtml");
     driver.key(Input::K1); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && !has_return());
@@ -1726,13 +1733,13 @@ static void quick_jump_estimated_percent_test(const fs::path& root, const fs::pa
     const auto origin = app.saved_record()->anchor;
     const auto enter_jump = [&](bool percent) {
         open_contents(driver);
-        driver.tap(620, 490); driver.present();
-        if (percent) { driver.tap(500, 580); driver.present(); }
+        driver.tap(Control::ContentsJumpOpen); driver.present();
+        if (percent) { driver.tap(Control::ContentsJumpPercent); driver.present(); }
     };
 
     enter_jump(true);
     jump_digits(driver, "41");
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     const auto target = app.saved_record()->anchor;
     assert(app.view() == View::Reading && target.resource == origin.resource && target != origin);
     driver.tap(100, 50); driver.present(); driver.complete_content();
@@ -1740,17 +1747,17 @@ static void quick_jump_estimated_percent_test(const fs::path& root, const fs::pa
 
     enter_jump(false);
     jump_digits(driver, "2");
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     const auto before = app.saved_record()->anchor;
     assert(app.view() == View::Reading && before.resource == target.resource && before != target && before != origin);
 
     enter_jump(true);
-    driver.tap(540, 674); driver.present();
+    driver.tap(Control::ContentsJumpMinus); driver.present();
     const auto decremented = app.canvas().pixels();
-    driver.tap(126, 1066); driver.present(); jump_digits(driver, "40");
+    driver.tap(Control::ContentsJumpClear); driver.present(); jump_digits(driver, "40");
     assert(app.canvas().pixels() == decremented);
-    driver.tap(126, 1066); driver.present(); jump_digits(driver, "41");
-    driver.tap(500, 1160);
+    driver.tap(Control::ContentsJumpClear); driver.present(); jump_digits(driver, "41");
+    driver.tap(Control::ContentsJumpGo);
     assert(app.pending_frame());
     driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == target);
@@ -1759,7 +1766,7 @@ static void quick_jump_estimated_percent_test(const fs::path& root, const fs::pa
 
     enter_jump(false);
     jump_digits(driver, "2");
-    assert(app.canvas().pixel(348, 1116) == 15);
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
     driver.close(); driver.present(); driver.complete_content();
     driver.key(Input::K3); driver.present(); driver.complete_content();
     const auto interior = app.saved_record()->anchor;
@@ -1767,17 +1774,17 @@ static void quick_jump_estimated_percent_test(const fs::path& root, const fs::pa
 
     enter_jump(false);
     jump_digits(driver, "2");
-    assert(app.canvas().pixel(348, 1116) == 1);
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    assert(app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == before && app.canvas().pixel(0, 102) == 1);
     driver.tap(100, 50); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == interior);
 
     enter_jump(false);
     jump_digits(driver, "2");
-    driver.tap(160, 1160); driver.present();
-    assert(app.view() == View::Contents && app.canvas().pixel(0, 674) == 1);
-    driver.tap(200, 674); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpLocate); driver.present();
+    assert(app.view() == View::Contents && app.control_bounds_for_test(Control::TocBase + 1));
+    driver.tap(Control::TocBase + 1); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == before && app.canvas().pixel(0, 102) == 1);
     driver.tap(100, 50); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == interior);
@@ -1789,7 +1796,7 @@ static void quick_jump_estimated_percent_test(const fs::path& root, const fs::pa
     assert(initial);
     enter_jump(false);
     jump_digits(driver, "10");
-    driver.tap(500, 1160);
+    driver.tap(Control::ContentsJumpGo);
     assert(app.pending_frame());
     driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record() == initial && app.canvas().pixel(0, 102) == 15);
@@ -1821,24 +1828,22 @@ static void quick_jump_localization_test(const fs::path& root, const fs::path& f
         use_unified_footer_layout(root);
         ReaderApp app(root.string(), "quick-jump-localization"); Driver driver{app};
         assert(app.initialize()); driver.present(); opened(app, book); driver.present(); open_contents(driver);
-        int divider = 683;
-        while (divider > 300 && !(app.canvas().pixel(divider, 455) == 1 && app.canvas().pixel(divider, 520) == 1)) --divider;
-        while (app.canvas().pixel(divider - 1, 455) == 1) --divider;
-        assert(divider > 300 && divider < 600);
-        const auto dark_ink = [&](int left, int right) {
-            for (int y = 470; y < 510; ++y)
-                for (int x = left; x < right; ++x)
-                    if (app.canvas().pixel(x, y) < 12) return true;
-            return false;
-        };
-        assert(dark_ink(24, 137) && dark_ink(146, divider - 12) && dark_ink(divider + 8, 652));
-        assert(!dark_ink(divider - 12, divider));
+        int previous_right = 0;
+        for (const int entrance : {Control::ContentsToc, Control::ContentsBookmarks, Control::ContentsJumpOpen}) {
+            const auto bounds = app.control_bounds_for_test(entrance);
+            assert(bounds && bounds->x >= previous_right);
+            previous_right = bounds->x + bounds->width;
+            bool dark_ink = false;
+            for (int y = bounds->y + 10; y < bounds->y + bounds->height - 10; ++y)
+                for (int x = bounds->x; x < previous_right; ++x) dark_ink = dark_ink || app.canvas().pixel(x, y) < 5;
+            assert(dark_ink);
+        }
         shot(("quick-jump-entrance-" + language).c_str(), app);
-        driver.tap(215, 490); driver.present();
-        assert(app.canvas().pixel(divider, 455) == 15);
-        driver.tap(65, 490); driver.present();
-        driver.tap(620, 452); driver.present(); jump_digits(driver, "2");
-        assert(app.canvas().pixel(348, 1116) == 1);
+        driver.tap(Control::ContentsBookmarks); driver.present();
+        assert(!app.control_bounds_for_test(Control::ContentsJumpOpen));
+        driver.tap(Control::ContentsToc); driver.present();
+        driver.tap(Control::ContentsJumpOpen); driver.present(); jump_digits(driver, "2");
+        assert(app.control_bounds_for_test(Control::ContentsJumpGo));
         shot(("quick-jump-" + language).c_str(), app);
     }
 }
@@ -1858,24 +1863,25 @@ static void quick_jump_without_contents_test(const fs::path& root, const fs::pat
     assert(app.initialize()); driver.present(); opened(app, book); driver.present();
     const auto origin = app.saved_record()->anchor;
     open_contents(driver);
-    driver.tap(620, 490); driver.present();
-    assert(app.view() == View::Contents && app.canvas().pixel(24, 550) == 15 && app.canvas().pixel(348, 550) == 15);
-    driver.tap(140, 580); driver.tap(160, 1160);
+    driver.tap(Control::ContentsJumpOpen); driver.present();
+    assert(app.view() == View::Contents && !app.control_bounds_for_test(Control::ContentsJumpChapter) &&
+           !app.control_bounds_for_test(Control::ContentsJumpPercent));
+    driver.tap(140, 528); driver.tap(160, 1136);
     assert(!app.pending_frame());
     jump_digits(driver, "0");
-    assert(app.canvas().pixel(26, 651) == 15 && app.canvas().pixel(348, 1116) == 15);
-    driver.tap(126, 1066); driver.present();
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(Control::ContentsJumpClear); driver.present();
     jump_digits(driver, "101");
-    assert(app.canvas().pixel(26, 651) == 1 && app.canvas().pixel(348, 1116) == 15);
-    driver.tap(558, 1066); driver.present();
-    assert(app.canvas().pixel(30, 1116) == 1 && app.canvas().pixel(348, 1116) == 1);
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
+    driver.tap(Control::ContentsJumpBackspace); driver.present();
+    assert(app.control_bounds_for_test(Control::ContentsJumpGo));
     assert(sleep_frame(app)); driver.present();
     app.wake(); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor == origin);
-    open_contents(driver); driver.tap(620, 490); driver.present();
-    assert(app.canvas().pixel(348, 1116) == 15);
+    open_contents(driver); driver.tap(Control::ContentsJumpOpen); driver.present();
+    assert(!app.control_bounds_for_test(Control::ContentsJumpGo));
     jump_digits(driver, txt ? "75" : "100");
-    driver.tap(500, 1160); driver.present(); driver.complete_content();
+    driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
     const auto target = app.saved_record()->anchor;
     assert(app.view() == View::Reading && target != origin && app.canvas().pixel(0, 102) == 1);
     assert(txt ? target.node == "part:1" : target.resource == "EPUB/chapter2.xhtml");
@@ -1934,7 +1940,7 @@ static void card_removal_during_refresh_test(const fs::path& card, const fs::pat
     app.poll_background();
     assert(!app.save_due() && !app.save_busy() && !app.content_busy());
     assert(store.load_progress("Books/long.epub", seeded.book_id, seeded.content_revision).record == saved);
-    driver.tap(100, 1120); driver.present();
+    driver.tap(Control::Back); driver.present();
     assert(app.view() == View::Library && !app.content_busy());
 
     const auto custom = card / "CustomSleep";
@@ -1997,17 +2003,19 @@ void run_effects_and_library_roots(const Context& ctx) {
         const auto config = root / "PicoPage/settings.toml";
         const auto before = read(config);
         driver.tap(342, 500); driver.present();
-        driver.tap(479, 1140); driver.present(); assert(app.view() == View::Refresh);
-        driver.tap(490, 1060); driver.present(); assert(app.view() == View::PageEffects);
+        driver.tap(Control::Refresh); driver.present(); assert(app.view() == View::Refresh);
+        driver.tap(Control::PageEffects); driver.present(); assert(app.view() == View::PageEffects);
         const auto initial_effect_pixels = app.canvas().pixels();
-        driver.tap(300, 260);
+        driver.tap(Control::EffectOff);
         assert(!app.pending_frame() && app.canvas().pixels() == initial_effect_pixels);
-        for (const auto& [effect, y] : {std::pair{PageEffect::Ripple, 396}, std::pair{PageEffect::Diagonal, 532},
-                                      std::pair{PageEffect::TouchPosition, 668}, std::pair{PageEffect::Off, 260}}) {
-            driver.tap(300, y); driver.present();
+        for (const auto& [effect, control] : {std::pair{PageEffect::Ripple, Control::EffectRipple},
+                                              std::pair{PageEffect::Diagonal, Control::EffectDiagonal},
+                                              std::pair{PageEffect::TouchPosition, Control::EffectTouchPosition},
+                                              std::pair{PageEffect::Off, Control::EffectOff}}) {
+            driver.tap(control); driver.present();
             assert(app.page_effect() == effect);
             const auto pixels = app.canvas().pixels();
-            driver.tap(300, y);
+            driver.tap(control);
             assert(!app.pending_frame() && app.canvas().pixels() == pixels);
             driver.refresh();
             assert(app.view() == View::PageEffects && app.page_effect() == effect);
@@ -2016,7 +2024,7 @@ void run_effects_and_library_roots(const Context& ctx) {
         app.set_page_effect(PageEffect::Diagonal);
         assert(app.pending_frame() && app.page_effect() == PageEffect::Diagonal);
         driver.present(); driver.refresh();
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Refresh);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Refresh);
         use_unified_footer_layout(root);
         ReaderApp restarted(root.string()); assert(restarted.page_effect() == PageEffect::Off);
     }
@@ -2028,9 +2036,9 @@ void run_effects_and_library_roots(const Context& ctx) {
         use_unified_footer_layout(home);
         ReaderApp app(home.string()); Driver driver{app};
         assert(app.initialize()); driver.present();
-        driver.tap(100, 230); driver.present();
-        driver.tap(60, 50); driver.present();
-        driver.tap(100, 355); driver.present();
+        driver.tap(Control::EntryBase); driver.present();
+        driver.tap(Control::Back); driver.present();
+        driver.tap(Control::EntryBase + 1); driver.present();
         assert(app.view() == View::Reading && app.saved_record());
     }
     {
@@ -2044,8 +2052,8 @@ void run_effects_and_library_roots(const Context& ctx) {
             ReaderApp app(home.string()); Driver driver{app};
             assert(app.initialize()); driver.present();
             const auto library = app.canvas().pixels();
-            driver.tap(600, 50); driver.present();
-            driver.tap(300, 760); driver.present(); driver.complete_content();
+            driver.tap(Control::Settings); driver.present();
+            driver.tap(Control::StorageSettings); driver.present(); driver.complete_content();
             assert(app.view() == View::StorageSettings);
             return std::pair{library, app.canvas().pixels()};
         };

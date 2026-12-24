@@ -90,14 +90,7 @@ void enumerate_directory(const std::string& root, const std::string& listing,
             directory = S_ISDIR(info.st_mode);
             if (!directory && !S_ISREG(info.st_mode)) continue;
         } else if (!directory && item->d_type != DT_REG) continue;
-        const auto dot = name.rfind('.');
-        if (directory) {
-            if (dot != std::string_view::npos && strcasecmp(item->d_name + dot, ".picopage") == 0) continue;
-        } else {
-            if (dot == std::string_view::npos || !dot ||
-                (strcasecmp(item->d_name + dot, ".epub") != 0 && strcasecmp(item->d_name + dot, ".txt") != 0))
-                continue;
-        }
+        if (directory ? is_companion_directory(name) : !is_book_file(name)) continue;
         const auto path_length = listing.size() + 1 + name.size();
         if (!heap_room.reserve_entry(result, path_length + 1, name.size() + 1)) break;
         std::string path;
@@ -182,6 +175,44 @@ bool can_order(const LibraryListing& listing) {
         listing.status == LibraryScan::Partial;
 }
 
+}
+
+bool is_book_file(std::string_view name) {
+    const auto dot = name.rfind('.');
+    if (dot == std::string_view::npos || !dot) return false;
+    const std::string extension(name.substr(dot));
+    return strcasecmp(extension.c_str(), ".epub") == 0 || strcasecmp(extension.c_str(), ".txt") == 0;
+}
+
+bool is_companion_directory(std::string_view name) {
+    const auto dot = name.rfind('.');
+    return dot != std::string_view::npos && strcasecmp(std::string(name.substr(dot)).c_str(), ".picopage") == 0;
+}
+
+std::string folder_summary(const std::string& root, const std::string& path, i18n::Language language,
+                           const std::function<bool()>& stop) {
+    constexpr unsigned entry_limit = 512;
+    DIR* directory = opendir((root + "/" + path).c_str());
+    if (!directory) return i18n::text(language, "文件夹");
+    unsigned books = 0, folders = 0, seen = 0;
+    while (const auto* item = readdir(directory)) {
+        if (++seen > entry_limit || (stop && stop())) {
+            closedir(directory);
+            return i18n::text(language, "文件夹");
+        }
+        const std::string_view name(item->d_name);
+        if (name.empty() || name.front() == '.') continue;
+        if (item->d_type == DT_DIR) folders += !is_companion_directory(name);
+        else if (item->d_type == DT_REG) books += is_book_file(name);
+    }
+    closedir(directory);
+    std::string summary;
+    if (folders) summary = i18n::format(language, "{count} 个文件夹", {{"count", std::to_string(folders)}});
+    if (books) {
+        if (folders) summary += " · ";
+        summary += i18n::format(language, "{count} 本书", {{"count", std::to_string(books)}});
+    }
+    return summary.empty() ? i18n::text(language, "空文件夹") : summary;
 }
 
 LibraryHistory load_library_history(const FileStore& store, const ReaderSettings& settings) {

@@ -1,8 +1,11 @@
 #include "app_impl.h"
 
+#include <charconv>
+
 namespace pico_page {
 namespace {
-constexpr RefreshRegion book_details_statistics_region{0, 760, 684, 96};
+constexpr RefreshRegion book_details_statistics_region{0, 516, 684, 80};
+constexpr RefreshRegion reading_totals_region{0, 376, 684, 80};
 }
 
 const char* ReaderApp::Impl::library_scan_notice() const {
@@ -52,20 +55,18 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
 
 void ReaderApp::Impl::draw_library_problem(int top) {
     const auto problem = library_problem();
-    const int title_top = top == 104 ? 160 : top + 40;
-    text(problem.title, 36, title_top, 40, 612, 1, true);
-    int y = title_top + 62 + wrapped(problem.summary, 36, title_top + 62, 612, 26, true, 3) + 30;
-    if (!problem.steps.empty()) canvas.line(24, y, 660, y, 1, 2);
+    int y = headline(problem.title, top) + 12;
+    y = note(problem.summary, y) + 24;
     const bool numbered = problem.steps.size() > 1;
-    const int step_left = numbered ? 88 : 36, step_width = 648 - step_left;
     for (std::size_t i = 0; i < problem.steps.size(); ++i) {
-        const int height = std::max(88, wrapped(problem.steps[i], 0, 0, step_width, 26, false) + 48);
-        if (numbered) text(std::to_string(i + 1), 36, y + 24, 26, 40, 1, true);
-        wrapped(problem.steps[i], step_left, y + 24, step_width, 26);
-        y += height;
-        canvas.line(36, y - 1, 647, y - 1, 12, 2);
+        const int left = numbered ? page_left + 40 : page_left, width = page_right - left;
+        const int height = paragraph(problem.steps[i], 0, 28, 1, left, width, false), row = std::max(88, height + 36);
+        if (numbered) label(std::to_string(i + 1), page_left, y + (row - height) / 2 + 4, 28, 32, muted);
+        paragraph(problem.steps[i], y + (row - height) / 2, 28, 1, left, width);
+        y += row;
+        if (i + 1 < problem.steps.size()) rule(y - 2);
     }
-    if (problem.action) button(problem.action, problem.action_label, 24, y + kSectionGap, 636, 96, false, 30);
+    if (problem.action) action({problem.action, problem.action_label});
 }
 
 void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const ReaderSettings& options) {
@@ -97,7 +98,7 @@ void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
         message = tr("最近阅读记录无法读取，暂按书名排序");
     if (reuse_entries || (mode == LibraryScanMode::Navigate && async_content && controlled_storage && card_available)) {
         cancel_covers();
-        library_resume_position.reset();
+        library_resume_labels.reset();
     } else {
         invalidate_library_metadata();
     }
@@ -188,6 +189,17 @@ bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
     return true;
 }
 
+void ReaderApp::Impl::clear_library_labels(std::string_view path) {
+    if (path.empty() || path == last_book) library_resume_labels.reset();
+    const auto clear_label = [path](Entry& entry) {
+        if (!path.empty() && path != entry.path) return;
+        entry.described = false;
+        entry.status.clear();
+    };
+    for (auto& entry : library_listing.entries) clear_label(entry);
+    if (library_listing.omitted_entry) clear_label(*library_listing.omitted_entry);
+}
+
 ContentJob::CoverSource& ReaderApp::Impl::request_library_item(const std::string& path) {
     const auto found = std::find_if(visible_requests.begin(), visible_requests.end(),
                                     [&](const auto& item) { return item.path == path; });
@@ -197,19 +209,27 @@ ContentJob::CoverSource& ReaderApp::Impl::request_library_item(const std::string
 
 void ReaderApp::Impl::describe(Entry &entry) {
     if (entry.described) return;
-    if (entry.directory) {
-        entry.status = tr("文件夹");
-    } else if (async_content) {
+    if (async_content) {
+        const auto known = std::find_if(covers.begin(), covers.end(), [&](const auto& cover) { return cover.path == entry.path; });
+        if (entry.title.empty() && known != covers.end()) {
+            entry.title = known->title;
+            entry.author = known->author;
+        }
         if (cover_attempts < kCoverAttempts) {
             auto& request = request_library_item(entry.path);
             request.status = true;
             request.recently_opened = entry.recent_rank < RecentBook::limit;
-        } else entry.status = tr("位置未知");
+        } else entry.status = entry.directory ? tr("文件夹") : tr("位置未知");
         return;
-    } else {
+    }
+    if (entry.directory) entry.status = folder_summary(root, entry.path, settings.language);
+    else {
         LibraryItemDetails item;
         read_library_labels(store, root, entry.path, settings.language, true, false, entry.recent_rank < RecentBook::limit, item);
+        read_book_names(store, root, entry.path, item);
         entry.status = std::move(item.status);
+        entry.title = std::move(item.title);
+        entry.author = std::move(item.author);
     }
     entry.described = true;
 }
@@ -257,6 +277,188 @@ ReaderApp::Impl::Cover ReaderApp::Impl::draw_cover(const Entry &entry, int x, in
     return Cover::Drawn;
 }
 
+void ReaderApp::Impl::draw_first_use() {
+    int y = headline(tr("书库里还没有书"), 140) + 12;
+    y = note(tr("选一种方式放入 EPUB 或 TXT。"), y) + 34;
+    y = rows(y, {{UsbStart, tr("USB 连接电脑"), tr("电脑直接管理 TF 卡，退出时重启")},
+                 {WifiUpload, tr("Wi-Fi 传书"), tr("经设备热点，手机扫码上传，不需要路由器")},
+                 {0, tr("直接放入 TF 卡"), direct_copy_hint()}}, 124);
+    note(std::string(tr("内置字体只含 3,500 个常用字，生僻字会显示为方框。官网 ")) + kProjectHome +
+         tr(" 可下载完整的文楷字体，放入 TF 卡 Fonts/，重启后在「排版」中选择。"), y + 40);
+    action({Help, tr("查看使用说明")});
+}
+
+void ReaderApp::Impl::draw_library_header() {
+    if (!folder.empty()) {
+        auto& font = library_text_font();
+        const auto slash = folder.find_last_of('/');
+        const auto parent = slash == std::string::npos ? "" : folder.substr(0, slash);
+        const bool parent_is_library = folder_root || parent.empty() || parent == library_home_root;
+        header(basename(folder), Back, parent_is_library ? tr("书库") : basename(parent), page_right, &font,
+               parent_is_library ? nullptr : &font);
+        return;
+    }
+    const auto statistics = statistics_entry(false), import = tr("传书"), settings_label = tr("设置");
+    int width = text_width(settings_label, 28);
+    if (card_available) width += text_width(statistics, 28) + text_width(import, 28) + 72;
+    header(tr("书库"), 0, "", page_right - width - 24);
+    int right = header_action(Settings, settings_label);
+    if (!card_available) return;
+    right = header_action(Import, import, right);
+    header_action(StatisticsOpen, statistics, right);
+}
+
+void ReaderApp::Impl::draw_reading_totals() {
+    if (!statistics_options.enabled) return;
+    const std::pair<const char*, std::optional<std::uint64_t>> totals[] = {
+        {tr("今日"), reading_totals ? std::optional(reading_totals->today_ms) : std::nullopt},
+        {tr("本周"), reading_totals ? std::optional(reading_totals->week_ms) : std::nullopt},
+        {tr("本月"), reading_totals ? std::optional(reading_totals->month_ms) : std::nullopt}};
+    constexpr int lefts[] = {page_left, 216, 432}, widths[] = {164, 200, 216};
+    for (int i = 0; i < 3; ++i) {
+        const auto value = totals[i].second ? statistics_duration(*totals[i].second) : std::string("—");
+        const int size = text_width(value, 28) <= widths[i] ? 28 : 24;
+        label(value, lefts[i], 384 + (28 - size) / 2, size, widths[i]);
+        label(totals[i].first, lefts[i], 420, 20, widths[i], muted);
+    }
+}
+
+void ReaderApp::Impl::redraw_reading_totals() {
+    reading_totals_redraw = false;
+    if (!library_shows_resume() || (library_listing_dirty && library_listing_refresh != LibraryListingRefresh::ReorderVisible)) return;
+    const auto& region = reading_totals_region;
+    canvas.fill_rect(region.x, region.y, region.width, region.height, 15);
+    draw_reading_totals();
+    display.present({{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay, RefreshIntent::Content, region});
+}
+
+void ReaderApp::Impl::draw_library_resume(bool decode, bool& undecoded) {
+    constexpr int top = 140, text_left = 216, width = page_right - text_left;
+    auto& font = library_text_font();
+    const auto path = has_book() ? book_path : last_book;
+    std::string title, author, chapter_name, percent;
+    if (has_book()) {
+        title = document.metadata().title;
+        author = document.metadata().author;
+        if (page.end > page.start) {
+            chapter_name = chapter_label();
+            percent = book_percent();
+        }
+    } else {
+        if (!library_resume_labels) {
+            if (async_content) {
+                if (cover_attempts < kCoverAttempts) request_library_item(path).position = true;
+            } else {
+                auto& item = library_resume_labels.emplace();
+                read_library_labels(store, root, path, settings.language, false, true, false, item);
+                read_book_names(store, root, path, item);
+            }
+        }
+        if (library_resume_labels) {
+            title = library_resume_labels->title;
+            author = library_resume_labels->author;
+            chapter_name = library_resume_labels->position;
+            percent = library_resume_labels->percent;
+        }
+    }
+    if (title.empty() || title == basename(path)) title = book_file_title(path);
+    const auto cover = draw_cover(Entry{path, basename(path), false}, page_left, top, decode, detail_cover_width, detail_cover_height);
+    undecoded = undecoded || cover == Cover::Undecoded;
+    if (cover == Cover::None) title_slip(title, page_left, top, detail_cover_width, detail_cover_height, 20);
+    else outline(page_left, top, detail_cover_width, detail_cover_height);
+
+    const auto date = recent_date(library_listing.resume_opened_at);
+    label(date.empty() ? std::string(tr("继续阅读")) : tr("继续阅读") + std::string(" · ") + date, text_left, 138, 20, width, muted);
+    draw_book_title(title, author.empty() ? tr("作者未知") : author, text_left, width - 28, author.empty());
+    chevron(page_right - 12, 198);
+    if (!percent.empty()) {
+        const int percent_width = text_width(percent, 24);
+        label(font, chapter_name, text_left, 298, 24, width - percent_width - 24);
+        label_right(percent, page_right, 298, 24, percent_width);
+        int value = 0;
+        std::from_chars(percent.data(), percent.data() + percent.size(), value);
+        progress_bar(text_left, 342, width, value);
+    } else note(tr("打开后恢复已保存的位置"), 298, text_left, width);
+    draw_reading_totals();
+    hits.push_back({0, 106, 684, statistics_options.enabled ? 264 : 270, Tools});
+    if (statistics_options.enabled) hits.push_back({0, 370, 684, 92, StatisticsOpen});
+}
+
+void ReaderApp::Impl::draw_book_title(const std::string& title, const std::string& author, int left, int width, bool unknown_author) {
+    auto& font = library_text_font();
+    const bool one_line = text_width(font, title, 44) <= width;
+    if (one_line) label(font, title, left, 172, 44, width, 1, true);
+    else title_lines(font, title, left, 168, width, 32, true, 2);
+    label(unknown_author ? ui : font, author, left, one_line ? 228 : 256, 24, width, muted);
+}
+
+std::string ReaderApp::Impl::library_caption(int width) {
+    const auto folders = library_listing.folder_count;
+    const auto books = library_listing.entries.size() - folders;
+    const auto book_count = trf(library_shows_resume() || library_listing.omitted_entry ? "另有 {count} 本书" : "{count} 本书",
+                                {{"count", std::to_string(books)}});
+    if (!folders) return book_count;
+    const auto folder_count = trf("{count} 个文件夹", {{"count", std::to_string(folders)}});
+    if (!books) return folder_count;
+    const auto both = folder_count + " · " + trf("{count} 本书", {{"count", std::to_string(books)}});
+    return text_width(both, 24) <= width ? both : book_count;
+}
+
+void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded) {
+    auto& font = library_text_font();
+    const auto begin = library_begin(), end = std::min(begin + library_page_size(), library_listing.entries.size());
+    for (std::size_t i = begin; i < end; ++i) {
+        auto& entry = library_listing.entries[i];
+        describe(entry);
+        const auto title = entry_title(entry);
+        const int slot = static_cast<int>(i - begin), id = EntryBase + static_cast<int>(i);
+        if (library_grid && !organizer.active) {
+            constexpr int column_step = 222;
+            const int x = page_left + slot % 3 * column_step, y = top + slot / 3 * library_card_pitch;
+            if (entry.directory) folder_icon(x, y + 40, kCardCoverWidth, 144);
+            else {
+                const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
+                undecoded = undecoded || cover == Cover::Undecoded;
+                if (cover == Cover::None) title_slip(title, x, y, kCardCoverWidth, kCardCoverHeight, 22);
+                else outline(x, y, kCardCoverWidth, kCardCoverHeight);
+            }
+            const int status_width = entry.directory ? 0 : std::min(text_width(entry.status, 20), 88);
+            label(font, title, x, y + 234, 20, kCardCoverWidth - (status_width ? status_width + 12 : 0));
+            if (status_width) label_right(entry.status, x + kCardCoverWidth, y + 234, 20, status_width, muted);
+            hits.push_back({x - 18, y - 6, column_step - 6, library_card_pitch - 8, id});
+            continue;
+        }
+        constexpr int text_left = 117;
+        const int y = top + slot * library_row_pitch;
+        int right = page_right;
+        const auto date = !entry.directory && !organizer.active && library_listing.recent ? recent_date(entry.opened_at) : "";
+        if (organizer.active) {
+            check_mark(page_right - 32, y + 38, organizer_selected(entry.path));
+            right -= 56;
+        }
+        if (entry.directory) {
+            folder_icon(page_left, y + 18, kRowCoverWidth, 44);
+            if (!organizer.active) {
+                chevron(page_right - 12, y + 38);
+                right -= 36;
+            }
+        } else {
+            const auto cover = draw_cover(entry, page_left, y, decode, kRowCoverWidth, kRowCoverHeight);
+            undecoded = undecoded || cover == Cover::Undecoded;
+            if (cover == Cover::None) title_slip(title, page_left, y, kRowCoverWidth, kRowCoverHeight, 16);
+            else outline(page_left, y, kRowCoverWidth, kRowCoverHeight);
+            if (!organizer.active) right -= label_right(entry.status, page_right, y + (date.empty() ? 20 : 2), 24, 160) + 24;
+        }
+        label(font, title, text_left, y + 2, 28, right - text_left);
+        const int date_width = date.empty() ? 0 : label_right(date, page_right, y + 44, 20, 200, muted) + 24;
+        const auto subtitle = entry.directory ? entry.status : !entry.described && entry.title.empty() ? std::string() :
+            entry.author.empty() ? std::string(tr("作者未知")) : entry.author;
+        label(entry.directory || entry.author.empty() ? ui : font, subtitle, text_left, y + 44, 20,
+              (organizer.active ? right : page_right - date_width) - text_left, muted);
+        hits.push_back({0, y - 10, 684, library_row_pitch, id});
+    }
+}
+
 void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     if (!chapter_session_in_library || !card_available) release_chapter_session();
     if (async_content) {
@@ -271,179 +473,49 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     bool undecoded = false;
     view = View::Library;
     if (!async_content && library_listing_dirty && library_work_allowed()) scan_library();
-    auto& font = library_text_font();
     hits.clear();
     canvas.clear();
-    if (folder.empty()) header(tr("书库"), 0, "", card_available ? 212 : 388);
-    else {
-        const auto slash = folder.find_last_of('/');
-        const auto parent = slash == std::string::npos ? "" : folder.substr(0, slash);
-        const bool parent_is_library = folder_root || parent.empty() || parent == library_home_root;
-        header(basename(folder), Back, parent_is_library ? tr("书库") : basename(parent), 388, &font,
-               parent_is_library ? nullptr : &font);
-        hits.back() = {0, 0, 396, 104, Back};
+    if (organizer.active) {
+        draw_organizer(decode, undecoded);
+        finish_library_drawing(undecoded);
+        return;
     }
-    if (folder.empty() && card_available) {
-        canvas.line(224, 0, 224, 102, 1, 2);
-        center(statistics_entry(false), 224, 32, 172, 26);
-        hits.push_back({224, 0, 172, 104, StatisticsOpen});
-    }
-    if (card_available) {
-        canvas.line(396, 0, 396, 102, 1, 2);
-        center(tr("导入"), 396, 32, 144, 26);
-        hits.push_back({396, 0, 144, 104, Import});
-    }
-    canvas.line(540, 0, 540, 102, 1, 2);
-    center(tr("设置"), 540, 32, 144, 26);
-    hits.push_back({540, 0, 144, 104, Settings});
+    draw_library_header();
     if (library_listing_dirty && card_available && library_listing_refresh != LibraryListingRefresh::ReorderVisible) {
         footer_bar(tr("正在读取书库目录…"));
         return;
     }
-    int top = 104;
-    if (card_available && library_resume()) {
-        constexpr int resume_top = 128, resume_height = 206;
-        std::string position;
-        if (has_book() && page.end > page.start) position = chapter_label() + " · " + book_percent();
-        else if (!has_book()) {
-            if (async_content) {
-                if (library_resume_position) position = *library_resume_position;
-                else if (cover_attempts < kCoverAttempts) request_library_item(last_book).position = true;
-            } else {
-                const auto recalled = store.recalled_position(last_book, settings.language);
-                if (!recalled.second.empty()) position = recalled.first + " · " + recalled.second;
-            }
+    const auto notice_text = library_listing.status != LibraryScan::Complete ? library_scan_notice() : notice();
+    const bool resume = library_shows_resume();
+    if (resume) draw_library_resume(decode, undecoded);
+    const int content_top = !resume ? 116 : statistics_options.enabled ? 464 : 376;
+    if (!card_available || library_scan_failed()) {
+        draw_library_problem(resume ? content_top + 24 : 140);
+    } else if (library_listing.entries.empty() && !library_listing.omitted_entry) {
+        if (!resume && folder.empty()) draw_first_use();
+        else {
+            const int y = headline(folder.empty() ? tr("书库里还没有书") : tr("这个文件夹是空的"), content_top + 24) + 12;
+            note(folder.empty() ? trf("把 EPUB 或 TXT 放入{path}，或使用「传书」。", {{"path", library_location()}})
+                                : tr("用「传书」把 EPUB 或 TXT 复制到 TF 卡，或返回上一级。"), y);
+            action({Import, tr("传书")});
         }
-        outline(24, resume_top, 636, resume_height, 3);
-        text(tr("继续阅读"), 48, 146, 22, 520, 3);
-        const auto recent = has_book() ? book_path : last_book;
-        const auto cover = draw_cover(Entry{recent, basename(recent), false}, 48, 184, decode,
-                                      kContinueCoverWidth, kContinueCoverHeight);
-        undecoded = undecoded || cover == Cover::Undecoded;
-        if (cover == Cover::Drawn) outline(47, 183, kContinueCoverWidth + 2, kContinueCoverHeight + 2);
-        const int left = cover == Cover::Drawn ? 168 : 48;
-        const int width = cover == Cover::Drawn ? 420 : 540;
-        title_lines(font, has_book() ? document.metadata().title : basename(last_book), left, 182, width, 30, true);
-        const auto date = library_listing.recent ? recent_date(library_listing.resume_opened_at) : "";
-        if (!date.empty()) position += (position.empty() ? "" : " · ") + date;
-        text(position.empty() ? ui : font, position.empty() ? tr("打开后恢复已保存的位置") : position, left, 288, 22, width, 3);
-        text("›", 620, top_for_middle(ui, 28, resume_top + resume_height / 2), 28, 30);
-        hits.push_back({24, resume_top, 636, resume_height, Tools});
-        top = resume_top + resume_height + 20;
-    }
-    if (library_listing.entries.empty() && !library_listing.omitted_entry) {
-        if (card_available && !library_scan_failed() && folder.empty() && top == 104) {
-            draw_first_use();
-            footer_bar(library_listing.status == LibraryScan::Complete ? notice() : library_scan_notice());
-            return;
-        }
-        const int y = top + 120;
-        if (!card_available || library_scan_failed()) {
-            draw_library_problem(top);
-        } else {
-            text(folder.empty() ? tr("书库里还没有书") : tr("这个文件夹是空的"), 36, y, 40, 612, 1, true);
-            const int height = wrapped(folder.empty() ? trf("把 EPUB 或 TXT 放入{path}，或使用「导入」。", {{"path", library_location()}})
-                                                      : tr("用「导入」把 EPUB 或 TXT 复制到 TF 卡，或返回上一级。"), 36, y + 76, 612, 28);
-            button(Import, tr("导入"), 24, y + 104 + height, 636, 96);
-        }
-        footer_bar(library_listing.status == LibraryScan::Complete ? notice() : library_scan_notice());
-        schedule_library_details();
-        return;
-    }
-    const auto size = library_page_size(), begin = library_begin();
-    const auto end = std::min(begin + size, library_listing.entries.size());
-    const auto folders = library_listing.folder_count;
-    const auto books = library_listing.entries.size() - folders;
-    const bool show_book_count = books || library_listing.omitted_entry;
-    const bool mixed_count = folders && show_book_count;
-    std::string count;
-    if (show_book_count)
-        count = library_listing.omitted_entry
-            ? (mixed_count ? trf("另有 {count} 本", {{"count", std::to_string(books)}})
-                           : trf("另有 {count} 本书", {{"count", std::to_string(books)}}))
-            : (mixed_count ? trf("{count} 本", {{"count", std::to_string(books)}})
-                           : trf("{count} 本书", {{"count", std::to_string(books)}}));
-    if (folders)
-        count += (count.empty() ? "" : " · ") + trf("{count} 个文件夹", {{"count", std::to_string(folders)}});
-    constexpr int controls_height = 88, controls_label_size = 22;
-    const int controls_middle = top + controls_height / 2;
-    const int count_size = mixed_count ? 20 : controls_label_size;
-    if (text_width(count, count_size) > 252) {
-        const int count_height = title_lines(count, 0, 0, 252, count_size, false, 2, 3, false);
-        title_lines(count, 36, top + (controls_height - count_height) / 2, 252, count_size, false, 2, 3);
     } else {
-        text(count, 36, top_for_middle(ui, count_size, controls_middle), count_size, 252, 3);
+        const char* sort_label = library_sort == "recent" && library_listing.recent ? tr("最近阅读 ⇅") :
+            library_sort == "name_desc" ? tr("文件名 ↓") : tr("文件名 ↑");
+        std::vector<Tab> commands{{LibrarySort, sort_label}, {LibraryList, tr("列表"), !library_grid}, {LibraryGrid, tr("卡片"), library_grid}};
+        if (!folder.empty() || !library_home_root.empty()) commands.insert(commands.begin(), {OrganizeOpen, tr("整理")});
+        constexpr int command_gap = 24;
+        int caption_width = page_width;
+        for (const auto& command : commands) caption_width -= text_width(command.title, 24) + command_gap;
+        strip(content_top, 76, library_caption(caption_width), commands, command_gap);
+        draw_library_entries(content_top + 100, decode, undecoded);
+        footer_bar(notice_text, library_page, library_pages(), true);
     }
-    constexpr int controls_button_height = 60;
-    const int controls_button_top = controls_middle - controls_button_height / 2;
-    const auto controls_begin = hits.size();
-    const char* sort_label = library_sort == "recent" ? (library_listing.recent ? tr("最近阅读 ⇅") : tr("书名（回退）")) :
-        library_sort == "name_desc" ? tr("书名 ↓") : tr("书名 ↑");
-    button(LibrarySort, sort_label, 300, controls_button_top, 164, controls_button_height, false, controls_label_size);
-    button(LibraryList, tr("列表"), 476, controls_button_top, 92, controls_button_height, !library_grid, controls_label_size);
-    button(LibraryGrid, tr("卡片"), 568, controls_button_top, 92, controls_button_height, library_grid, controls_label_size);
-    for (auto i = controls_begin; i < hits.size(); ++i) {
-        hits[i].y = top;
-        hits[i].h = controls_height;
-    }
-    canvas.line(0, top + controls_height, 683, top + controls_height, 1, 2);
-    for (std::size_t i = begin; i < end; ++i) {
-        auto &entry = library_listing.entries[i];
-        describe(entry);
-        const auto label = entry_title(entry);
-        if (library_grid) {
-            const int x = 36 + static_cast<int>((i - begin) % 3) * 214;
-            const int y = top + 112 + static_cast<int>((i - begin) / 3) * 320;
-            if (entry.directory) {
-                canvas.fill_rect(x, y, 84, 2, 1);
-                canvas.fill_rect(x, y, 2, 22, 1);
-                canvas.fill_rect(x + 82, y, 2, 22, 1);
-                outline(x, y + 22, kLibraryCoverWidth, kLibraryCoverHeight - 22);
-                title_lines(font, label, x + 18, y + 162, 148, 28, true);
-            } else {
-                const auto cover = draw_cover(entry, x, y, decode);
-                undecoded = undecoded || cover == Cover::Undecoded;
-                if (cover != Cover::Drawn) {
-                    title_lines(font, label, x + 18, y + 20, 148, 28, true, 4);
-                    canvas.fill_rect(x + 18, y + 228, 48, 2, 1);
-                }
-                outline(x, y, kLibraryCoverWidth, kLibraryCoverHeight);
-            }
-            text(entry.status, x, y + 264, 22, kLibraryCoverWidth, 3);
-            hits.push_back({x, y, kLibraryCoverWidth, 296, EntryBase + static_cast<int>(i)});
-        } else {
-            constexpr int row_height = library_list_row_height, content_right = 648;
-            constexpr int list_top_gap = 10;
-            const int y = top + controls_height + list_top_gap + static_cast<int>(i - begin) * row_height;
-            const int row_middle = y + row_height / 2;
-            constexpr int divider_width = 2;
-            const int cover_top = row_middle - (kRowCoverHeight + divider_width) / 2;
-            const auto cover = entry.directory ? Cover::None : draw_cover(entry, 37, cover_top, decode,
-                                                                            kRowCoverWidth, kRowCoverHeight);
-            undecoded = undecoded || cover == Cover::Undecoded;
-            const bool has_cover_slot = cover != Cover::None;
-            if (has_cover_slot) outline(36, cover_top - 1, kRowCoverWidth + 2, kRowCoverHeight + 2);
-            const int left = has_cover_slot ? 118 : 36;
-            const auto date = library_listing.recent ? recent_date(entry.opened_at) : "";
-            const auto status = entry.directory ? entry.status + " ›" : entry.status;
-            const int status_size = date.empty() ? 22 : 20;
-            const int status_width = std::min(text_width(status, status_size), 200);
-            const int date_width = std::min(text_width(date, 22), 200);
-            const int title_width = content_right - 20 - left - std::max(status_width, date_width);
-            const int single_line_top = top_for_middle(font, 28, row_middle);
-            const int title_top = text_width(font, label, 28) <= title_width ? single_line_top : single_line_top - 18;
-            title_lines(font, label, left, title_top, title_width, 28);
-            if (!date.empty()) {
-                text(date, content_right - date_width, top_for_middle(ui, 22, row_middle - 18), 22, date_width, 3);
-            }
-            text(status, content_right - status_width, top_for_middle(ui, status_size, row_middle + (date.empty() ? 0 : 18)),
-                 status_size, status_width, 3);
-            canvas.line(36, y + row_height - 1, content_right, y + row_height - 1, 12, divider_width);
-            hits.push_back({24, y, 636, row_height, EntryBase + static_cast<int>(i)});
-        }
-    }
-    footer_bar(library_listing.status != LibraryScan::Complete ? library_scan_notice() : notice(),
-               library_page, library_pages());
+    if (library_listing.entries.empty() && *notice_text.c_str()) footer_bar(notice_text);
+    finish_library_drawing(undecoded);
+}
+
+void ReaderApp::Impl::finish_library_drawing(bool undecoded) {
     if (async_content) schedule_library_details();
     else if (undecoded)
         deferred = [this] {
@@ -498,12 +570,11 @@ void ReaderApp::Impl::inspect_book(const std::string &path, bool keep_message) {
 }
 
 void ReaderApp::Impl::draw_detail_statistics_row() {
-    const bool no_records = detail_statistics_ms && !*detail_statistics_ms;
-    const auto value = no_records ? std::string(tr("暂无记录")) :
-        detail_statistics_ms ? statistics_duration(*detail_statistics_ms) : std::string{};
-    value_row(StatisticsOpenBook, statistics_entry(true), "", value,
-              book_details_statistics_region.y, book_details_statistics_region.height,
-              false, true, false, true, no_records ? 3 : 1);
+    const auto value = !detail_statistics_ms ? std::string{} : *detail_statistics_ms
+        ? statistics_duration(*detail_statistics_ms) : std::string(tr("暂无记录"));
+    const auto& region = book_details_statistics_region;
+    rows(region.y, {{StatisticsOpenBook, statistics_entry(true), "", value}}, region.height);
+    rule(region.y + region.height - 2);
 }
 
 void ReaderApp::Impl::redraw_detail_statistics_row() {
@@ -523,51 +594,69 @@ void ReaderApp::Impl::draw_details() {
     detail_statistics_redraw = false;
     hits.clear(); canvas.clear(); header(tr("书籍详情"), Back, tr("书库"));
     auto& font = library_text_font();
-    const auto title = detail_metadata.title.empty() ? basename(detail_path) : detail_metadata.title;
+    constexpr int cover_top = 140, text_left = 216, width = page_right - text_left;
+    const auto title = detail_metadata.title.empty() || detail_metadata.title == basename(detail_path)
+        ? book_file_title(detail_path) : detail_metadata.title;
     struct stat info{};
     std::vector<std::uint8_t> cover;
     if (async_content) { if (detail_cover) cover = detail_cover->pixels(); }
     else if (detail_error.empty() && stat((root + "/" + detail_path).c_str(), &info) == 0)
-        cover = cover_pixels(detail_path, info, 120, 160, false);
-    const bool covered = !cover.empty();
-    if (covered) blit(cover, 36, 140, 120, 160);
-    const int title_x = covered ? 180 : 36, title_width = covered ? 468 : 612;
-    int size = 32;
-    while (size > 22 && wrapped(font, title, 0, 0, title_width, size, false) > 160) size -= 2;
-    title_lines(font, title, title_x, 140, title_width, size, true, 4);
-    text(detail_metadata.author.empty() ? ui : font, detail_metadata.author.empty() ? tr("作者未知") : detail_metadata.author, 36, 324, 24, 612, 3);
-    canvas.line(24, 378, 660, 378, 1, 2);
-    const auto info_row = [&](const char* label, const std::string& value, graphics::Font& value_font, int middle) {
-        constexpr int label_left = 36, value_left = 186, content_right = 648, size = 24;
-        text(label, label_left, top_for_middle(ui, size, middle), size, value_left - label_left - 20, 3);
-        text(value_font, value, value_left, top_for_middle(value_font, size, middle), size, content_right - value_left);
-    };
-    const auto progress = detail_progress.record ? detail_position :
-        (detail_progress.status == StoreStatus::Missing || detail_progress.status == StoreStatus::Cleared)
-        ? tr("尚无本地阅读记录") : tr("阅读记录无法验证");
-    const auto sync = txt_name(detail_path) ? tr("仅本地") :
-        detail_path == book_path && detail_metadata.book_id == document.metadata().book_id ? sync_badge() : tr("打开书籍后检查");
-    info_row(tr("进度"), progress, detail_progress.record ? font : ui, 430);
-    info_row(tr("同步"), sync, ui, 500);
-    info_row(tr("原书占用"), detail_size ? file_size(*detail_size) : tr("未知"), ui, 570);
-    if (detail_error.empty()) button(DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍"), 36, 630, 612, 96, true);
-    else wrapped(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 36, 620, 612, 24);
-    canvas.line(0, 756, 683, 756, 1, 3);
-    if (detail_error.empty()) draw_detail_statistics_row();
-    if (detail_error.empty()) button(DetailReset, tr("清除本地阅读进度"), 36, 884, 612, 96);
-    button(DetailDelete, tr("删除原书文件"), 36, 996, 612, 96);
-    footer_bar(notice());
+        cover = cover_pixels(detail_path, info, detail_cover_width, detail_cover_height, false);
+    if (cover.empty()) title_slip(title, page_left, cover_top, detail_cover_width, detail_cover_height, 20);
+    else framed_cover(cover, page_left, cover_top, detail_cover_width, detail_cover_height);
+
+    const bool never_read = detail_progress.status == StoreStatus::Missing || detail_progress.status == StoreStatus::Cleared;
+    const auto* listed = listed_entry(detail_path);
+    const auto date = listed ? recent_date(listed->opened_at) : "";
+    label(detail_progress.record ? date.empty() ? std::string(tr("在读")) : trf("上次阅读 {date}", {{"date", date}})
+          : std::string(never_read ? tr("还没有读过") : detail_error.empty() ? tr("阅读记录无法验证") : ""),
+          text_left, 138, 20, width, muted);
+    draw_book_title(title, detail_metadata.author.empty() ? tr("作者未知") : detail_metadata.author, text_left, width,
+                    detail_metadata.author.empty());
+    if (detail_progress.record) {
+        const auto recalled = store.recalled_position(detail_path, settings.language).second;
+        const bool open_here = detail_path == book_path && detail_metadata.book_id == document.metadata().book_id && page.end > page.start;
+        const auto percent = open_here ? book_percent() : recalled;
+        const int percent_width = percent.empty() ? 0 : text_width(percent, 24);
+        label(font, detail_position, text_left, 298, 24, width - percent_width - 24);
+        if (percent_width) {
+            label_right(percent, page_right, 298, 24, percent_width);
+            int value = 0;
+            std::from_chars(percent.data(), percent.data() + percent.size(), value);
+            progress_bar(text_left, 342, width, value);
+        }
+    }
+    const auto folder_path = detail_path.substr(0, detail_path.size() - basename(detail_path).size() - 1);
+    const auto file_label = folder_label(folder_path) +
+        (detail_size ? " · " + file_size(*detail_size) : std::string());
+    if (detail_error.empty()) {
+        action({DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍")}, 396);
+        draw_detail_statistics_row();
+        const auto sync = txt_name(detail_path) ? tr("仅本地") :
+            detail_path == book_path && detail_metadata.book_id == document.metadata().book_id ? sync_badge() : tr("打开书籍后检查");
+        rows(596, {{0, tr("同步"), "", sync}, {0, tr("文件"), "", file_label}}, 80);
+    } else {
+        paragraph(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 396);
+        rows(676, {{0, tr("文件"), "", file_label}}, 80);
+    }
+    std::vector<Row> commands{{DetailMove, tr("移动到其他文件夹")}, {DetailRename, tr("重命名")}};
+    if (detail_error.empty() && detail_progress.record) commands.push_back({DetailReset, tr("清除本地阅读进度")});
+    commands.push_back({DetailDelete, tr("删除原书文件")});
+    rows(804, commands);
+    if (!notice().empty()) footer_bar(notice());
+}
+
+void ReaderApp::Impl::close_current_book() {
+    cancel_sync();
+    session.open("", "", writer);
+    document.close(); book_path.clear(); release_author_fonts(); release(chapter); page = {};
+    links.clear(); clear_page_history(); link_return.reset(); confirmed_link_return.reset();
+    sync_return = confirmed_sync_return = false;
+    last_recorded.clear();
 }
 
 void ReaderApp::Impl::begin_management(ContentJob::Kind kind) {
-    if (kind == ContentJob::Kind::ManageBook && detail_path == book_path) {
-        cancel_sync();
-        session.open("", "", writer);
-        document.close(); book_path.clear(); release_author_fonts(); release(chapter); page = {};
-        links.clear(); clear_page_history(); link_return.reset(); confirmed_link_return.reset();
-        sync_return = confirmed_sync_return = false;
-        last_recorded.clear();
-    }
+    if (kind == ContentJob::Kind::ManageBook && detail_path == book_path) close_current_book();
     abandon_content();
     if (counting_job) counting_job->cancel();
     counting_session.reset(); clear_prefetch();

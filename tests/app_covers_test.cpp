@@ -65,10 +65,10 @@ void run_app_covers_suite(const Context& ctx) {
             use_unified_footer_layout(root);
             ReaderApp app(root.string(), "cover-worker", true, true); Driver driver{app};
             assert(app.initialize()); driver.present();
-            driver.tap(610, 134); driver.present();
+            driver.tap(Control::LibraryGrid); driver.present();
             assert(app.background_due() && !app.pending_frame());
             app.poll_background(); driver.refresh();
-            if (cancel) { driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings); }
+            if (cancel) { driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings); }
             const auto before = app.canvas().pixels();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             unsigned frames = 0;
@@ -155,7 +155,7 @@ void run_app_covers_suite(const Context& ctx) {
                 assert(app.status() == "封面暂未生成，可继续阅读");
                 driver.key(Input::K2); driver.present();
                 assert(!app.background_due());
-                driver.tap(500, 134); driver.present();
+                driver.tap(Control::LibraryList); driver.present();
                 driver.complete_content();
                 while (app.background_due()) {
                     app.poll_background();
@@ -200,7 +200,7 @@ void run_app_covers_suite(const Context& ctx) {
         const auto decodes = graphics::image_decode_count();
         app.poll_background();
         assert(app.background_due() && !app.pending_frame());
-        driver.tap(600, 50); driver.present();
+        driver.tap(Control::Settings); driver.present();
         app.poll_background();
         assert(app.view() == View::Settings && !app.background_due());
         assert(graphics::image_decode_count() == decodes);
@@ -210,16 +210,16 @@ void run_app_covers_suite(const Context& ctx) {
         use_unified_footer_layout(root);
         ReaderApp app(root.string(), "details-worker", true, true); Driver driver{app};
         assert(app.initialize()); driver.present();
-        driver.tap(610, 134); driver.present();
-        driver.hold(100, 300); driver.present();
+        driver.tap(Control::LibraryGrid); driver.present();
+        driver.hold(Control::EntryBase); driver.present();
         assert(app.view() == View::Loading); driver.refresh();
-        app.poll_background(); driver.tap(580, 1170); driver.present(); driver.complete_content();
+        app.poll_background(); driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
         assert(app.view() == View::Library && !app.saved_record());
-        driver.hold(100, 300); driver.present(); driver.complete_content();
+        driver.hold(Control::EntryBase); driver.present(); driver.complete_content();
         assert(app.view() == View::BookDetails && !app.saved_record());
         assert(app.canvas().pixel(50, 180) == 0);
         const auto hashes = identity_hash_count();
-        driver.tap(300, 660); driver.present(); driver.complete_content();
+        driver.tap(Control::DetailOpen); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record());
         assert(identity_hash_count() == hashes);
     }

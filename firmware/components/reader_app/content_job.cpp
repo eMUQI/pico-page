@@ -658,6 +658,10 @@ void ContentJob::run() {
             [&] { return work.leave_checking(BookManagementWork::Phase::Committing); });
         return;
     }
+    if (request.kind == Kind::EditLibrary) {
+        request.library_edit->run(request.root, request.library_language, stop);
+        return;
+    }
     if (request.kind == Kind::LibraryScan) {
         auto& work = *request.library_scan;
         FileStore store(request.root);
@@ -1394,7 +1398,10 @@ void read_library_labels(const FileStore& store, const std::string& root, const 
                          i18n::Language language, bool status, bool position, bool recently_opened,
                          LibraryItemDetails& item) {
     const auto recalled = store.recalled_position(path, language);
-    if (position && !recalled.second.empty()) item.position = recalled.first + " · " + recalled.second;
+    if (position) {
+        item.position = recalled.first;
+        item.percent = recalled.second;
+    }
     if (!status) return;
     item.status = recalled.second;
     if (!item.status.empty()) return;
@@ -1411,6 +1418,41 @@ void read_library_labels(const FileStore& store, const std::string& root, const 
     }
     item.status = i18n::text(language, unreadable ? "位置未知" : length && !std::strstr(record, "\"cleared\"") ?
                              "在读" : recently_opened ? "已打开" : "未读");
+}
+
+void read_book_names(const FileStore& store, const std::string& root, const std::string& path,
+                     LibraryItemDetails& item, const std::function<bool()>& stop) {
+    struct stat info{};
+    if (txt_name(path) || !safe_existing(root, path, &info) || !S_ISREG(info.st_mode)) return;
+    constexpr std::size_t name_limit = 240;
+    const auto name = "labels/" + FileStore::position_cache_name(path).substr(std::strlen("positions/"));
+    const auto header = "PPLABEL1\n" + path + "\n" + std::to_string(info.st_size) + " " +
+        std::to_string(static_cast<long long>(info.st_mtime)) + "\n";
+    std::string bytes;
+    if (store.load_cache(name, header.size() + 2 * name_limit + 1, bytes) == StoreStatus::Ok &&
+        bytes.compare(0, header.size(), header) == 0) {
+        const auto split = bytes.find('\n', header.size());
+        if (split != std::string::npos) {
+            item.title = bytes.substr(header.size(), split - header.size());
+            item.author = bytes.substr(split + 1);
+            return;
+        }
+    }
+#ifdef ESP_PLATFORM
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 768U * 1024) return;
+#endif
+    std::string error;
+    ContentFailureKind failure = ContentFailureKind::None;
+    if (!EpubDocument::read_labels(root + "/" + path, item.title, item.author, error, stop, &failure) &&
+        !content_failure_is_permanent(failure)) return;
+    for (auto* label : {&item.title, &item.author}) {
+        for (auto& c : *label) if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+        if (label->size() <= name_limit) continue;
+        auto end = name_limit;
+        while (end && (static_cast<unsigned char>((*label)[end]) & 0xc0) == 0x80) --end;
+        label->resize(end);
+    }
+    store.save_cache(name, header, {}, item.title + "\n" + item.author);
 }
 
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind) {
@@ -1809,7 +1851,12 @@ void ContentJob::library_covers() {
         const auto& source = request.covers[index];
         auto& details = result.covers.emplace_back();
         struct stat before{};
-        if (!safe_existing(request.root, source.path, &before) || !S_ISREG(before.st_mode)) {
+        const bool exists = safe_existing(request.root, source.path, &before);
+        if (exists && S_ISDIR(before.st_mode)) {
+            details.status = app_detail::folder_summary(request.root, source.path, request.library_language, stop);
+            continue;
+        }
+        if (!exists || !S_ISREG(before.st_mode)) {
             if (source.status) details.status = i18n::text(request.library_language, "位置未知");
             record_failure(ContentFailureKind::IoError, "Cannot stat book for library");
             continue;
@@ -1817,6 +1864,7 @@ void ContentJob::library_covers() {
         if (source.status || source.position) {
             read_library_labels(store, request.root, source.path, request.library_language,
                                 source.status, source.position, source.recently_opened, details);
+            read_book_names(store, request.root, source.path, details, stop);
         }
         if (!source.cover || stop()) continue;
         auto cached = cover_entry(source.path, before, kLibraryCoverWidth, kLibraryCoverHeight, true);

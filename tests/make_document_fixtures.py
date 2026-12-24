@@ -280,7 +280,7 @@ def generate(directory: Path) -> None:
     titles = fixture_entries()
     titles["EPUB/nav.xhtml"] = titles["EPUB/nav.xhtml"].replace(
         '<li><a href="chapter2.xhtml">第二章</a></li>',
-        '<li><a href="chapter2.xhtml">' + '甲' * 16 + '）？</a></li>'
+        '<li><a href="chapter2.xhtml">' + '甲' * 18 + '）？</a></li>'
         '<li><a href="chapter2.xhtml">' + '乙' * 60 + '</a></li>'
         '<li><a href="chapter2.xhtml">短标题</a><ol><li><a href="chapter2.xhtml">' +
         '甲' * 17 + '）</a></li></ol></li>'

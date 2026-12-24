@@ -41,9 +41,9 @@ void run_app_txt_suite(const Context& ctx) {
             start = app.saved_record()->anchor;
             assert(!FileStore(home.string()).load_settings(path).settings.txt_reflow);
             driver.typography();
-            driver.tap(504, 672); driver.present();
+            driver.tap(Control::TxtReflowParagraphs); driver.present();
             assert(!FileStore(home.string()).load_settings(path).settings.txt_reflow);
-            driver.tap(504, 1160);
+            driver.tap(Control::Apply);
             assert(app.pending_frame() || app.content_busy());
             if (app.pending_frame()) driver.present();
             driver.complete_content();
@@ -121,18 +121,18 @@ void run_app_txt_suite(const Context& ctx) {
         const auto original = *app.saved_record();
         driver.tap(342, 500); driver.present();
         const auto first_heading_pixels = app.canvas().pixels();
-        driver.tap(68, 1150); driver.present();
+        driver.tap(Control::Contents); driver.present();
         assert(app.view() == View::Contents && *app.saved_record() == original);
         driver.key(Input::K2); driver.present();
         if (encoding == "utf-8") {
-            driver.tap(620, 490); driver.present(); jump_digits(driver, "2");
-            driver.tap(500, 1160); driver.present(); driver.complete_content();
+            driver.tap(Control::ContentsJumpOpen); driver.present(); jump_digits(driver, "2");
+            driver.tap(Control::ContentsJumpGo); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && app.saved_record()->anchor == expected && app.canvas().pixel(0, 102) == 1);
             driver.tap(100, 50); driver.present(); driver.complete_content();
             assert(app.view() == View::Reading && app.saved_record()->anchor == original.anchor);
             open_contents(driver);
         }
-        driver.tap(200, 660); driver.present(); driver.complete_content();
+        driver.tap(Control::TocBase + 1); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor == expected);
         driver.tap(342, 500); driver.present();
         bool heading_changed = false;
@@ -158,7 +158,7 @@ void run_app_txt_suite(const Context& ctx) {
                 assert(app.saved_record()->anchor == shown[39 - turn]);
             }
         }
-        driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.complete_content();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); driver.complete_content();
         opened(app, path); driver.present();
         assert(app.saved_record()->anchor == expected);
     }
@@ -205,7 +205,7 @@ void run_app_txt_suite(const Context& ctx) {
         driver.key(Input::K2); driver.present();
         assert(app.saved_record()->anchor == two_pages_later);
         const auto final = *app.saved_record();
-        driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.complete_content();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); driver.complete_content();
         use_unified_footer_layout(home);
         ReaderApp restarted(home.string(), "txt-stress-restarted", true, true); Driver again{restarted};
         assert(restarted.initialize()); again.present(); opened(restarted, path); again.present();
@@ -254,7 +254,7 @@ void run_app_txt_suite(const Context& ctx) {
         driver.key(Input::K1); driver.present(); driver.complete_content();
         const auto saved = *app.saved_record();
         assert(saved.anchor != anchor && saved.content_revision == revision);
-        driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present(); driver.complete_content();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); driver.complete_content();
         assert(app.view() == View::Library);
         const auto hashes = identity_hash_count();
         opened(app, path); driver.present();

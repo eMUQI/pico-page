@@ -1,4 +1,5 @@
 #include "pico_page/app.h"
+#include "../firmware/components/reader_app/controls.h"
 #include "pico_page/clock_time.h"
 #include "pico_page/store.h"
 #include <cassert>
@@ -8,6 +9,7 @@
 #include <vector>
 #include <unistd.h>
 using namespace pico_page;
+using app_detail::Control;
 namespace fs = std::filesystem;
 static void put(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path()); std::ofstream(path) << text;
@@ -20,6 +22,11 @@ struct Driver {
         ++sequence;
         app.input({{sequence, Phase::Begin, key}, touch, x, y, queued});
         app.input({{sequence, Phase::End, key}, touch, x, y, queued});
+    }
+    void tap(int control) {
+        const auto bounds = app.control_bounds_for_test(control);
+        assert(bounds);
+        tap(bounds->x + bounds->width / 2, bounds->y + bounds->height / 2);
     }
     void tap(int x, int y) { input(Input::TouchCenter, true, x, y); }
     void swipe(bool next) { input(next ? Input::Next : Input::Previous, false, 300, 500); }
@@ -55,21 +62,21 @@ int main(int argc, char** argv) {
             d.capture((shots / "language.pgm").string()); d.refresh(); d.sleep();
             assert(!fs::exists(root / "PicoPage/settings.toml"));
             d.input(Input::K1); d.tap(300, 700); assert(!app.pending_frame());
-            d.tap(300, 1120); d.present();
+            d.tap(Control::OnboardingNext); d.present();
             d.capture((shots / "welcome.pgm").string()); d.refresh(); d.sleep();
             const auto welcome = app.canvas().pixels();
             d.input(Input::K1); d.present(); d.input(Input::K3); d.present();
             assert(app.canvas().pixels() == welcome && !fs::exists(root / "PicoPage/settings.toml"));
             d.tap(300, 700); assert(!app.pending_frame());
-            d.tap(300, 1000); d.present(); d.capture((shots / "practice.pgm").string());
+            d.tap(Control::OnboardingStart); d.present(); d.capture((shots / "practice.pgm").string());
             const auto practice = app.canvas().pixels(); d.refresh(); d.sleep();
             d.tap(100, 500); d.input(Input::K1); d.input(Input::Previous); assert(!app.pending_frame());
             d.tap(300, 500); d.present(); d.capture((shots / "practice-toolbar.pgm").string());
             const auto toolbar = app.canvas().pixels(); assert(toolbar != practice);
             d.input(Input::K1); d.input(Input::K3); d.input(Input::Next); assert(!app.pending_frame());
-            d.tap(60, 1150); d.present(); d.capture((shots / "practice-tool.pgm").string());
+            d.tap(Control::Contents); d.present(); d.capture((shots / "practice-tool.pgm").string());
             assert(app.canvas().pixels() != toolbar);
-            d.tap(60, 1150); d.tap(300, 50); assert(!app.pending_frame());
+            d.tap(Control::Contents); d.tap(300, 50); assert(!app.pending_frame());
             d.tap(600, 700); d.present(); assert(app.canvas().pixels() == practice);
             d.input(Input::K3, false, 0, 0, true); assert(!app.pending_frame());
             d.tap(600, 500); const auto turned = app.canvas().pixels(); assert(turned != practice);
@@ -80,63 +87,63 @@ int main(int argc, char** argv) {
             d.tap(300, 500); d.present(); d.tap(300, 900); d.present();
             d.capture((shots / "practice-done.pgm").string()); d.refresh();
             const auto done = app.canvas().pixels();
-            d.tap(300, 500); d.present(); d.tap(300, 1150); d.present();
+            d.tap(300, 500); d.present(); d.tap(Control::Sync); d.present();
             assert(app.view() == View::Onboarding && app.canvas().pixels() != done);
             d.tap(300, 700); d.present(); assert(app.canvas().pixels() == done);
             d.swipe(true); d.present(); d.swipe(false); d.present(); assert(app.canvas().pixels() == done);
-            d.tap(300, 1130); d.present(); d.capture((shots / "tools.pgm").string()); d.refresh(); d.sleep();
+            d.tap(Control::OnboardingNext); d.present(); d.capture((shots / "tools.pgm").string()); d.refresh(); d.sleep();
             d.tap(600, 50); d.tap(300, 420); assert(!app.pending_frame());
-            d.tap(300, 1120); d.present(); assert(app.view() == View::Library);
+            d.tap(Control::OnboardingFinish); d.present(); assert(app.view() == View::Library);
             assert(store.load_settings().settings.onboarding_done && !store.needs_onboarding());
         }
         ReaderApp upgraded(root.string()); Driver d{upgraded}; assert(upgraded.initialize()); d.present();
         assert(upgraded.view() == View::Library);
-        d.tap(600, 50); d.present(); d.tap(300, 970); d.present(); assert(upgraded.view() == View::Help);
+        d.tap(Control::Settings); d.present(); d.tap(Control::Help); d.present(); d.tap(Control::HelpPageBase); d.present(); assert(upgraded.view() == View::Help);
         const auto before = store.settings_snapshot().global_source;
         d.capture((shots / "help.pgm").string());
-        d.tap(300, 1060); d.present(); assert(upgraded.view() == View::Onboarding);
-        d.tap(30, 50); d.present(); assert(upgraded.view() == View::Help);
-        d.tap(300, 1060); d.present(); d.input(Input::K3); d.present();
+        d.tap(Control::OnboardingReplay); d.present(); assert(upgraded.view() == View::Onboarding);
+        d.tap(Control::Back); d.present(); assert(upgraded.view() == View::Help);
+        d.tap(Control::HelpPageBase); d.present(); d.tap(Control::OnboardingReplay); d.present(); d.input(Input::K3); d.present();
         for (int i = 0; i < 4; ++i) { d.input(Input::Next); d.present(); }
         d.input(Input::K3); d.present(); assert(upgraded.view() == View::Help);
         assert(store.settings_snapshot().global_source == before);
-        d.tap(300, 1060); d.present(); upgraded.show_error("测试错误"); d.present();
-        d.tap(300, 1120); d.present(); assert(upgraded.view() == View::Help);
+        d.tap(Control::HelpPageBase); d.present(); d.tap(Control::OnboardingReplay); d.present(); upgraded.show_error("测试错误"); d.present();
+        d.tap(Control::Back); d.present(); assert(upgraded.view() == View::Help);
     }
     for (bool practice : {false, true}) {
         const auto root = base / (practice ? "skip-practice" : "skip-welcome"); fs::create_directories(root);
         ReaderApp app(root.string()); Driver d{app}; assert(app.initialize()); d.present();
         d.input(Input::K3); d.present();
         if (practice) { d.input(Input::K3); d.present(); }
-        d.tap(practice ? 600 : 300, practice ? 50 : 1120); d.present();
+        d.tap(Control::OnboardingFinish); d.present();
         assert(app.view() == View::Library && FileStore(root.string()).load_settings().settings.onboarding_done);
     }
     struct LanguageChoice {
         i18n::Language language;
         std::string tag;
-        int y;
+        int control;
         int offset_minutes;
     };
     const LanguageChoice language_choices[] = {
-        {i18n::Language::TraditionalChinese, "traditional", 340, clock_time::default_offset_minutes},
-        {i18n::Language::English, "english", 480, 0},
-        {i18n::Language::Vietnamese, "vietnamese", 625, 420},
+        {i18n::Language::TraditionalChinese, "traditional", Control::LanguageTraditional, clock_time::default_offset_minutes},
+        {i18n::Language::English, "english", Control::LanguageEnglish, 0},
+        {i18n::Language::Vietnamese, "vietnamese", Control::LanguageVietnamese, 420},
     };
-    for (const auto& [language, tag, language_y, offset_minutes] : language_choices) for (bool async : {false, true}) {
+    for (const auto& [language, tag, choice, offset_minutes] : language_choices) for (bool async : {false, true}) {
         const auto root = base / (tag + (async ? "-async" : "-sync")); fs::create_directories(root);
         FileStore store(root.string());
         {
             ReaderApp app(root.string(), "onboarding-language", true, async); Driver d{app};
             assert(app.initialize() && app.view() == View::Onboarding); d.present();
-            d.tap(300, 200); assert(!app.pending_frame());
+            d.tap(Control::LanguageSimplified); assert(!app.pending_frame());
             assert(!fs::exists(root / "PicoPage/settings.toml"));
             assert(store.load_settings().settings.timezone_offset_minutes == clock_time::default_offset_minutes);
             fs::create_directories(root / "PicoPage/settings.toml.tmp");
-            d.tap(300, language_y); d.present();
+            d.tap(choice); d.present();
             assert(app.language() == i18n::Language::SimplifiedChinese && !app.status().empty());
             assert(!fs::exists(root / "PicoPage/settings.toml"));
             fs::remove(root / "PicoPage/settings.toml.tmp");
-            d.tap(300, language_y); d.present();
+            d.tap(choice); d.present();
             assert(app.language() == language);
             const auto saved = store.load_settings();
             assert(saved.diagnostics.empty() && saved.settings.language == language &&
@@ -147,19 +154,19 @@ int main(int argc, char** argv) {
             d.input(Input::TouchCenter, true, 300, 200, true); assert(!app.pending_frame());
             assert(app.language() == language);
             fs::create_directory(root / "PicoPage/settings.toml.tmp");
-            d.tap(300, 200); d.present();
+            d.tap(Control::LanguageSimplified); d.present();
             assert(app.language() == language && !app.status().empty());
             assert(store.load_settings().settings.language == language &&
                    store.load_settings().settings.timezone_offset_minutes == offset_minutes);
             d.capture((shots / ("language-save-failed-" + tag + ".pgm")).string());
             fs::remove(root / "PicoPage/settings.toml.tmp");
-            d.tap(300, 200); d.present(); assert(app.language() == i18n::Language::SimplifiedChinese);
+            d.tap(Control::LanguageSimplified); d.present(); assert(app.language() == i18n::Language::SimplifiedChinese);
             assert(store.load_settings().settings.timezone_offset_minutes == clock_time::default_offset_minutes);
-            d.tap(300, language_y); d.present(); assert(store.needs_onboarding());
-            d.tap(300, 1120); d.present(); d.capture((shots / ("welcome-" + tag + ".pgm")).string());
-            d.tap(300, 200); d.tap(300, language_y); assert(!app.pending_frame());
+            d.tap(choice); d.present(); assert(store.needs_onboarding());
+            d.tap(Control::OnboardingNext); d.present(); d.capture((shots / ("welcome-" + tag + ".pgm")).string());
+            d.tap(300, 200); assert(!app.pending_frame() && !app.control_bounds_for_test(choice));
             assert(app.language() == language);
-            d.tap(30, 50); d.present();
+            d.tap(Control::Back); d.present();
             d.capture((shots / ("language-return-" + tag + ".pgm")).string());
         }
         {
@@ -170,21 +177,21 @@ int main(int argc, char** argv) {
             d.input(Input::K3); d.present(); d.sleep();
             d.input(Input::K3); d.present(); d.sleep();
             if (language == i18n::Language::Vietnamese) d.capture((shots / "practice-vietnamese.pgm").string());
-            d.tap(600, 50); d.present(); assert(reboot.view() == View::Library);
+            d.tap(Control::OnboardingFinish); d.present(); assert(reboot.view() == View::Library);
             assert(store.load_settings().settings.onboarding_done && !store.load_settings().settings.onboarding_in_progress);
             assert(!store.needs_onboarding());
         }
         {
             ReaderApp replay(root.string()); Driver d{replay}; assert(replay.initialize()); d.present();
-            d.tap(600, 50); d.present(); d.tap(300, 970); d.present(); d.tap(300, 1060); d.present();
+            d.tap(Control::Settings); d.present(); d.tap(Control::Help); d.present(); d.tap(Control::HelpPageBase); d.present(); d.tap(Control::OnboardingReplay); d.present();
             assert(replay.view() == View::Onboarding);
-            d.tap(300, 200); d.present(); assert(replay.language() == i18n::Language::SimplifiedChinese);
+            d.tap(Control::LanguageSimplified); d.present(); assert(replay.language() == i18n::Language::SimplifiedChinese);
             assert(store.load_settings().settings.onboarding_done && !store.load_settings().settings.onboarding_in_progress);
             assert(store.load_settings().settings.timezone_offset_minutes == offset_minutes);
             assert(!store.needs_onboarding()); d.sleep();
-            d.tap(300, 1120); d.present(); d.tap(30, 50); d.present();
+            d.tap(Control::OnboardingNext); d.present(); d.tap(Control::Back); d.present();
             d.capture((shots / ("language-replay-" + tag + ".pgm")).string());
-            d.tap(30, 50); d.present(); assert(replay.view() == View::Help);
+            d.tap(Control::Back); d.present(); assert(replay.view() == View::Help);
         }
     }
     for (bool async : {false, true}) {
@@ -194,18 +201,18 @@ int main(int argc, char** argv) {
         FileStore store(root.string());
         ReaderApp app(root.string(), "onboarding-timezone", true, async); Driver d{app};
         assert(app.initialize() && app.view() == View::Onboarding); d.present();
-        d.tap(300, 200);
+        d.tap(Control::LanguageSimplified);
         assert(!app.pending_frame() && store.load_settings().settings.timezone_offset_minutes == -570);
-        d.tap(300, 625); d.present();
+        d.tap(Control::LanguageVietnamese); d.present();
         assert(store.load_settings().settings.timezone_offset_minutes == 420);
-        d.tap(300, 1120); d.present(); d.tap(30, 50); d.present();
-        d.tap(300, 480); d.present();
+        d.tap(Control::OnboardingNext); d.present(); d.tap(Control::Back); d.present();
+        d.tap(Control::LanguageEnglish); d.present();
         assert(app.language() == i18n::Language::English && store.load_settings().settings.timezone_offset_minutes == 0);
     }
     const auto interrupted = base / "interrupted"; fs::create_directories(interrupted);
     std::vector<std::uint8_t> language_pixels;
     { ReaderApp app(interrupted.string()); Driver d{app}; assert(app.initialize()); d.present(); language_pixels = app.canvas().pixels(); d.input(Input::K3); d.present(); }
-    { ReaderApp app(interrupted.string()); Driver d{app}; assert(app.initialize()); d.present(); assert(app.view() == View::Onboarding && app.canvas().pixels() == language_pixels); d.tap(300,1120); d.present(); }
+    { ReaderApp app(interrupted.string()); Driver d{app}; assert(app.initialize()); d.present(); assert(app.view() == View::Onboarding && app.canvas().pixels() == language_pixels); d.tap(Control::OnboardingNext); d.present(); }
     for (bool absent : {false, true}) {
         const auto root = base / (absent ? "absent" : "blocked");
         if (!absent) fs::create_directories(root / "PicoPage/settings.toml.tmp");
@@ -248,7 +255,7 @@ int main(int argc, char** argv) {
     const auto failed = base / "display-failure"; fs::create_directories(failed);
     ReaderApp app(failed.string()); Driver d{app}; assert(app.initialize());
     app.complete_frame(false); assert(app.view() == View::Error); d.present();
-    d.tap(300, 1120); d.present(); assert(app.view() == View::Library);
+    d.tap(Control::Back); d.present(); assert(app.view() == View::Library);
     assert(FileStore(failed.string()).needs_onboarding());
     fs::remove_all(base);
 }

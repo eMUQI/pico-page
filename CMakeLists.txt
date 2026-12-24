@@ -221,7 +221,8 @@ add_executable(app_test
     tests/app_navigation_test.cpp
     tests/app_txt_test.cpp
     tests/app_sync_test.cpp
-    tests/app_bookmarks_test.cpp)
+    tests/app_bookmarks_test.cpp
+    tests/app_organize_test.cpp)
 add_dependencies(app_test document_fixtures_target dictionary_fixtures_target)
 target_link_libraries(app_test PRIVATE reader_app reader_input)
 target_compile_options(app_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -240,7 +241,8 @@ foreach(entry
     "lock_screen:70"
     "bookmarks:65"
     "typography:60"
-    "sync:60")
+    "sync:60"
+    "organize:40")
     string(REPLACE ":" ";" pair "${entry}")
     list(GET pair 0 suite)
     list(GET pair 1 cost)

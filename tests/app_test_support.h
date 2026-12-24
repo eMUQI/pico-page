@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../firmware/components/reader_app/clock_panel.h"
+#include "../firmware/components/reader_app/controls.h"
 #include "../firmware/components/reader_app/content_cache.h"
 #include "../firmware/components/reader_app/content_job.h"
 #include "../firmware/components/reader_app/help_content.h"
@@ -45,6 +46,7 @@
 namespace pico_page::app_test {
 
 namespace fs = std::filesystem;
+using app_detail::Control;
 
 #ifdef PICO_PAGE_WRAP_MALLOC_TEST
 extern std::string counted_dictionary;
@@ -93,6 +95,13 @@ void opened(ReaderApp& app, const std::string& book);
 int dictionary_panel_top(const ReaderApp& app);
 bool same_outside_source_row(const std::vector<std::uint8_t>& shown, const std::vector<std::uint8_t>& expected);
 bool sleep_frame(ReaderApp& app);
+bool can_hold(const ReaderApp& app, int control);
+/** True when the radio mark at the left of a full-width choice row is filled. */
+bool choice_marked(const ReaderApp& app, int control);
+/** True when the contents row carries the arrow that marks a located target. */
+bool toc_row_located(const ReaderApp& app, std::size_t index);
+/** Pixel at an offset from the top-left corner of an entry's cover in the card view. */
+std::uint8_t card_cover_pixel(const ReaderApp& app, int entry, int x, int y);
 std::vector<std::uint8_t> footer_pixels(const ReaderApp& app, int left, int right);
 void shot(const char* name, const ReaderApp& shown);
 
@@ -100,11 +109,22 @@ void shot(const char* name, const ReaderApp& shown);
 #define check_remote() check_remote_at(__LINE__)
 #define sync_view() sync_view_at(__LINE__)
 
+/** Center of a control on the presented screen; aborts at the caller's line when it is missing. */
+struct ControlTap {
+    int id, line;
+    ControlTap(int control, int caller = __builtin_LINE()) : id(control), line(caller) {}
+    std::pair<int, int> center(const ReaderApp& app) const;
+};
+
 struct Driver {
     ReaderApp& app;
     std::uint64_t sequence = 0;
     std::function<void(const Frame&)> frame_observer = {};
     void key(Input key);
+    void tap(ControlTap control);
+    void hold(ControlTap control);
+    std::pair<int, int> key_center(const std::string& label) const;
+    void type_key(const std::string& label);
     void tap(int x, int y);
     void drag(int x, int y, AppInput::TouchBounds bounds);
     void swipe(bool next, int x = 300, int y = 480, bool queued = false);
@@ -136,5 +156,6 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter = {});
 void run_app_txt_suite(const Context& ctx);
 void run_app_sync_suite(const Context& ctx);
 void run_app_bookmarks_suite(const Context& ctx);
+void run_app_organize_suite(const Context& ctx);
 
 }

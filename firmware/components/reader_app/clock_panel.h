@@ -33,7 +33,7 @@ inline LastCalibration last_calibration(std::int64_t now, std::int64_t last, boo
     const auto date_time = local_date(last, timezone.offset_minutes) + " " + time;
     if (now < clock_time::floor) return {date_time, tr("断电后需重新校准")};
     if (!clock_time::valid(now) || last > now)
-        return {date_time, trf("{tz} · 时间异常", "tz", std::string(timezone.label))};
+        return {date_time, tr("时间异常")};
     const auto days = *clock_time::local_day(now, timezone.offset_minutes)
                     - *clock_time::local_day(last, timezone.offset_minutes);
     if (now - last < 120) return {tr("刚刚"), days ? trf("昨天 {time}", "time", time)

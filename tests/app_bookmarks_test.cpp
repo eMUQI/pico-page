@@ -277,7 +277,7 @@ void run_stream_and_count_checks(const Context& ctx) {
         assert(app.initialize()); driver.present();
         opened(app, "Books/long.epub"); driver.present(); driver.complete_content();
         driver.tap(342, 500); driver.present();
-        driver.tap(40, 40); driver.present();
+        driver.tap(Control::Library); driver.present();
         assert(app.view() == View::Library && app.cache_usage().chapter_stream != 0);
         assert(app.prepare_usb_transfer() && app.cache_usage().chapter_stream == 0);
     }
@@ -306,8 +306,8 @@ void run_bookmark_checks(const Context& ctx) {
         };
         const auto bookmark_list = [&](Driver& driver) {
             tools(driver);
-            driver.tap(68, 1150); driver.present(); assert(driver.app.view() == View::Contents);
-            driver.tap(215, 486); driver.present(); assert(driver.app.view() == View::Contents);
+            driver.tap(Control::Contents); driver.present(); assert(driver.app.view() == View::Contents);
+            driver.tap(Control::ContentsBookmarks); driver.present(); assert(driver.app.view() == View::Contents);
         };
         {
             const auto reflow = card / (async ? "ReflowAsync" : "ReflowSync");
@@ -321,7 +321,7 @@ void run_bookmark_checks(const Context& ctx) {
                 for (int page = 1; page <= 5; ++page) {
                     if (page > 1) step(driver, Input::K3);
                     if (page == 1 || page == 2 || page == 5) {
-                        tools(driver); driver.tap(634, 50); driver.present();
+                        tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
                         driver.close(); driver.present();
                     }
                 }
@@ -337,19 +337,21 @@ void run_bookmark_checks(const Context& ctx) {
             tools(driver);
             graphics::Font font;
             assert(font.open_fallback() && font.set_pixel_size(20));
-            graphics::Canvas expected(100, 36);
+            graphics::Canvas expected(100, 30);
             const std::u32string_view label = U"删 2 个";
             int width = 0;
             for (auto c : label) width += font.advance(c);
-            int x = (expected.width() - width) / 2;
+            int above = 0, rows = 0;
+            assert(font.ink_rows(U'中', above, rows) && rows > 0);
+            int x = expected.width() - width;
             for (auto c : label) {
-                font.draw(expected, c, x, 2 + font.metrics().ascender, 1);
+                font.draw(expected, c, x, 14 + above - rows / 2, 1);
                 x += font.advance(c);
             }
             for (int y = 0; y < expected.height(); ++y)
-                for (int column = 2; column < expected.width(); ++column)
-                    assert(app.canvas().pixel(584 + column, 60 + y) == expected.pixel(column, y));
-            driver.tap(634, 50); driver.present();
+                for (int column = expected.width() - width; column < expected.width(); ++column)
+                    assert(app.canvas().pixel(548 + column, 57 + y) == expected.pixel(column, y));
+            driver.tap(Control::BookmarkToggle); driver.present();
             const auto after = reflow_store.load_bookmarks(book, identity, "epub-native-v1");
             assert(after.bookmarks.size() == 1 && after.bookmarks.front().anchor == before.bookmarks.back().anchor);
         }
@@ -367,7 +369,7 @@ void run_bookmark_checks(const Context& ctx) {
             const auto saved_progress = read(progress);
             tools(driver);
             driver.refresh();
-            driver.tap(634, 50); driver.present();
+            driver.tap(Control::BookmarkToggle); driver.present();
             assert(app.view() == View::Tools && *app.saved_record() == position && read(progress) == saved_progress);
             auto list = store.load_bookmarks(book, id, "epub-native-v1");
             assert(list.status == StoreStatus::Ok && list.bookmarks.size() == 1 && list.next_sequence == 2);
@@ -382,21 +384,21 @@ void run_bookmark_checks(const Context& ctx) {
 
             bookmark_list(driver);
             driver.refresh();
-            driver.tap(300, 578);
+            driver.tap(Control::BookmarkBase);
             if (app.pending_frame()) driver.present();
             driver.complete_content();
             assert(app.view() == View::Reading && app.saved_record()->anchor == marked && ribbon(app));
 
             step(driver, Input::K3);
-            tools(driver); driver.tap(634, 50); driver.present();
+            tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
             list = store.load_bookmarks(book, id, "epub-native-v1");
             assert(list.bookmarks.size() == 2 && list.bookmarks[1].sequence == 2);
             driver.close(); driver.present(); step(driver, Input::K1);
-            tools(driver); driver.tap(634, 50); driver.present();
+            tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
             list = store.load_bookmarks(book, id, "epub-native-v1");
             assert(list.bookmarks.size() == 1 && list.bookmarks[0].sequence == 2 && list.next_sequence == 3);
             driver.close(); driver.present(); assert(!ribbon(app));
-            tools(driver); driver.tap(634, 50); driver.present();
+            tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
             list = store.load_bookmarks(book, id, "epub-native-v1");
             assert(list.bookmarks.size() == 2 && list.bookmarks[1].sequence == 3 && list.bookmarks[1].anchor == marked);
             if (async) {
@@ -411,10 +413,10 @@ void run_bookmark_checks(const Context& ctx) {
                 driver.tap(342, 500);
                 while (app.pending_frame()) app.complete_frame(true);
                 assert(app.view() == View::Tools);
-                driver.tap(634, 50);
+                driver.tap(Control::BookmarkToggle);
                 assert(app.status() == "正在保存书签…" && app.save_busy());
                 while (app.pending_frame()) app.complete_frame(true);
-                driver.tap(634, 50);
+                driver.tap(Control::BookmarkToggle);
                 assert(!app.pending_frame() && app.save_busy());
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
                 while (app.save_busy() || app.pending_frame()) {
@@ -429,9 +431,9 @@ void run_bookmark_checks(const Context& ctx) {
                 const auto stored = store.load_progress(book, id, "epub-native-v1");
                 assert(stored.record && app.saved_record() && stored.record->anchor == app.saved_record()->anchor);
                 assert(!turned || turned->anchor != marked);
-                driver.tap(634, 50); driver.present();
+                driver.tap(Control::BookmarkToggle); driver.present();
                 assert(store.load_bookmarks(book, id, "epub-native-v1").bookmarks.size() == 2);
-                driver.tap(634, 50);
+                driver.tap(Control::BookmarkToggle);
                 while (app.pending_frame()) app.complete_frame(true);
                 assert(app.save_busy() && app.prepare_usb_transfer() && !app.save_busy());
                 assert(store.load_bookmarks(book, id, "epub-native-v1").bookmarks.size() == 3);
@@ -446,9 +448,9 @@ void run_bookmark_checks(const Context& ctx) {
             ReaderApp app(viewer_root.string(), "bookmarks", true, true); Driver driver{app};
             assert(app.initialize()); driver.present(); opened(app, "Books/images.epub"); driver.present();
             assert(!ribbon(app));
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
-            driver.tap(342, 500);
+            driver.tap(Control::Dismiss);
             while (app.pending_frame()) app.complete_frame(true);
             assert(app.view() == View::Reading && app.save_busy());
             const auto page_pixels = app.canvas().pixels();
@@ -478,7 +480,7 @@ void run_bookmark_checks(const Context& ctx) {
             }
             const auto saved = app.saved_record();
             assert(saved && !ribbon(app) && app.content_busy());
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
             driver.close();
             while (app.pending_frame()) app.complete_frame(true);
@@ -505,7 +507,7 @@ void run_bookmark_checks(const Context& ctx) {
             const auto rendered = app.canvas().pixels();
             const auto decodes = graphics::image_decode_count();
             for (const bool marked : {false, true}) {
-                tools(driver); driver.tap(634, 50); driver.present();
+                tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
                 driver.close(); driver.present();
                 assert(ribbon(app) == marked && app.saved_record() == saved && !app.content_busy());
                 assert(graphics::image_decode_count() == decodes);
@@ -526,7 +528,7 @@ void run_bookmark_checks(const Context& ctx) {
             ReaderApp app(root.string(), "bookmarks", async, async); Driver driver{app};
             assert(app.initialize()); driver.present(); opened(app, book); driver.present();
             const auto before = read(marks);
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
             assert(app.save_busy());
             fs::remove(marks); fs::create_directory(marks);
@@ -541,10 +543,10 @@ void run_bookmark_checks(const Context& ctx) {
             ReaderApp app(root.string(), "bookmarks", async, async); Driver driver{app};
             assert(app.initialize()); driver.present(); opened(app, book); driver.present();
             const auto before = read(marks);
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
             fs::remove(marks); fs::create_directory(marks);
-            driver.tap(205, 1140);
+            driver.tap(Control::Typography);
             while (app.pending_frame()) app.complete_frame(true);
             assert(app.view() == View::Error && !app.save_busy());
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -565,32 +567,32 @@ void run_bookmark_checks(const Context& ctx) {
             const auto book_settings = root / (book + ".picopage/settings.toml");
             const bool settings_existed = fs::exists(book_settings);
             const auto settings_before = read(book_settings);
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
-            driver.tap(479, 1140);
+            driver.tap(Control::Refresh);
             while (app.pending_frame()) app.complete_frame(true);
             assert(app.view() == View::Refresh && !app.save_busy());
-            driver.tap(300, 660);
+            driver.tap(Control::RefreshClear);
             assert(!app.save_busy() && store.load_bookmarks(book, id, "epub-native-v1").bookmarks.size() != count);
             while (app.pending_frame()) app.complete_frame(true);
             if (settings_existed) write(book_settings, settings_before); else fs::remove(book_settings);
         }
         if (async) {
             const auto marks_before = read(marks), backup_before = read(marks.string() + ".bak");
-            const std::pair<int, View> tabs[] = {{205, View::Typography}, {479, View::Refresh}, {342, View::Sync}};
+            const std::pair<int, View> tabs[] = {{Control::Typography, View::Typography}, {Control::Refresh, View::Refresh}, {Control::Sync, View::Sync}};
             for (const auto& tab : tabs) {
                 use_unified_footer_layout(root);
                 ReaderApp app(root.string(), "bookmark-panels", true, true); Driver driver{app};
                 assert(app.initialize()); driver.present(); opened(app, book); driver.present();
-                tools(driver); driver.tap(634, 50);
+                tools(driver); driver.tap(Control::BookmarkToggle);
                 while (app.pending_frame()) app.complete_frame(true);
                 assert(app.save_busy());
-                driver.tap(tab.first, 1140);
+                driver.tap(tab.first);
                 assert(!app.save_busy() && app.view() == tab.second);
                 driver.present();
             }
             write(marks, marks_before); write(marks.string() + ".bak", backup_before);
-            for (const int tab : {205, 479}) {
+            for (const int tab : {Control::Typography, Control::Refresh}) {
                 use_unified_footer_layout(root);
                 ReaderApp app(root.string(), "bookmark-panel-failure", true, true); Driver driver{app};
                 assert(app.initialize()); driver.present(); opened(app, book); driver.present();
@@ -598,9 +600,9 @@ void run_bookmark_checks(const Context& ctx) {
                 const auto settings_before = read(settings_path), marks_before = read(marks);
                 const auto temporary = fs::path(marks.string() + ".tmp");
                 fs::remove_all(temporary); fs::create_directory(temporary);
-                tools(driver); driver.tap(634, 50);
+                tools(driver); driver.tap(Control::BookmarkToggle);
                 while (app.pending_frame()) app.complete_frame(true);
-                driver.tap(tab, 1140);
+                driver.tap(tab);
                 assert(app.view() == View::Error && !app.save_busy());
                 driver.present();
                 assert(app.status().find("书签未") == 0 && read(settings_path) == settings_before && read(marks) == marks_before);
@@ -612,13 +614,13 @@ void run_bookmark_checks(const Context& ctx) {
                 assert(app.initialize()); driver.present(); opened(app, book); driver.present();
                 const auto temporary = fs::path(marks.string() + ".tmp");
                 fs::remove_all(temporary); fs::create_directory(temporary);
-                tools(driver); driver.tap(634, 50);
+                tools(driver); driver.tap(Control::BookmarkToggle);
                 while (app.pending_frame()) app.complete_frame(true);
-                driver.tap(68, 1140);
+                driver.tap(Control::Contents);
                 while (app.pending_frame()) app.complete_frame(true);
                 assert(app.view() == View::Contents);
                 if (show_bookmarks) {
-                    driver.tap(215, 486);
+                    driver.tap(Control::ContentsBookmarks);
                     while (app.pending_frame()) app.complete_frame(true);
                 }
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -651,7 +653,7 @@ void run_bookmark_checks(const Context& ctx) {
                 }
                 BookmarkList committed;
                 assert(external.save_bookmarks(book, identity, "epub-native-v1", base, replacement, next, committed) == StoreStatus::Ok);
-                tools(driver); driver.tap(634, 50); driver.present();
+                tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
                 assert(app.status() == "书签文件已在别处修改，已重新读取，请核对当前书签");
                 assert(external.load_bookmarks(book, identity, "epub-native-v1").bookmarks.size() == (adding ? 1u : 0u));
                 driver.close(); driver.present();
@@ -665,13 +667,13 @@ void run_bookmark_checks(const Context& ctx) {
             const auto before = read(marks);
             const auto temporary = fs::path(marks.string() + ".tmp");
             fs::remove_all(temporary); fs::create_directory(temporary);
-            tools(driver); driver.tap(634, 50);
+            tools(driver); driver.tap(Control::BookmarkToggle);
             while (app.pending_frame()) app.complete_frame(true);
             assert(app.show_power_menu()); driver.present();
-            driver.tap(100, 1100); driver.present();
+            driver.tap(Control::PowerCancel); driver.present();
             fs::remove_all(temporary);
             assert(read(marks) == before && app.view() == View::Tools);
-            driver.tap(634, 50); driver.present();
+            driver.tap(Control::BookmarkToggle); driver.present();
             assert(app.status() == "已删除本页书签" || app.status() == "已加书签");
             assert(app.prepare_usb_transfer());
         }
@@ -682,7 +684,7 @@ void run_bookmark_checks(const Context& ctx) {
             assert(app.initialize()); driver.present(); opened(app, book); driver.present();
             for (int i = 0; i < 6; ++i) step(driver, Input::K3);
             bookmark_list(driver);
-            driver.tap(300, 578 + 112);
+            driver.tap(Control::BookmarkBase + 1);
             if (app.pending_frame()) driver.present();
             driver.complete_content();
             assert(app.view() == View::Reading && app.saved_record()->anchor == marked && ribbon(app));
@@ -698,7 +700,7 @@ void run_bookmark_checks(const Context& ctx) {
             bookmark_list(driver);
             driver.tap(300, 578); assert(!app.pending_frame() && app.view() == View::Contents);
             driver.close(); driver.present();
-            tools(driver); driver.tap(634, 50); driver.present();
+            tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
             assert(app.view() == View::Tools && read(marks) == "{damaged");
             driver.close(); driver.present();
             const auto before = read(progress);
@@ -718,7 +720,7 @@ void run_bookmark_checks(const Context& ctx) {
             driver.tap(300, 578); assert(!app.pending_frame() && app.view() == View::Contents);
             driver.close(); driver.present();
             assert(!ribbon(app));
-            tools(driver); driver.tap(634, 50); driver.present();
+            tools(driver); driver.tap(Control::BookmarkToggle); driver.present();
             assert(read(root / (book + ".picopage/bookmarks.ffffffff.1.json")) == foreign);
             const auto list = store.load_bookmarks(book, id, "epub-native-v1");
             assert(list.status == StoreStatus::Ok && list.bookmarks.size() == 1 && list.bookmarks[0].sequence == 1);

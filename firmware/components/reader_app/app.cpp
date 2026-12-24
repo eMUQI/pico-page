@@ -108,21 +108,28 @@ void ReaderApp::Impl::apply_typography() {
 void ReaderApp::Impl::apply_refresh(int id) {
     auto values = edit_snapshot.config.settings;
     values.refresh_preset = id == RefreshClear ? "clear" : id == RefreshFast ? "fast" : "balanced";
-    save_refresh(values);
+    if (!store_refresh(values)) return;
+    draw_refresh();
+    overlay();
 }
-void ReaderApp::Impl::save_refresh(const ReaderSettings &values) {
-    if (!bookmark_io_ready()) return;
+bool ReaderApp::Impl::store_refresh(const ReaderSettings &values) {
+    if (!bookmark_io_ready()) return false;
     std::string detail;
     if (store.apply_settings(edit_snapshot, values, !refresh_from_settings, detail) != StoreStatus::Ok) {
         error(trf("刷新设置未保存。{reason}。", {{"reason", reason(detail)}}));
-        return;
+        return false;
     }
     const auto effective = store.load_settings(book_path).settings;
     settings.refresh_preset = effective.refresh_preset;
     settings.balanced_full_refresh_pages = effective.balanced_full_refresh_pages;
     settings.fast_full_refresh_pages = effective.fast_full_refresh_pages;
     edit_snapshot = store.settings_snapshot(refresh_from_settings ? "" : book_path);
-    draw_refresh();
+    return true;
+}
+void ReaderApp::Impl::save_interval() {
+    if (!store_refresh(draft)) return;
+    draft = edit_snapshot.config.settings;
+    draw_interval();
     overlay();
 }
 
@@ -228,12 +235,26 @@ void ReaderApp::input(const AppInput &event) {
     impl_->input(event);
     if (reading && !impl_->pending) impl_->resume_statistics();
 }
+#ifndef ESP_PLATFORM
+std::optional<RefreshRegion> ReaderApp::control_bounds_for_test(int id) const {
+    for (const auto& hit : impl_->hits)
+        if (hit.id == id) return RefreshRegion{hit.x, hit.y, hit.w, hit.h};
+    return std::nullopt;
+}
+std::optional<RefreshRegion> ReaderApp::key_bounds_for_test(const std::string& label) const {
+    for (const auto& key : impl_->keyboard())
+        if (key.label == label || (label == "\n" && key.kind == Impl::KeyKind::Enter) ||
+            (label == "\b" && key.kind == Impl::KeyKind::Backspace))
+            return RefreshRegion{key.x, key.y, key.w, key.h};
+    return std::nullopt;
+}
+#endif
 bool ReaderApp::can_long_press_at(int x, int y) const {
     if (impl_->image_at(x, y)) return true;
     if (impl_->view == View::Reading && !impl_->image_viewing && y < impl_->reading_touch_bottom() &&
         graphics::text_hit(impl_->page, x, y)) return true;
     return impl_->view == View::Library && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
-        return hit.contains(x, y) && (hit.id == Tools || (hit.id >= EntryBase && hit.id < TocBase &&
+        return hit.contains(x, y) && (hit.id == Tools || (!impl_->organizer.active && hit.id >= EntryBase && hit.id < TocBase &&
                !impl_->library_listing.entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
     });
 }
@@ -717,7 +738,9 @@ PowerRequest ReaderApp::take_power_request() {
 }
 void ReaderApp::power_unavailable(const std::string& message) {
     if (impl_->display.busy()) return;
-    impl_->note(impl_->tr(message.c_str()), 1012);
+    constexpr int notice_top = 1000, notice_height = 80;
+    impl_->canvas.fill_rect(0, notice_top, 684, notice_height, 15);
+    impl_->title_lines(impl_->tr(message.c_str()), Impl::page_left, notice_top + 8, Impl::page_width, 24);
     impl_->overlay();
 }
 bool ReaderApp::prepare_power(PowerRequest request) {
@@ -905,7 +928,6 @@ bool ReaderApp::prepare_sleep() {
             return false;
         }
     }
-    const auto sync_state = show_book ? impl_->sync_badge() : std::string{};
     impl_->cancel_sync();
     network::release(impl_->manual_hold);
     network::release(impl_->wifi_hold);
@@ -913,7 +935,7 @@ bool ReaderApp::prepare_sleep() {
     std::fill(impl_->account.password.begin(), impl_->account.password.end(), '\0');
     impl_->account.password.clear();
     impl_->release_author_fonts();
-    impl_->draw_sleep(sync_state);
+    impl_->draw_sleep();
     if (impl_->view != View::Sleeping) return false;
     save_clock_sync(ClockSave::BeforeHandoff);
     impl_->reset_contents_jump();

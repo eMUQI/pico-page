@@ -344,6 +344,9 @@ public:
      */
     static bool read_cover(const std::string& path, std::vector<std::uint8_t>& bytes, std::string& error,
                            const std::function<bool()>& stop = {}, ContentFailureKind* failure_kind = nullptr);
+    /** Reads the package title and author without hashing the book. title stays empty when the package declares none. */
+    static bool read_labels(const std::string& path, std::string& title, std::string& author, std::string& error,
+                            const std::function<bool()>& stop = {}, ContentFailureKind* failure_kind = nullptr);
 private:
     enum class OpenMode { Book, Cover, Resources };
     bool open_impl(const std::string& path, std::string& error, OpenMode mode,

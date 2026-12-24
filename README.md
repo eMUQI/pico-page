@@ -8,19 +8,19 @@
 
 <p align="center">
   <a href="docs/images/readme-device-gallery.webp">
-    <img src="docs/images/readme-device-gallery.webp" width="880" alt="四台白色 Read Pico，依次展示书库休眠时的默认锁屏、EPUB 全屏正文、字号预览和 KOReader 两端阅读进度">
+    <img src="docs/images/readme-device-gallery.webp" width="880" alt="四台白色 Read Pico，依次展示书库、EPUB 全屏正文、字号预览和 KOReader 两端阅读进度">
   </a>
 </p>
-<p align="center">书库锁屏 · 全屏阅读 · 字号预览 · KOReader 接续<br>机身与桌面阅读器渲染画面合成，接续使用演示数据。</p>
+<p align="center">书库 · 全屏阅读 · 字号预览 · KOReader 接续<br>机身与桌面阅读器渲染画面合成，接续使用演示数据。</p>
 
 > [!NOTE]
 > Pico Page 仅支持 Read Pico，目前正在快速迭代，功能和界面会随版本更新。各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
 
 ## 主要特性
 
-- **离线阅读**：直接打开 EPUB 与 TXT，支持目录、内部链接和插图放大；书籍、字体、设置与阅读记录均以普通文件保存在 TF 卡（格式支持范围见[使用指南](docs/user/runtime.md#格式与兼容范围)）。
+- **离线阅读**：直接打开 EPUB 与 TXT，支持目录、内部链接和插图放大；可在设备上移动、重命名和删除书籍，阅读记录随书保留；书籍、字体、设置与阅读记录均以普通文件保存在 TF 卡（格式支持范围见[使用指南](docs/user/runtime.md#格式与兼容范围)）。
 - **可预览排版**：调整字体、字重、字号、行距、页边距、段距、首行缩进与全屏阅读，先预览再应用，支持单书独立设置；EPUB 默认按原书基础 CSS 排版（试验性），可随时切换为统一排版。
-- **墨水屏刷新与多语言**：提供清晰、均衡、快速三档刷新，可交互页面按 `K2` 立即全刷；支持简体中文、繁體中文和 English 界面。
+- **墨水屏刷新与多语言**：提供清晰、均衡、快速三档刷新，可交互页面按 `K2` 立即全刷；支持简体中文、繁體中文、English 和 Tiếng Việt 界面。
 - **KOReader 接续**：保存本地进度与书签，也可通过 KOSync 与 KOReader 精确接续同一本原始 EPUB 的阅读位置；检查后由用户确认，不按百分比猜测，不自动改页或覆盖远端（见[同步说明](docs/development/sync-runtime.md)）。
 - **多种传书与离线查词**：支持读卡器、USB 文件传输、设备热点与局域网 Wi-Fi 传书；安装 StarDict 词典后可长按正文离线查词（详见[离线词典](docs/user/runtime.md#离线词典)）。
 - **自定义休眠画面**：支持书籍封面、保留正文、简洁屏保和自定义图片，自定义图片支持轮播与透明 PNG 叠加。

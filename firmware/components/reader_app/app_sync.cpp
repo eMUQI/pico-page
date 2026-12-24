@@ -7,40 +7,37 @@ void ReaderApp::Impl::draw_sync_settings() {
     if (!bookmark_io_ready()) return;
     view = View::SyncSettings;
     hits.clear(); canvas.clear();
-    if (account_page == AccountPage::Remove) {
-        header(tr("移除同步账户"), 0);
-        text(tr("移除同步账户？"), 36, 160, 34, 612, 1, true);
-        wrapped(tr("设备会删除 PicoPage/sync.toml。阅读位置仍保存在 TF 卡，服务器上的记录不受影响。"), 36, 244, 612, 28);
-        button(Back, tr("取消"), 24, 1080, 306, 96, true);
-        button(AccountRemoveConfirm, tr("移除"), 354, 1080, 306, 96);
-        return;
-    }
     if (account_page == AccountPage::Verifying) {
         header(tr("KOReader 同步"), 0);
-        text(tr("正在验证账户"), 36, 160, 34, 612, 1, true);
-        text(trf("网络：{network}", {{"network", network_label()}}), 36, 236, 24, 612, 3);
-        button(AccountCancel, tr("取消"), 24, 1000, 636, 96);
-        note(account.had_saved_config ? tr("取消后保留原来的账户。") : tr("取消后不保存账户。"), 1124);
+        int y = headline(tr("正在验证账户"), 140) + 24;
+        y += paragraph(trf("网络：{network}", {{"network", network_label()}}), y) + 16;
+        note(account.had_saved_config ? tr("取消后保留原来的账户。") : tr("取消后不保存账户。"), y);
+        action({AccountCancel, tr("取消")});
         return;
     }
-    header(tr("KOReader 同步"), Back, tr("设置"));
+    header(tr("KOReader 同步"), Back, account_from_sync ? tr("同步") : tr("设置"));
     sync::Config next;
     const bool complete = account_config(next);
-    note(!account.had_saved_config || account.changed ? tr("账户 · 未保存")
-         : account.check == AccountDraft::Check::Rejected ? tr("账户 · 验证未通过")
-         : account.check == AccountDraft::Check::Accepted ? tr("账户 · 已验证") : tr("账户 · 已保存"), 130);
-    value_row(AccountEndpoint, tr("服务地址"), "", server_name(next), 170, 96);
-    value_row(AccountUser, tr("账户"), "", account.username.empty() ? tr("未填写") : account.username, 266, 96);
-    value_row(AccountPassword, tr("密码"), "", !account.password.empty() ? tr("已填写") : !next.userkey.empty() ? tr("已保存") : tr("未填写"), 362, 96);
-    wrapped(tr("验证时需要联网。也可以在电脑上编辑 PicoPage/sync.toml。"), 36, 482, 612, 22, true, 3);
-    const auto verify = account.had_saved_config && !account.changed ? tr("重新验证") : tr("验证并保存账户");
-    if (complete) button(AccountVerify, verify, 24, 580, 636, 96, account.changed || !account.had_saved_config);
-    else disabled_button(verify, 24, 580, 636, 96);
-    if (account.had_saved_config) button(AccountRemove, tr("移除同步账户"), 24, 700, 636, 96);
-    if (has_book() && account.had_saved_config && !account.changed && !txt_name(book_path))
-        value_row(Sync, trf("检查《{title}》的同步", {{"title", document.metadata().title}}), "", "", 828, 96);
-    else if (has_book() && txt_name(book_path)) note(tr("TXT 只保存本机进度，不支持 KOReader 接续。"), 860);
-    wrapped(account_notice, 36, 1040, 612, 24);
+    const bool unchanged = account.had_saved_config && !account.changed;
+    subject(tr("账户"), !unchanged ? tr("未保存") : account.check == AccountDraft::Check::Rejected ? tr("验证未通过")
+            : account.check == AccountDraft::Check::Accepted ? tr("已验证") : tr("已保存"));
+    int y = rows(276, {{AccountEndpoint, tr("服务地址"), "", server_name(next)},
+                       {AccountUser, tr("账户"), "", account.username.empty() ? std::string(tr("未填写")) : account.username},
+                       {AccountPassword, tr("密码"), "", !account.password.empty() ? tr("已填写") : !next.userkey.empty() ? tr("已保存") : tr("未填写")}}) + 48;
+    std::vector<Row> manage;
+    if (has_book() && unchanged && !txt_name(book_path))
+        manage.push_back({Sync, trf("检查《{title}》的同步", {{"title", document.metadata().title}})});
+    if (account.had_saved_config) manage.push_back({AccountRemove, tr("移除同步账户")});
+    if (!manage.empty()) y = rows(y, manage) + 36;
+    if (has_book() && txt_name(book_path)) y = note(tr("TXT 只保存本机进度，不支持 KOReader 接续。"), y) + 12;
+    if (account_notice.empty()) note(tr("验证时需要联网。也可以在电脑上编辑 PicoPage/sync.toml。"), y);
+    else paragraph(account_notice, y, 24);
+    if (account_page == AccountPage::Remove) {
+        sheet(tr("移除同步账户？"), {tr("设备会删除 PicoPage/sync.toml。阅读位置仍保存在 TF 卡，服务器上的记录不受影响。")});
+        actions({Back, tr("取消")}, {AccountRemoveConfirm, tr("移除")}, Emphasis::Left);
+        return;
+    }
+    action({AccountVerify, unchanged ? tr("重新验证") : tr("验证并保存账户"), complete});
 }
 
 void ReaderApp::Impl::verify_account() {
@@ -67,272 +64,196 @@ void ReaderApp::Impl::verify_account() {
     draw_sync_settings(); overlay();
 }
 
-void ReaderApp::Impl::draw_sync_comparison() {
-    if (!panel_background(508, false)) return;
-    canvas.line(0, 508, 683, 508, 1, 3);
-    text(tr("两端位置不同"), 36, 550, 32, 612, 1, true);
-    note(tr("点选要继续的位置。不会自动改动云端。"), 612);
-    const int order = further();
-    outline(36, 674, 297, 250, order < 0 ? 3 : 2); outline(351, 674, 297, 250, order < 0 ? 2 : 3);
-    text(tr("本机"), 56, 694, 24, 258, 3);
-    title_lines(body, chapter_label(), 56, 738, 256, 28, true, 2);
-    text(book_percent(), 56, 806, 24, 256);
-    text(order < 0 ? tr("这台设备 · 更靠后") : tr("这台设备"), 56, 838, 22, 256, 3);
-    canvas.line(36, 872, 332, 872, 12, 2);
-    center(tr("留在这里"), 36, 882, 297, 24);
-    hits.push_back({36, 674, 297, 250, SyncStay});
-    text(tr("云端"), 371, 694, 24, 256, 3);
-    title_lines(body, anchor_label(*remote_anchor), 371, 738, 256, 28, true, 2);
-    text(remote_book_percent(), 371, 806, 24, 256);
-    const auto device = remote_device.empty() ? std::string(tr("其他设备")) : remote_device;
-    text(order > 0 ? device + tr(" · 更靠后") : device, 371, 838, 22, 256, 3);
-    canvas.line(351, 872, 647, 872, 12, 2);
-    center(tr("跳到这里"), 351, 882, 297, 24);
-    hits.push_back({351, 674, 297, 250, SyncJump});
-    if (sync_status.empty()) title_lines(tr("留在这里不会上传，下次检查仍会提示。"), 36, 948, 612, 24, false, 2, 3);
-    else title_lines(sync_status, 36, 948, 612, 24, false, 2);
-    button(SyncUpload, tr("上传本机位置…"), 36, 1052, 612, 88);
-}
-
-void ReaderApp::Impl::sync_information_card(const std::string& label, const std::string& value,
-                                            const std::string& detail, int x, int width,
-                                            graphics::Font& value_font, int value_size, bool wrap_detail) {
-    constexpr int top = 816, height = 136, padding = 20;
-    constexpr int detail_size = 22;
-    const int inner_width = width - 2 * padding;
-    const bool multiline = wrap_detail && text_width(detail, detail_size) > inner_width;
-    outline(x, top, width, height);
-    text(label, x + padding, top_for_middle(ui, 24, top + 26), 24, inner_width, 3);
-    const int value_middle = top + (multiline ? 61 : 68);
-    text(value_font, value, x + padding, top_for_middle(value_font, value_size, value_middle, true),
-         value_size, inner_width, 1, true);
-    if (multiline)
-        title_lines(detail, x + padding, top_for_middle(ui, detail_size, top + 91), inner_width, detail_size, false, 2, 3);
-    else text(detail, x + padding, top_for_middle(ui, detail_size, top + 111), detail_size, inner_width, 3);
-}
-
-void ReaderApp::Impl::sync_hint(const std::string& hint, std::uint8_t gray) {
-    constexpr int width = 612, size = 24, middle = 1092;
-    const int center_top = top_for_middle(ui, size, middle);
-    if (text_width(hint, size) <= width) text(hint, 36, center_top, size, width, gray);
-    else title_lines(hint, 36, center_top - 16, width, size, false, 2, gray);
-}
-
-void ReaderApp::Impl::sync_actions(SyncAction left, SyncAction right) {
-    const auto draw = [&](SyncAction action, int x) {
-        if (action.id)
-            button(action.id, action.label, x, typography_actions_top, panel_card_width, typography_action_height, action.primary);
-        else disabled_button(action.label, x, typography_actions_top, panel_card_width, typography_action_height);
+void ReaderApp::Impl::draw_sync_positions(const SyncPosition& remote) {
+    const auto column = [&](int x, const std::string& name, const std::string& percent, const std::string& place,
+                            const std::string& detail) {
+        label(name, x, 518, 24, column_width, muted);
+        const bool number = !percent.empty() && percent.back() == '%' && percent.front() >= '0' && percent.front() <= '9';
+        if (number) label(percent, x, 552, 44, column_width, 1, true);
+        else label(percent, x, 558, text_width(percent, 32) > column_width ? 24 : 32, column_width);
+        if (!place.empty()) label(body, place, x, 612, 24, column_width);
+        if (!detail.empty()) label(detail, x, 648, 20, column_width, muted);
     };
-    draw(left, panel_card_left);
-    draw(right, panel_card_right);
+    const bool local_further = remote.detail.empty() ? false : further() < 0;
+    column(page_left, tr("本机"), book_percent(), chapter_label(), std::string(tr("这台设备")) + " · " +
+           (local_further ? tr("更靠后") : session.needs_save() ? tr("尚未保存") : tr("已保存")));
+    column(second_column, tr("云端"), remote.position, remote.chapter, remote.detail);
+}
+
+void ReaderApp::Impl::sync_body(const Row& row, const std::string& hint, bool hint_is_result, const ActionButton& left,
+                                const ActionButton& right) {
+    constexpr int row_top = 706;
+    rule(row_top - 2);
+    const int bottom = rows(row_top, {row});
+    if (hint_is_result) paragraph(hint, bottom + 18, 24);
+    else note(hint, bottom + 18);
+    if (left.label.empty()) action(right, panel_action_top);
+    else actions(left, right, Emphasis::None, panel_action_top);
+}
+
+void ReaderApp::Impl::confirm_upload() {
+    const bool replaces = sync_state == SyncState::Different || sync_state == SyncState::Unmapped;
+    const auto local = local_position(), remote = remote_position();
+    if (!panel_background(752, false)) return;
+    view = View::Confirmation;
+    if (!replaces) {
+        sheet(tr("上传本机位置？"), {trf("将向服务器上传 {position}。", {{"position", local}})});
+        actions({Back, tr("取消")}, {SyncConfirm, tr("上传")});
+        return;
+    }
+    constexpr int comparison_height = 156, line_height = 52;
+    int y = sheet(tr("用本机位置替换云端？"), {}, "", comparison_height) + 4;
+    const auto line = [&](const std::string& name, const std::string& position) {
+        label(name, page_left, y, 28, 88, muted);
+        label(body, position, page_left + 96, y, 28, page_width - 96);
+        y += line_height;
+    };
+    line(tr("本机"), local);
+    line(tr("云端"), remote + (remote_device.empty() ? "" : " · " + remote_device));
+    note(tr("将请求用本机位置替换服务器记录。"), y + 8);
+    actions({Back, tr("取消")}, {SyncConfirm, tr("替换")}, Emphasis::Left);
 }
 
 void ReaderApp::Impl::draw_sync() {
     if (!bookmark_io_ready()) return;
-    view = View::Sync;
     if (!has_book()) {
+        view = View::Sync;
         hits.clear(); canvas.clear(); header(tr("同步"), Back, tr("书库"));
-        note(tr("请先打开一本 EPUB。"), 246);
+        headline(tr("请先打开一本 EPUB。"), 140);
         return;
     }
+    if (!open_panel(Sync)) return;
+    view = View::Sync;
     const bool progress = sync_subtab == SyncSubtab::Progress;
     const bool busy = active_network || content_loading || wifi_worker || network_worker_id;
-    if (progress && sync_state == SyncState::Different && remote_anchor && !busy) {
-        draw_sync_comparison();
-        return;
-    }
-
-    constexpr int tabs_top = 612, strip_top = tabs_top - panel_strip;
-    constexpr int choices_top = 728, network_top = 964;
-    constexpr int row_width = panel_card_right + panel_card_width - panel_card_left;
-    if (!panel_background(strip_top)) return;
-    hits.push_back({0, 104, 684, strip_top - 104, Back});
-    tabs(tabs_top, Sync);
-
-    const auto now = std::time(nullptr);
-    const auto tz = clock_time::timezone(settings.timezone_offset_minutes)->label;
-    const auto summary = !progress
-        ? clock_running() ? network::live(wifi_hold) ? tr("设备时钟 · 正在校准") : tr("设备时钟 · 结束中")
-            : clock_time::valid(now) ? trf("设备时钟 · {tz}", {{"tz", tz}}) : tr("设备时钟")
-        : txt_name(book_path) ? tr("TXT · 仅本机保存")
-        : !badge_configured ? tr("阅读进度 · 未设置账户")
-        : sync_state == SyncState::Uploading || sync_state == SyncState::Confirming ? tr("阅读进度 · 正在同步")
-        : content_loading ? tr("阅读进度 · 正在准备")
-        : active_network ? tr("阅读进度 · 正在检查")
-        : sync_state == SyncState::NoRecord || sync_state == SyncState::MissingUpload ? tr("阅读进度 · 云端无记录")
-        : sync_state == SyncState::Same ? tr("阅读进度 · 两端一致")
-        : sync_state == SyncState::Uploaded ? tr("阅读进度 · 已同步")
-        : needs_confirmation(badge_config) ? tr("阅读进度 · 同步未完成")
-        : tr("阅读进度 · 未检查");
-    text(summary, 36, top_for_middle(ui, 24, strip_top + panel_strip / 2), 24, 470, 3);
-
-    panel_choice_card(busy ? 0 : SyncSubProgress, tr("阅读进度"), panel_card_left,
-                      choices_top, progress, progress);
-    panel_choice_card(busy ? 0 : SyncSubClock, tr("校准时间"), panel_card_right,
-                      choices_top, !progress, !progress);
+    tab_strip({{busy ? 0 : SyncSubProgress, tr("阅读进度"), progress}, {busy ? 0 : SyncSubClock, tr("校准时间"), !progress}});
 
     const bool enabled = wifi_enabled();
     std::string network_problem;
     const auto targets = wifi_targets(network_problem);
     const bool saved_network = !targets.networks.empty();
     const auto name = network_label(saved_network && !targets.automatic ? targets.networks.front().ssid : "");
-    const auto network_value = !enabled ? tr("Wi-Fi 已关闭") : saved_network ? name : tr("未保存网络");
-    const int network_action = busy ? 0 : enabled && saved_network ? WifiModeOpen : WifiSettings;
-    panel_navigation_card(network_action, tr("网络"), network_value, panel_card_left, network_top, row_width);
-
-    if (progress) draw_sync_progress(enabled, saved_network, network_problem);
-    else draw_sync_clock(now, enabled, saved_network, network_problem, name);
+    const Row network{busy ? 0 : enabled && saved_network ? WifiModeOpen : WifiSettings, tr("网络"), "",
+                      !enabled ? tr("Wi-Fi 已关闭") : saved_network ? name : tr("未保存网络")};
+    if (progress) draw_sync_progress(network, enabled, saved_network, network_problem);
+    else draw_sync_clock(network, std::time(nullptr), enabled, saved_network, network_problem, name);
 }
 
-void ReaderApp::Impl::draw_sync_clock(std::time_t now, bool enabled, bool saved_network, const std::string& network_problem,
-                                      const std::string& network_name) {
+void ReaderApp::Impl::draw_sync_clock(const Row& network, std::time_t now, bool enabled, bool saved_network,
+                                      const std::string& network_problem, const std::string& network_name) {
     const bool clock_valid = clock_time::valid(now);
     const auto& timezone = *clock_time::timezone(settings.timezone_offset_minutes);
-    const auto current = clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准");
-    auto detail = std::string(timezone.label);
-    if (clock_valid) detail += " · " + clock_panel::local_date(now, timezone.offset_minutes);
+    label(tr("当前时间"), page_left, 518, 24, page_width, muted);
+    label(clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准"), page_left, 552, 44, page_width, 1, true);
+    auto detail = clock_valid ? clock_panel::local_date(now, timezone.offset_minutes) + " · " + std::string(timezone.label)
+                              : std::string(timezone.label);
     const auto last = clock_panel::last_calibration(now, last_clock_sync_at, saved_network, settings.language, timezone);
-    sync_information_card(tr("当前时间"), current, detail, panel_card_left, panel_card_width, ui, clock_valid ? 34 : 28, true);
-    sync_information_card(tr("上次校准"), last.value, last.detail, panel_card_right, panel_card_width, ui, 28, true);
+    const auto calibration = std::string(tr("上次校准")) + " " + last.value + " · " + last.detail;
+    label(detail, page_left, 612, 24, page_width, muted);
+    label(calibration, page_left, 650, 24, page_width, muted);
 
-    const SyncAction settings_action{WifiSettings, tr("Wi-Fi 设置")};
-    const SyncAction settings_disabled{0, settings_action.label};
+    const ActionButton settings_action{WifiSettings, tr("Wi-Fi 设置")}, settings_disabled{0, settings_action.label, false};
+    const auto hint = [&](const std::string& usual) { return clock_notice.empty() ? usual : clock_notice; };
     if (clock_running()) {
-        if (network::live(wifi_hold)) {
-            sync_hint(trf("正在经「{network}」获取网络时间…", {{"network", network_name}}), 1);
-            sync_actions(settings_disabled, {WifiClockCancel, tr("取消校准")});
-        } else {
-            sync_hint(tr("正在结束校准，等待网络释放…"), 1);
-            sync_actions(settings_disabled, {0, tr("结束中")});
-        }
+        if (network::live(wifi_hold))
+            sync_body(network, trf("正在经「{network}」获取网络时间…", {{"network", network_name}}), true, {}, {WifiClockCancel, tr("取消校准")});
+        else sync_body(network, tr("正在结束校准，等待网络释放…"), true, {}, {0, tr("结束中"), false});
     } else if (wifi_worker || active_network || network_worker_id || content_loading) {
-        sync_hint(tr("请先结束当前任务。"), 1);
-        sync_actions(settings_disabled, {0, tr("立即校准")});
+        sync_body(network, tr("请先结束当前任务。"), true, settings_disabled, {0, tr("立即校准"), false});
     } else if (!saved_network) {
-        sync_hint(clock_notice.empty() ? network_problem : clock_notice, 1);
-        sync_actions({WifiSettings, settings_action.label, true}, {0, tr("暂无可用网络")});
+        sync_body(network, hint(network_problem), !clock_notice.empty(), {}, settings_action);
     } else if (!enabled) {
-        sync_hint(clock_notice.empty() ? tr("Wi-Fi 已关闭。可打开无线并校准。") : clock_notice, 1);
-        sync_actions(settings_action, {SyncClockEnable, tr("打开 Wi-Fi 并校准"), true});
+        sync_body(network, hint(tr("Wi-Fi 已关闭。可打开无线并校准。")), !clock_notice.empty(), settings_action,
+                  {SyncClockEnable, tr("打开 Wi-Fi 并校准")});
     } else {
-        sync_hint(clock_notice.empty() ? tr("离线时钟会逐渐偏移，临时联网校准后自动断开。") : clock_notice,
-                  clock_notice.empty() ? 3 : 1);
-        sync_actions(settings_action, {WifiClock, clock_feedback == ClockFeedback::Failed ? tr("重试") : tr("立即校准"), true});
+        sync_body(network, hint(tr("离线时钟会逐渐偏移，临时联网校准后自动断开。")), !clock_notice.empty(), settings_action,
+                  {WifiClock, clock_feedback == ClockFeedback::Failed ? tr("重试") : tr("立即校准")});
     }
 }
 
-void ReaderApp::Impl::draw_sync_progress(bool enabled, bool saved_network, const std::string& network_problem) {
-    const auto status = [&](const std::string& fallback) {
-        sync_hint(sync_status.empty() ? fallback : sync_status, sync_status.empty() ? 3 : 1);
+void ReaderApp::Impl::draw_sync_progress(const Row& network, bool enabled, bool saved_network, const std::string& network_problem) {
+    const auto finish = [&](const SyncPosition& remote, const std::string& usual, const ActionButton& left,
+                            const ActionButton& right, const Row* row = nullptr) {
+        draw_sync_positions(remote);
+        sync_body(row ? *row : network, sync_status.empty() ? usual : sync_status, !sync_status.empty(), left, right);
     };
-    const SyncAction account_action{SyncAccount, tr("同步账户")};
-    const SyncAction wifi_settings{WifiSettings, tr("Wi-Fi 设置")};
-    const auto saved = session.needs_save() ? tr("尚未保存") : tr("已保存");
-    if (txt_name(book_path) || !badge_configured) {
-        const bool txt = txt_name(book_path);
-        constexpr int width = panel_card_right + panel_card_width - panel_card_left;
-        sync_information_card(tr("本机") + std::string(" · ") + saved, local_position(),
-                              txt ? tr("TXT 仅保存本机阅读位置，不支持 KOReader 同步。")
-                                  : tr("尚未设置 KOReader 同步账户，设置后可跨设备接续。"),
-                              panel_card_left, width, body);
-        if (wifi_worker || network_worker_id) {
-            status(tr("请先结束当前任务。"));
-            sync_actions({0, txt ? tr("校准时间") : tr("完成")},
-                         {0, txt ? tr("完成") : tr("设置同步账户")});
-        } else if (txt) sync_actions({SyncSubClock, tr("校准时间")}, {Back, tr("完成")});
-        else sync_actions({Back, tr("完成")}, {SyncAccount, tr("设置同步账户"), true});
+    const ActionButton account_action{SyncAccount, tr("同步账户")}, wifi_action{WifiSettings, tr("Wi-Fi 设置")};
+    const ActionButton upload_action{SyncUpload, tr("上传本机位置…")}, continue_action{Back, tr("继续阅读")};
+    const SyncPosition unchecked{tr("未检查"), "", ""};
+    const bool worker_busy = wifi_worker || network_worker_id;
+    if (txt_name(book_path)) {
+        finish({tr("不支持"), "", ""}, tr("TXT 仅保存本机阅读位置，不支持 KOReader 同步。"), {}, {Back, tr("完成"), !worker_busy});
         return;
     }
-
-    sync_information_card(tr("本机"), local_position(), tr("这台设备") + std::string(" · ") + saved,
-                          panel_card_left, panel_card_width, body);
-    const auto remote = [&](const std::string& value, const std::string& detail, bool position = false) {
-        sync_information_card(tr("云端"), value, detail, panel_card_right, panel_card_width, position ? body : ui);
-    };
+    if (!badge_configured) {
+        finish({tr("未设置"), "", ""}, worker_busy ? tr("请先结束当前任务。") : tr("尚未设置 KOReader 同步账户，设置后可跨设备接续。"),
+               {}, {SyncAccount, tr("设置同步账户"), !worker_busy});
+        return;
+    }
     if (active_network || content_loading) {
         const bool syncing = sync_state == SyncState::Uploading || sync_state == SyncState::Confirming;
-        remote(syncing ? tr("正在同步…") : content_loading ? tr("准备中…") : tr("检查中…"), "");
-        sync_hint(syncing ? tr("已发出的上传在取消后仍可能生效。") : tr("取消后保留本机位置。"), 1);
-        sync_actions({0, account_action.label}, {SyncCancel, tr("取消同步")});
+        draw_sync_positions({syncing ? tr("正在同步…") : content_loading ? tr("准备中…") : tr("检查中…"), "", ""});
+        sync_body(network, syncing ? tr("已发出的上传在取消后仍可能生效。") : tr("取消后保留本机位置。"), false,
+                  {}, {SyncCancel, tr("取消同步")});
         if (content_loading) loading_cancel = hits.back();
         return;
     }
-    if (wifi_worker || network_worker_id) {
-        remote(tr("未检查"), "");
-        status(tr("请先结束当前任务。"));
-        sync_actions({0, account_action.label}, {0, tr("检查云端进度")});
+    if (worker_busy) {
+        finish(unchecked, tr("请先结束当前任务。"), {0, account_action.label, false}, {0, tr("检查云端进度"), false});
         return;
     }
-    if (!saved_network) {
-        remote(tr("未检查"), "");
-        status(network_problem);
-        sync_actions({WifiSettings, wifi_settings.label, true}, {0, tr("暂无可用网络")});
+    if (sync_state == SyncState::Different && remote_anchor) {
+        const Row upload_row{SyncUpload, tr("上传本机位置…")};
+        auto detail = remote_device.empty() ? std::string(tr("其他设备")) : remote_device;
+        if (further() > 0) detail += tr(" · 更靠后");
+        finish({remote_book_percent(), anchor_label(*remote_anchor), detail}, tr("点选要继续的位置。留在这里不会上传，下次检查仍会提示。"),
+               {SyncStay, tr("留在这里")}, {SyncJump, tr("跳到这里")}, &upload_row);
         return;
     }
+    if (!saved_network) { finish(unchecked, network_problem, {}, wifi_action); return; }
     if (!enabled) {
-        remote(tr("未检查"), "");
-        status(tr("Wi-Fi 已关闭。可打开无线并检查云端进度。"));
-        sync_actions(account_action, {SyncEnable, tr("打开 Wi-Fi 并检查"), true});
+        finish(unchecked, tr("Wi-Fi 已关闭。可打开无线并检查云端进度。"), account_action, {SyncEnable, tr("打开 Wi-Fi 并检查")});
         return;
     }
+    const SyncPosition matching{book_percent(), chapter_label(), tr("与本机相同")};
+    const SyncPosition missing{tr("无记录"), "", tr("没有阅读位置")};
     const bool retry = sync_state == SyncState::Unchecked && needs_confirmation(badge_config);
     switch (retry ? SyncState::Uncertain : sync_state) {
     case SyncState::NoRecord:
-        remote(tr("无记录"), tr("没有阅读位置"));
-        status(tr("云端无记录。可上传本机位置供其他设备接续。"));
-        sync_actions({SyncUpload, tr("上传本机位置…"), true}, {SyncCheck, tr("再次检查")});
+        finish(missing, tr("云端无记录。可上传本机位置供其他设备接续。"), {SyncCheck, tr("再次检查")}, upload_action);
         break;
     case SyncState::MissingUpload:
-        remote(tr("无记录"), tr("没有阅读位置"));
-        status(tr("云端尚无这本书的阅读进度，本机位置未改变。"));
-        sync_actions({SyncUpload, tr("上传本机位置…")}, {Back, tr("继续阅读"), true});
+        finish(missing, tr("云端尚无这本书的阅读进度，本机位置未改变。"), upload_action, continue_action);
         break;
     case SyncState::Same:
-        remote(local_position(), tr("与本机相同"), true);
-        status(tr("两端位置一致，不需要操作。"));
-        sync_actions(account_action, {SyncCheck, tr("再次检查")});
+        finish(matching, tr("两端位置一致，不需要操作。"), account_action, {SyncCheck, tr("再次检查")});
         break;
     case SyncState::Unmapped:
-        remote(remote_position(), remote_device, remote_anchor.has_value());
-        status(tr("找不到云端位置对应的段落，未跳转。两端的书可能是不同版本。"));
-        sync_actions({SyncUpload, tr("上传本机位置…")}, {Back, tr("继续阅读"), true});
+        finish({remote_anchor ? remote_book_percent() : remote_fraction >= 0 ? percent_text(remote_fraction) : std::string(tr("位置未知")),
+                remote_anchor ? anchor_label(*remote_anchor) : std::string(), remote_device},
+               tr("找不到云端位置对应的段落，未跳转。两端的书可能是不同版本。"), upload_action, continue_action);
         break;
     case SyncState::Uploaded:
-        remote(local_position(), tr("与本机相同"), true);
-        status(tr("已同步"));
-        sync_actions(account_action, {Back, tr("继续阅读"), true});
+        finish(matching, tr("已同步"), account_action, continue_action);
         break;
     case SyncState::Uncertain:
-        remote(tr("同步未完成"), "");
-        status(tr("暂时无法确认同步结果，请稍后重试。"));
-        sync_actions(account_action, {SyncCheck, tr("重试"), true});
+        finish({tr("同步未完成"), "", ""}, tr("暂时无法确认同步结果，请稍后重试。"), account_action, {SyncCheck, tr("重试")});
         break;
     case SyncState::Unauthorized:
-        remote(tr("未检查"), "");
-        status(tr("账户或密码不正确，服务器拒绝了请求。"));
-        sync_actions({Back, tr("完成")}, {SyncAccount, tr("同步账户设置"), true});
+        finish(unchecked, tr("账户或密码不正确，服务器拒绝了请求。"), {Back, tr("完成")}, {SyncAccount, tr("同步账户设置")});
         break;
     case SyncState::Failed:
-        remote(tr("未检查"), "");
-        status(tr("没有取得云端位置。"));
-        sync_actions(account_action, {SyncCheck, tr("重试"), true});
+        finish(unchecked, tr("没有取得云端位置。"), account_action, {SyncCheck, tr("重试")});
         break;
     case SyncState::LinkFailed:
-        remote(tr("未检查"), "");
-        status(tr("没有连上 Wi-Fi。"));
-        sync_actions(sync_link_pinned ? SyncAction{SyncOnceAuto, tr("本次改用自动")} : wifi_settings,
-                     {SyncCheck, tr("重试"), true});
+        finish(unchecked, tr("没有连上 Wi-Fi。"), sync_link_pinned ? ActionButton{SyncOnceAuto, tr("本次改用自动")} : wifi_action,
+               {SyncCheck, tr("重试")});
         break;
     case SyncState::ConfigChanged:
-        remote(tr("未检查"), "");
-        status(tr("同步账户已更改，请重新检查。"));
-        sync_actions(account_action, {SyncCheck, tr("检查云端进度"), true});
+        finish(unchecked, tr("同步账户已更改，请重新检查。"), account_action, {SyncCheck, tr("检查云端进度")});
         break;
     default:
-        remote(tr("未检查"), "");
-        status(tr("先读取云端位置，再决定是否上传。"));
-        sync_actions(account_action, {SyncCheck, tr("检查云端进度"), true});
+        finish(unchecked, tr("先读取云端位置，再决定是否上传。"), account_action, {SyncCheck, tr("检查云端进度")});
     }
 }
 
