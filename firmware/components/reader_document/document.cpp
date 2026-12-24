@@ -289,7 +289,8 @@ public:
                 ++offset_; previous_ = scalar; return;
             }
             if (line_.empty()) { line_part_ = part_; line_offset_ = offset_; line_byte_offset_ = byte_start; }
-            if (line_.size() < 80) line_.push_back(scalar);
+            if (line_.empty() && !starts_heading(scalar)) long_line_ = true;
+            else if (line_.size() < 80) line_.push_back(scalar);
             else { line_.clear(); long_line_ = true; }
         }
         ++offset_; previous_ = scalar;
@@ -319,6 +320,9 @@ public:
         }
         retained_ += bytes;
         headings.push_back({std::move(label), line_part_, line_offset_, line_byte_offset_});
+    }
+    static bool starts_heading(char32_t scalar) {
+        return std::u32string_view(U"第序楔前引后尾终附cpbvCPBV").find(scalar) != std::u32string_view::npos;
     }
     static bool heading(std::u32string_view line) {
         if (line[0] == U'第') {
@@ -505,6 +509,28 @@ private:
     EVP_MD_CTX* context_;
 #endif
     bool ok_ = false;
+};
+
+class ScanBuffer {
+public:
+    ScanBuffer() {
+#ifdef ESP_PLATFORM
+        constexpr auto internal = MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+        constexpr std::size_t reserved_internal_bytes = 32 * 1024;
+        if (heap_caps_get_free_size(internal) < cluster_bytes + reserved_internal_bytes) return;
+        cluster_.reset(static_cast<unsigned char*>(heap_caps_malloc(cluster_bytes, internal)));
+#else
+        cluster_.reset(static_cast<unsigned char*>(std::malloc(cluster_bytes)));
+#endif
+    }
+    unsigned char* data() { return cluster_ ? cluster_.get() : small_.data(); }
+    std::size_t size() const { return cluster_ ? cluster_bytes : small_.size(); }
+    unsigned char operator[](std::size_t index) const { return cluster_ ? cluster_.get()[index] : small_[index]; }
+private:
+    static constexpr std::size_t cluster_bytes = 32 * 1024;
+    struct Free { void operator()(unsigned char* bytes) const { std::free(bytes); } };
+    std::unique_ptr<unsigned char, Free> cluster_;
+    std::array<unsigned char, 8 * 1024> small_{};
 };
 
 struct Xml {
@@ -2154,9 +2180,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
         } else {
             identity_scans.fetch_add(1, std::memory_order_relaxed);
             constexpr std::size_t md5_sample_bytes = 1024;
-            constexpr std::size_t scan_buffer_bytes = 8 * 1024;
-            static_assert(scan_buffer_bytes % md5_sample_bytes == 0);
-            std::array<unsigned char, scan_buffer_bytes> buffer{};
+            ScanBuffer buffer;
 #ifdef ESP_PLATFORM
             auto yielded_at = xTaskGetTickCount();
 #endif
@@ -2241,8 +2265,16 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
                     utf16 = true; utf16_decoder.big_endian = buffer[0] == 0xfe;
                     parsed->metadata.txt_encoding = utf16_decoder.big_endian ? TxtEncoding::Utf16Be : TxtEncoding::Utf16Le;
                 }
+                const unsigned char* const bytes = buffer.data();
                 for (std::size_t i = 0; i < count; ++i) {
-                    const auto byte = buffer[i];
+                    const auto byte = bytes[i];
+                    if (byte >= 0xe1 && byte <= 0xec && utf8_valid && !gb_valid && !utf16 && !remaining && i + 2 < count &&
+                        (bytes[i + 1] & 0xc0) == 0x80 && (bytes[i + 2] & 0xc0) == 0x80) {
+                        unicode_toc.feed(char32_t(byte & 15) << 12 | char32_t(bytes[i + 1] & 63) << 6 | (bytes[i + 2] & 63), position + i);
+                        utf8_has_text = true;
+                        i += 2;
+                        continue;
+                    }
                     if (utf16) {
                         if (position + i < 2) continue;
                         char32_t scalar = 0;
@@ -2454,7 +2486,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
     } else if (mode == OpenMode::Book) {
         identity_scans.fetch_add(1, std::memory_order_relaxed);
         const StageTimer timer{"identity_read_hash", 0};
-        Hash sha(false), md5(true); std::array<unsigned char, 8192> buffer{};
+        Hash sha(false), md5(true); ScanBuffer buffer;
         if (std::fseek(next->file, 0, SEEK_SET) != 0) return fail(error, "Cannot hash EPUB");
         for (;;) {
             if (stop && stop()) return fail(error, "EPUB open cancelled", ContentFailureKind::Cancelled);
