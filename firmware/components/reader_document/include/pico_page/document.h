@@ -143,6 +143,9 @@ struct Chapter {
 std::uint64_t identity_hash_count();
 std::uint64_t epub_open_count();
 
+/** Title and author from a TXT file name such as 《书名》作者：某某.txt. Other names give the whole stem and no author. */
+void read_txt_labels(std::string_view path, std::string& title, std::string& author);
+
 /** SHA-256 of a file, read in 8 KiB chunks. Empty on read failure or cancellation. */
 std::string sha256_file(const std::string& path, const std::function<bool()>& stop = {});
 

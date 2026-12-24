@@ -206,6 +206,7 @@ ContentJob::CoverSource& ReaderApp::Impl::request_library_item(const std::string
 
 void ReaderApp::Impl::describe(Entry &entry) {
     if (entry.described) return;
+    if (!entry.directory && txt_name(entry.path)) read_txt_labels(entry.path, entry.title, entry.author);
     if (async_content) {
         const auto known = std::find_if(covers.begin(), covers.end(), [&](const auto& cover) { return cover.path == entry.path; });
         if (entry.title.empty() && known != covers.end()) {

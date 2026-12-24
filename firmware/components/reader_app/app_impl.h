@@ -1633,7 +1633,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     static std::string book_file_title(const std::string& path) {
         const auto name = basename(path);
-        return name.substr(0, name.size() - (txt_name(name) ? 4 : 5));
+        if (!txt_name(name)) return name.substr(0, name.size() - 5);
+        std::string title, author;
+        read_txt_labels(name, title, author);
+        return title;
     }
     struct PendingPosition {
         std::string name, bytes, book_id;

@@ -202,7 +202,7 @@ void ReaderApp::Impl::open_name_entry(bool folder_name) {
             const auto title = organizer.from_details ? detail_metadata.title : entry ? entry->title : "";
             const auto author = organizer.from_details ? detail_metadata.author : entry ? entry->author : "";
             if (!title.empty() && title != basename(path)) {
-                add(title);
+                if (title != current) add(title);
                 if (!author.empty()) { add(title + " - " + author); add(author + " - " + title); }
             }
         }

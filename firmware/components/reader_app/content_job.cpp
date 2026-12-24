@@ -1423,7 +1423,8 @@ void read_library_labels(const FileStore& store, const std::string& root, const 
 void read_book_names(const FileStore& store, const std::string& root, const std::string& path,
                      LibraryItemDetails& item, const std::function<bool()>& stop) {
     struct stat info{};
-    if (txt_name(path) || !safe_existing(root, path, &info) || !S_ISREG(info.st_mode)) return;
+    if (txt_name(path)) { read_txt_labels(path, item.title, item.author); return; }
+    if (!safe_existing(root, path, &info) || !S_ISREG(info.st_mode)) return;
     constexpr std::size_t name_limit = 240;
     const auto name = "labels/" + FileStore::position_cache_name(path).substr(std::strlen("positions/"));
     const auto header = "PPLABEL1\n" + path + "\n" + std::to_string(info.st_size) + " " +

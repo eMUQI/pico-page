@@ -2133,9 +2133,7 @@ bool EpubDocument::open_impl(const std::string& path, std::string& error, OpenMo
             return fail(error, "TXT 文件为空或超过 64 MiB");
         next->txt = parsed->txt = true;
         next->txt_bytes = static_cast<std::uint32_t>(length);
-        const auto slash = path.rfind('/');
-        parsed->metadata.title = path.substr(slash == std::string::npos ? 0 : slash + 1);
-        parsed->metadata.title.resize(parsed->metadata.title.size() - 4);
+        read_txt_labels(path, parsed->metadata.title, parsed->metadata.author);
         if (identity) {
             parsed->metadata.book_id = identity->book_id;
             parsed->metadata.partial_md5 = identity->partial_md5;
@@ -2794,6 +2792,44 @@ bool FileDigest::step(std::size_t budget_bytes, const std::function<bool()>& sto
     }
     return false;
 }
+void read_txt_labels(std::string_view path, std::string& title, std::string& author) {
+    constexpr std::string_view title_open = "《", title_close = "》", ideographic_space = "　";
+    const auto trim = [&](std::string_view value) {
+        for (bool changed = true; changed;) {
+            const auto size = value.size();
+            while (!value.empty() && value.front() == ' ') value.remove_prefix(1);
+            while (!value.empty() && value.back() == ' ') value.remove_suffix(1);
+            if (value.substr(0, ideographic_space.size()) == ideographic_space) value.remove_prefix(ideographic_space.size());
+            if (value.size() >= ideographic_space.size() &&
+                value.substr(value.size() - ideographic_space.size()) == ideographic_space) value.remove_suffix(ideographic_space.size());
+            changed = value.size() != size;
+        }
+        return value;
+    };
+    const auto slash = path.rfind('/');
+    auto stem = path.substr(slash == std::string_view::npos ? 0 : slash + 1);
+    if (txt_path(stem)) stem.remove_suffix(4);
+    auto name = stem;
+    std::string_view writer;
+    for (const std::string_view mark : {"作者：", "作者:"}) {
+        const auto found = stem.find(mark);
+        if (found == std::string_view::npos) continue;
+        writer = stem.substr(found + mark.size());
+        for (const std::string_view note : {"（", "(", "【", "["}) writer = writer.substr(0, writer.find(note));
+        writer = trim(writer);
+        if (!writer.empty()) name = trim(stem.substr(0, found));
+        break;
+    }
+    if (name.substr(0, title_open.size()) == title_open) {
+        const auto close = name.find(title_close);
+        const bool only_title = close != std::string_view::npos && close + title_close.size() == name.size();
+        if (only_title || (close != std::string_view::npos && !writer.empty()))
+            name = trim(name.substr(title_open.size(), close - title_open.size()));
+    }
+    title = name.empty() ? stem : name;
+    author = name.empty() ? std::string_view() : writer;
+}
+
 std::string sha256_file(const std::string& path, const std::function<bool()>& stop) {
     FileDigest scan(path);
     return scan.step(std::numeric_limits<std::size_t>::max(), stop) ? scan.digest() : std::string();
