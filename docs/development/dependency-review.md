@@ -10,6 +10,7 @@
 |---|---|---|---|---|
 | Read Pico BSP、PMU 与驱动 | [MindReset/read_pico_firmware](https://github.com/MindReset/read_pico_firmware) `5f3406deec33304de8801046db583dec7c49e55b` | 八个组件 Apache-2.0；epdiy LGPL-3.0-or-later | 补丁只应用到构建副本，见 [BSP 审查](bsp-review.md) | 下载到忽略目录 `.local/`，编译引用九个组件 |
 | epdiy 与 E0470 波形 | 同 BSP commit | LGPL-3.0-or-later／Apache-2.0 | 欠载诊断、清屏检查、逐行相位和页脚保持补丁，见下文「改编代码」 | 显示驱动 |
+| Read Pico 外壳模型 | [MindReset/dot_open_platform](https://github.com/MindReset/dot_open_platform) `c86603987ba1632b5e2b89fc4704fbf1b007def4` 的 `devices/read_0/enclosure/step/read_0-enclosure.step` | CERN-OHL-P-2.0，须注明来源 [MindReset](https://dot.mindreset.tech) | 只取外形尺寸和按键、卡槽位置重新绘制，不含模型文件 | 内置书库插画 `reader_app/assets/default_sleep_cover.svg` |
 | Expat、miniz | CrossPoint 第三方目录 `50823ffa125b437b4c9fe5882f326458780198da` | MIT；siphash CC0 | Expat 配置与 entropy 守卫移植；miniz 使用 `pico_tinfl_decompress` 名称，避免调用布局不同的 ROM 版本 | `reader_document`、`reader_dictionary`；[来源与逐文件摘要](../../firmware/components/reader_document/third_party/README.md) |
 | tomlc17 | [cktan/tomlc17](https://github.com/cktan/tomlc17) `8a4564e0b257b010c24c973d4353e0c1ebf33f80` | MIT | Xtensa `PRIx32` 格式修正；内存页大小改用 `offsetof` | `reader_store` 配置解析；[来源](../../firmware/components/reader_store/third_party/README.md) |
 | cJSON | [DaveGamble/cJSON](https://github.com/DaveGamble/cJSON) v1.7.19 `c859b25da02955fef659d658b8f324b5cde87be3` | MIT | 无 | `reader_store` 进度 JSON |

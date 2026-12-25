@@ -13,7 +13,7 @@ bool shows_filled_sleep_cover(const ReaderApp& app) {
 }
 
 bool shows_library_illustration(const ReaderApp& app) {
-    return app.canvas().pixel(238, 365) == 2 && app.canvas().pixel(300, 700) == 15 && app.canvas().pixel(50, 100) == 15;
+    return app.canvas().pixel(276, 334) == 1 && app.canvas().pixel(260, 483) == 1 && app.canvas().pixel(300, 700) == 15;
 }
 
 void run_sleep_worker_checks(const Context& ctx) {
