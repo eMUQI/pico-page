@@ -360,6 +360,15 @@ std::string archive_prefix(const std::string& book_id) {
     return prefix.empty() ? "unknown" : prefix;
 }
 
+std::string archive_target(const std::string& root, const std::string& stem, const std::string& book_id) {
+    for (unsigned n = 1; n <= 999; ++n) {
+        const auto candidate = stem + archive_prefix(book_id) + "." + std::to_string(n) + ".json";
+        if (store_internal::safe_path(root, candidate) == StoreStatus::Missing &&
+            store_internal::safe_path(root, candidate + ".bak") == StoreStatus::Missing) return candidate;
+    }
+    return {};
+}
+
 bool rename_to_new(const std::string& root, const std::string& from, const std::string& to) {
     if (store_internal::safe_path(root, to) != StoreStatus::Missing) return false;
     const auto source = root + "/" + from, destination = root + "/" + to;
@@ -1005,6 +1014,23 @@ ProgressResult FileStore::load_progress(const std::string& book_path, const std:
     return main;
 }
 
+StoreStatus FileStore::archive_foreign_progress(const std::string& book_path, const std::string& book_id,
+                                                const std::string& content_revision) const {
+    const auto safe = store_internal::safe_path(root_, book_path);
+    if (safe != StoreStatus::Ok) return safe;
+    const auto directory = book_path + ".picopage", path = directory + "/progress.json";
+    std::string target;
+    for (const std::string suffix : {"", ".bak"}) {
+        if (read_progress(root_, path + suffix, book_id, content_revision).status != StoreStatus::IdentityMismatch) continue;
+        std::string bytes;
+        if (store_internal::read_file(root_, path + suffix, progress_limit, bytes) != StoreStatus::Ok) return StoreStatus::IoError;
+        const auto foreign = decode(bytes, std::nullopt);
+        if (target.empty()) target = archive_target(root_, directory + "/progress.", foreign.record ? foreign.record->book_id : "");
+        if (target.empty() || !rename_to_new(root_, path + suffix, target + suffix)) return StoreStatus::IoError;
+    }
+    return StoreStatus::Ok;
+}
+
 ProgressResult FileStore::save_progress(const std::string& book_path, const ReadingRecord& record,
                                         ProgressSavePolicy policy) const {
     if (!valid_record(record)) return {StoreStatus::Invalid, {}, false, "invalid reading record"};
@@ -1128,13 +1154,7 @@ StoreStatus FileStore::save_bookmarks(const std::string& book_path, const std::s
     auto remaining_backup = loaded.backup_source;
     if (loaded.status == StoreStatus::IdentityMismatch) {
         const bool archive_main = foreign(expected);
-        const auto stem = directory + "/bookmarks." + archive_prefix(loaded.foreign_book_id) + ".";
-        std::string target;
-        for (unsigned n = 1; n <= 999 && target.empty(); ++n) {
-            const auto candidate = stem + std::to_string(n) + ".json";
-            if (store_internal::safe_path(root_, candidate) == StoreStatus::Missing &&
-                store_internal::safe_path(root_, candidate + ".bak") == StoreStatus::Missing) target = candidate;
-        }
+        const auto target = archive_target(root_, directory + "/bookmarks.", loaded.foreign_book_id);
         if (target.empty()) return StoreStatus::IoError;
         if (archive_main) {
             if (!rename_to_new(root_, path, target)) return StoreStatus::IoError;

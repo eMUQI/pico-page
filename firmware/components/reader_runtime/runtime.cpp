@@ -168,7 +168,10 @@ bool ensure_station(const pico_page::WifiTargets& targets, const std::atomic_boo
     failure = LinkFailure::Other;
     error = "操作已取消。";
     if (cancelled.load()) return false;
-    if (!replace && platform::station_connected()) { failure = LinkFailure::None; error.clear(); return true; }
+    const bool acceptable = targets.automatic || targets.networks.empty() ||
+        std::any_of(targets.networks.begin(), targets.networks.end(),
+                    [](const auto& target) { return target.ssid == station_target.ssid; });
+    if (!replace && acceptable && platform::station_connected()) { failure = LinkFailure::None; error.clear(); return true; }
     auto order = targets.networks;
     radio_active.store(true);
     if (targets.automatic) {

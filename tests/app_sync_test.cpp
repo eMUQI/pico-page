@@ -585,7 +585,24 @@ void run_font_and_image_checks(const Context& ctx) {
 
 }
 
+static void mapped_chapter_test(const fs::path& book) {
+    EpubDocument document;
+    Chapter chapter;
+    Anchor anchor;
+    std::string error;
+    ContentJob::Request request;
+    assert(document.open(book.string(), error) && document.toc().size() == 3 && document.toc()[1].fragment == "late");
+    assert(document.load_chapter(0, chapter, error, ChapterLoad::Mapping, 2) && chapter.anchor_at(chapter.text.size() - 2, anchor));
+    assert(sync::to_xpointer(document, chapter, anchor, 20260812, request.xpointer, error));
+    request.kind = ContentJob::Kind::MapDownload; request.path = book.string();
+    request.identity = document.metadata(); request.dom_version = 20260812;
+    ContentJob job(std::move(request));
+    assert(job.start()); job.wait();
+    assert(job.result.error.empty() && job.result.mapped_anchor == anchor && job.result.mapped_toc_entry == std::optional<std::size_t>(1));
+}
+
 void run_app_sync_suite(const Context& ctx) {
+    mapped_chapter_test(ctx.fixtures / "multi-part.epub");
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
     const std::string& sync_config = kSyncConfig;

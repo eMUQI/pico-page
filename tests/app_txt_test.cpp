@@ -286,7 +286,14 @@ void run_app_txt_suite(const Context& ctx) {
                 fs::last_write_time(home / path, storage_handed_over ? modified : modified + std::chrono::seconds(2));
                 if (storage_handed_over) app.invalidate_identity_cache();
                 app.wake(); driver.present(); driver.complete_content();
-                assert(app.view() == View::Error && read(progress_path) == progress);
+                assert(app.view() == View::Reading && app.status().find("内容已更换") != std::string::npos);
+                app.save_progress(); driver.complete_content();
+                assert(app.saved_record() && app.saved_record()->book_id != saved.book_id && read(progress_path) != progress);
+                const auto archived = home / (path + ".picopage/progress." + saved.book_id.substr(0, 8) + ".1.json");
+                assert(read(archived) == progress);
+                app.invalidate_identity_cache();
+                fs::rename(archived, progress_path);
+                fs::remove(progress_path.string() + ".bak"); fs::remove(archived.string() + ".bak");
                 write(home / path, original);
                 fs::last_write_time(home / path, modified);
                 opened(app, path); driver.present();

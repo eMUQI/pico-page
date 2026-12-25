@@ -112,7 +112,7 @@ bool valid_library_name(const std::string& name) {
 }
 
 StoreStatus FileStore::move_library_item(const std::string& from, const std::string& to, i18n::Language language) const {
-    if (!library_path(from) || !library_path(to) || !valid_library_name(name_of(to))) return StoreStatus::UnsafePath;
+    if (!library_path(from) || !library_path(to) || (name_of(to) != name_of(from) && !valid_library_name(name_of(to)))) return StoreStatus::UnsafePath;
     finish_library_move();
     if (present(root_, move_record_path)) return StoreStatus::IoError;
     auto status = store_internal::safe_path(root_, from);

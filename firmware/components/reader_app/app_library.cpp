@@ -690,7 +690,6 @@ void ReaderApp::Impl::finish_management(const ContentJob::Request& request) {
     if (unconfirmed_upload && unconfirmed_upload->record.book_id == detail_metadata.book_id) unconfirmed_upload.reset();
     covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return cover.path == detail_path; }), covers.end());
     if (request.management->delete_original) {
-        if (last_book == detail_path) last_book.clear();
         message = tr("原书已删除，阅读记录保留");
         scan_library(); draw_library();
     } else {
