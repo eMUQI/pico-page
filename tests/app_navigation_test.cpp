@@ -1415,6 +1415,19 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
         app.set_battery(75, false);
         driver.present(); unchanged();
         assert(footer_pixels(app, 540, 684) == battery);
+
+        const auto tools_battery_ink = [&](int percent) {
+            app.set_battery(percent);
+            driver.tap(342, 500); driver.present();
+            assert(app.view() == View::Tools);
+            int ink = 0;
+            for (int y = 59; y < 81; ++y)
+                for (int x = 400; x < 560; ++x) ink += app.canvas().pixel(x, y) != 15;
+            driver.close(); driver.present(); unchanged();
+            return ink;
+        };
+        assert(tools_battery_ink(100) - tools_battery_ink(0) == 36 * 14);
+        app.set_battery(75);
     }
 
     if (fixture == "nonlinear-footer.epub") {

@@ -534,9 +534,12 @@ void ReaderApp::Impl::reading_header(bool panel) {
     label(bookmark_label, bookmark_left, 57, 20, bookmark_width);
     hits.push_back({bookmark_left - 18, 0, 684 - bookmark_left + 18, 104, BookmarkToggle});
     const auto clock = reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes);
-    const int clock_left = bookmark_left - 36 - text_width(clock, 24);
-    label(clock, clock_left, 36, 24, 100, muted);
-    const int width = clock_left - 24 - chapter_left;
+    const bool battery_shown = battery_charging || battery_percent;
+    const int status_width = std::max(text_width(clock, 24), battery_shown ? 48 : 0);
+    const int status_left = bookmark_left - 36 - status_width;
+    label_center(clock, status_left, battery_shown ? 18 : 36, status_width, 24, muted);
+    draw_battery_icon(status_left + (status_width + 1) / 2, 70, muted);
+    const int width = status_left - 24 - chapter_left;
     label(body, chapter_label(), chapter_left, 16, 28, width, 1, true);
     const auto progress = book_percent() + " · ";
     const int progress_width = text_width(progress, 20);
