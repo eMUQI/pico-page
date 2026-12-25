@@ -429,9 +429,15 @@ void ReaderApp::Impl::draw_statistics_book() {
     const auto& report = statistics_data();
     auto& book_font = library_text_font();
     constexpr int cover_top = 140, text_left = 216, text_width_limit = 432;
-    const bool covered = statistics_from_details && detail_cover;
-    if (covered) framed_cover(detail_cover->pixels(), page_left, cover_top, detail_cover_width, detail_cover_height);
-    else title_cover(statistics_book_title, "", page_left, cover_top, detail_cover_width, detail_cover_height);
+    const auto thumbnail = std::find_if(covers.begin(), covers.end(), [&](const auto& cover) {
+        return cover.path == statistics_book_path && !cover.pixels.empty();
+    });
+    if (statistics_from_details && detail_cover)
+        framed_cover(detail_cover->pixels(), page_left, cover_top, detail_cover_width, detail_cover_height);
+    else if (thumbnail != covers.end()) {
+        blit_reduced(thumbnail->pixels, kLibraryCoverWidth, kLibraryCoverHeight, page_left, cover_top, detail_cover_width, detail_cover_height);
+        outline(page_left, cover_top, detail_cover_width, detail_cover_height);
+    } else title_cover(statistics_book_title, "", page_left, cover_top, detail_cover_width, detail_cover_height);
     const auto total = statistics_duration(report.total_ms);
     label(tr("累计"), text_left, 138, 20, text_width_limit, muted);
     quantity(total, text_left, 162, figure_size, text_width_limit);

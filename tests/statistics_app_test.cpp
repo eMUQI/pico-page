@@ -668,6 +668,28 @@ void calendar_and_books(Device& device, const fs::path& shots) {
     assert(device.app.canvas().pixels() == overview);
 }
 
+void library_cover_in_book_statistics(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    prepare_card(root, font);
+    const std::string path = "Books/cover.epub";
+    fs::copy_file(fixtures / "image-cover.epub", root / path);
+    EpubDocument document;
+    std::string error;
+    assert(document.open((root / path).string(), error));
+    FileStore store(root.string());
+    std::uint64_t writer = 0;
+    assert(store.begin_statistics_writer(writer) == StoreStatus::Ok);
+    const StatisticsBookSource source{path, document.metadata().book_id, "Cover", -1, "epub-native-v1"};
+    assert(store.commit_statistics(writer, source, {{1, november_24, 60000}}) == StoreStatus::Ok);
+    Device device(root, true);
+    wait_for(device.app, [&] {
+        return !device.app.pending_frame() && std::string_view(device.app.background_state()) != "covers";
+    });
+    device.open_statistics();
+    device.tap(Control::StatisticsBooks);
+    device.tap(Control::StatisticsBookBase);
+    assert(device.app.canvas().pixel(76, 200) == 0 && device.app.canvas().pixel(76, 300) == 5);
+}
+
 void statistics_pagination(const fs::path& root, const fs::path& font) {
     prepare_card(root, font);
     FileStore store(root.string());
@@ -1131,6 +1153,7 @@ int main(int argc, char** argv) {
     catalog_capacity(directory / "capacity", fixtures, font);
     clear_with_failed_mirror(directory / "clear-mirror", fixtures, font);
     statistics_pagination(directory / "list-pages", font);
+    library_cover_in_book_statistics(directory / "book-cover", fixtures, font);
     details_statistics_summary(directory / "details-summary", fixtures, font);
     const auto root = directory / "calendar";
     prepare_card(root, font);
