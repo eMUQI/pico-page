@@ -249,7 +249,7 @@ void ReaderApp::Impl::current_mark(int middle, int x) {
 
 void ReaderApp::Impl::folder_icon(int x, int y, int width, int height, std::uint8_t gray) {
     const float left = x + 2.f, right = x + width - 2.f, top = y + 2.f, bottom = y + height - 2.f;
-    const float tab = left + (right - left) * .36f, rise = height > 100 ? 14.f : 5.f, shoulder = tab + rise, step = top + rise;
+    const float tab = left + (right - left) * .36f, shoulder = tab + 5.f, step = top + 5.f;
     stroke({{left, top}, {tab, top}, {shoulder, step}, {right, step}, {right, bottom}, {left, bottom}, {left, top}}, 2.5f, gray);
 }
 

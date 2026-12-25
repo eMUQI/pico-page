@@ -224,6 +224,19 @@ void run_app_covers_suite(const Context& ctx) {
         assert(identity_hash_count() == hashes);
     }
     {
+        const auto root = card / "FolderCards";
+        fs::create_directories(root / "Books/Fiction");
+        write(root / "PicoPage/settings.toml",
+              "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='grid'\n[statistics]\nenabled=false\n");
+        ReaderApp app(root.string(), "folder-cards", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        assert(!app.background_due());
+        driver.tap(Control::LibraryList); driver.present();
+        assert(std::string_view(app.background_state()) == "covers");
+        driver.tap(Control::LibraryGrid); driver.present();
+        assert(!app.background_due());
+    }
+    {
         const auto root = card / "CoverlessMemory";
         fs::create_directories(root / "Books");
         write(root / "PicoPage/settings.toml",

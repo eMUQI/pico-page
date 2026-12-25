@@ -403,26 +403,24 @@ std::string ReaderApp::Impl::library_caption(int width) {
 void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded) {
     auto& font = library_text_font();
     const auto begin = library_begin(), end = std::min(begin + library_page_size(), library_listing.entries.size());
+    const bool cards = library_grid && !organizer.active;
     for (std::size_t i = begin; i < end; ++i) {
         auto& entry = library_listing.entries[i];
-        describe(entry);
+        if (!cards || !entry.directory) describe(entry);
         const auto title = entry_title(entry);
         const int slot = static_cast<int>(i - begin), id = EntryBase + static_cast<int>(i);
-        if (library_grid && !organizer.active) {
-            constexpr int column_step = 216, caption_offset = kCardCoverHeight + 5;
+        if (cards) {
+            constexpr int column_step = 216, caption_offset = kCardCoverHeight + 5, card_folder_height = 154;
             const int x = page_left + slot % 3 * column_step, y = top + slot / 3 * library_card_pitch;
             hits.push_back({x - 18, y - 6, column_step, library_card_pitch - 8, id});
-            if (entry.directory) {
-                folder_icon(x, y, kCardCoverWidth, kCardCoverHeight);
-                title_lines(font, title, x + 18, y + 36, kCardCoverWidth - 36, 28, false, 4);
-                label(entry.status, x, y + caption_offset, 20, kCardCoverWidth, muted);
-                continue;
+            if (entry.directory) folder_icon(x, y + kCardCoverHeight - card_folder_height, kCardCoverWidth, card_folder_height);
+            else {
+                const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
+                undecoded = undecoded || cover == Cover::Undecoded;
+                if (cover == Cover::None) title_cover(title, entry.author, x, y, kCardCoverWidth, kCardCoverHeight);
+                else outline(x, y, kCardCoverWidth, kCardCoverHeight);
             }
-            const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
-            undecoded = undecoded || cover == Cover::Undecoded;
-            if (cover == Cover::None) title_cover(title, entry.author, x, y, kCardCoverWidth, kCardCoverHeight);
-            else outline(x, y, kCardCoverWidth, kCardCoverHeight);
-            const int status_width = entry.status == tr("未读") ? 0 : std::min(text_width(entry.status, 20), 88);
+            const int status_width = entry.directory || entry.status == tr("未读") ? 0 : std::min(text_width(entry.status, 20), 88);
             label(font, title, x, y + caption_offset, 20, kCardCoverWidth - (status_width ? status_width + 12 : 0));
             if (status_width) label_right(entry.status, x + kCardCoverWidth, y + caption_offset, 20, status_width, muted);
             continue;
