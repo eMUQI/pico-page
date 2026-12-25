@@ -28,7 +28,8 @@
    ```
 
    仅改文档时运行后两项。涉及显示、电源、存储或性能的改动另按[验收清单](../docs/development/acceptance.md)做真机验证。
-4. PR 描述写明改动内容、执行的检查及结果、未测范围。真机结果注明设备、构建类型和样本；性能数据用 `tools/summarize_reader_perf.py` 汇总原始日志，写明提交、样本数、冷／热缓存与分位数。
+4. 提交信息、PR 标题和正文使用英文。
+5. PR 描述写明改动内容、执行的检查及结果、未测范围。真机结果注明设备、构建类型和样本；性能数据用 `tools/summarize_reader_perf.py` 汇总原始日志，写明提交、样本数、冷／热缓存与分位数。
 
 不要提交凭据、个人 EPUB、完整 Flash 备份或私人日志。使用 AI 编程代理时，代理须遵守 [AGENTS.md](../AGENTS.md) 和[代理工作流](../docs/development/agent-workflow.md)。
 
