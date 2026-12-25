@@ -334,10 +334,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool power_save_failed = false;
     bool power_progress_saved = false, power_reading = false;
     void draw_power_menu();
-    void power_icon(int id, float center_x, float center_y, float scale);
-    void power_button(int id, const std::string& title, int x, int y);
     void close_power_menu();
-    void draw_power_state(int icon, const std::string& state, const std::string& detail, const std::string& more = {});
+    void draw_power_state(const std::string& state, const std::vector<std::pair<std::string, std::string>>& facts);
     void draw_power_off(bool manual = false);
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
@@ -2756,9 +2754,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     bool update_control(int id);
     void draw_installing() {
-        draw_power_state(UpdateRestart, std::string(tr("正在安装")) + " " + update_to, tr("请勿断电"));
-        title_lines(tr("重启后，请在「设置 → 固件更新」核对当前版本。TF 卡上没有安装记录时，设备不会显示更新结果。"),
-                    page_left, 1040, page_width, 24, false, 4, muted, true, true);
+        draw_power_state(tr("正在安装"), {{tr("安装期间"), tr("请勿断电")}, {tr("版本"), update_to},
+                                         {tr("重启后核对"), tr("设置 → 固件更新")}});
     }
     void draw_settings();
     void draw_language_timezone_settings();

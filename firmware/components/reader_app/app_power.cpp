@@ -67,89 +67,64 @@ bool ReaderApp::Impl::request_power_menu() {
     return true;
 }
 
-void ReaderApp::Impl::power_icon(int id, float center_x, float center_y, float scale) {
-    const float weight = 5.f * scale;
-    const auto line = [&](std::initializer_list<std::pair<float, float>> points) {
-        auto from = points.begin();
-        for (auto to = from + 1; to != points.end(); ++from, ++to)
-            stroke({{center_x + from->first * scale, center_y + from->second * scale},
-                    {center_x + to->first * scale, center_y + to->second * scale}}, weight);
-    };
-    if (id == UpdateRestart) {
-        line({{0, -44}, {0, 14}});
-        line({{-22, -8}, {0, 14}, {22, -8}});
-        line({{-40, 18}, {-40, 40}, {40, 40}, {40, 18}});
-        return;
-    }
-    constexpr float pi = 3.14159265f;
-    const bool restart = id == PowerRestart;
-    if (restart) center_x -= 4 * scale;
-    const float radius = 40 * scale, start = restart ? .108f * pi : -.25f * pi, sweep = restart ? 1.642f * pi : 1.5f * pi;
-    const auto to_end = [&](float dx, float dy, float angle) {
-        return std::hypot(dx - radius * std::cos(angle), dy - radius * std::sin(angle));
-    };
-    const int left = static_cast<int>(center_x), top = static_cast<int>(center_y), reach = static_cast<int>(radius + weight) + 1;
-    for (int row = top - reach; row <= top + reach; ++row)
-        for (int column = left - reach; column <= left + reach; ++column) {
-            const float dx = column + .5f - center_x, dy = row + .5f - center_y;
-            const float turned = std::fmod(std::atan2(dy, dx) - start + 4 * pi, 2 * pi);
-            const float distance = turned <= sweep ? std::abs(std::hypot(dx, dy) - radius)
-                : std::min(to_end(dx, dy, start), to_end(dx, dy, start + sweep));
-            shade(column, row, weight / 2 + .5f - distance, 1);
-        }
-    if (restart) line({{28.3f, -28.3f}, {49, -9}, {22, -9}});
-    if (restart) line({{49, -36}, {49, -9}});
-    else line({{0, -49}, {0, -4}});
-}
-
-void ReaderApp::Impl::power_button(int id, const std::string& title, int x, int y) {
-    constexpr int height = 288;
-    outline(x, y, column_width, height);
-    power_icon(id, x + column_width / 2.f, y + 122.f, 1.f);
-    label_center(title, x + 12, y + 206, column_width - 24, 32, 1, true);
-    hits.push_back({x, y, column_width, height, id});
-}
-
 void ReaderApp::Impl::draw_power_menu() {
     view = View::PowerMenu;
     hits.clear(); canvas.clear();
+    header(tr("电源"), 0);
     if (power_save_failed) {
-        header(tr("电源"), 0);
         const int bottom = headline(tr("本地保存未完成"), 140) + 24;
         paragraph(tr("继续可能丢失最后一段阅读进度。"), bottom + paragraph(message, bottom) + 12);
         actions({PowerCancel, tr("返回")},
                 {PowerForce, power_selected == PowerAction::Restart ? tr("仍然重启") : tr("仍然关机")}, Emphasis::Left);
         return;
     }
-    header(tr("电源"), PowerCancel, tr("返回"));
-    constexpr int buttons_top = 392;
-    power_button(PowerShutdown, tr("关机"), page_left, buttons_top);
-    power_button(PowerRestart, tr("重启"), second_column, buttons_top);
-    note(message.empty() ? tr("松开电源键后再选择。会先保存阅读位置，不等待同步。") : message, buttons_top + 320);
+    const int bottom = headline(tr("关机或重启"), 140);
+    note(message.empty() ? tr("松开电源键后再选择。会先保存阅读位置，不等待同步。") : message, bottom + 16);
+    constexpr int choices_top = 368, choice_pitch = action_height + 32;
+    action({PowerShutdown, tr("关机")}, choices_top);
+    action({PowerRestart, tr("重启")}, choices_top + choice_pitch);
+    action({PowerCancel, tr("取消")});
 }
 
-void ReaderApp::Impl::draw_power_state(int icon, const std::string& state, const std::string& detail, const std::string& more) {
+void ReaderApp::Impl::draw_power_state(const std::string& state, const std::vector<std::pair<std::string, std::string>>& facts) {
+    constexpr int title_middle = 172, facts_bottom = 1084, fact_height = 88;
     view = View::PowerOff;
-    hits.clear(); canvas.clear();
-    power_icon(icon, 342.f, 428.f, 1.6f);
-    label_center(state, page_left, 556, page_width, 44, 1, true);
-    label_center(detail, page_left, 628, page_width, 28);
-    label_center(more, page_left, 676, page_width, 28);
+    message.clear(); hits.clear(); canvas.clear();
+    int size = 80;
+    while (size > 56 && text_width(state, size) > page_width) size -= 8;
+    const int title_top = top_for_middle(ui, size, title_middle, true);
+    title_lines(state, page_left, title_top, page_width, size, true, 1);
+    int ink_left = 0;
+    const auto blank = [&](int column) {
+        for (int row = 0; row < 2 * title_middle; ++row) if (canvas.pixel(column, row) < 8) return false;
+        return true;
+    };
+    while (ink_left < page_right && blank(ink_left)) ++ink_left;
+    canvas.clear();
+    title_lines(state, 2 * page_left - ink_left, title_top, page_width, size, true, 1);
+    int y = facts_bottom - fact_height * static_cast<int>(facts.size());
+    for (const auto& [name, value] : facts) {
+        rule(y, &name == &facts.front().first ? 1 : hairline);
+        const int value_width = label_right(value, page_right, y + 27, 28, page_width - text_width(name, 28) - 24);
+        label(name, page_left, y + 27, 28, page_width - value_width - 24, muted);
+        y += fact_height;
+        message += name + " " + value + "\n";
+    }
+    if (!facts.empty()) rule(facts_bottom, 1);
 }
 
 void ReaderApp::Impl::draw_power_off(bool manual) {
-    const auto saved = !power_reading ? std::string{} : power_progress_saved ? tr("阅读位置已保存") : tr("阅读位置没有完整保存");
-    message = saved;
+    std::vector<std::pair<std::string, std::string>> facts;
+    if (power_reading) facts.emplace_back(tr("阅读位置"), power_progress_saved ? tr("已保存") : tr("没有完整保存"));
     if (manual) {
-        const std::string hold = tr("请长按电源键强制关机"), unplug = tr("若连接 USB，请拔下电源线");
-        message += "\n" + hold + "\n" + unplug;
-        draw_power_state(PowerShutdown, tr("请手动关机"), hold, unplug);
-        label_center(saved, page_left, 1140, page_width, 24, power_progress_saved ? muted : 1);
+        facts.emplace_back(tr("强制关机"), tr("长按电源键"));
+        facts.emplace_back(tr("连接 USB 时"), tr("拔下电源线"));
+        draw_power_state(tr("请手动关机"), facts);
     } else if (power_selected == PowerAction::Restart) {
-        draw_power_state(PowerRestart, tr("正在重启"), saved);
+        draw_power_state(tr("正在重启"), facts);
     } else {
-        draw_power_state(PowerShutdown, tr("已关机"), saved);
-        label_center(tr("长按电源键开机"), page_left, 1140, page_width, 24, muted);
+        facts.emplace_back(tr("开机"), tr("长按电源键"));
+        draw_power_state(tr("已关机"), facts);
     }
 }
 
