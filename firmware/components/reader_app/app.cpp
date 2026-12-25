@@ -797,7 +797,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     impl_->power_return.reset();
     impl_->power_request = {};
     if (install) impl_->draw_installing();
-    else impl_->draw_power_off(impl_->power_saved_note());
+    else impl_->draw_power_off();
     impl_->overlay(true);
     return true;
 }
@@ -813,7 +813,7 @@ bool ReaderApp::close_power_files() {
 }
 void ReaderApp::show_power_off_help() {
     if (impl_->display.busy() || impl_->view != View::PowerOff) return;
-    impl_->draw_power_off(impl_->trf("{saved}请长按电源键强制关机；若连接 USB，请拔下电源线。", {{"saved", impl_->power_saved_note()}}), true);
+    impl_->draw_power_off(true);
     impl_->overlay(true);
 }
 bool ReaderApp::begin_sleep() {

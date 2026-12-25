@@ -336,17 +336,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_power_menu();
     void restore_power_canvas();
     void close_power_menu();
-    std::string power_saved_note() const {
-        if (!power_reading) return "";
-        return power_progress_saved ? tr("阅读位置已保存。") : tr("阅读位置没有完整保存。");
-    }
-    void draw_power_off(const std::string& detail, bool manual = false) {
-        view = View::PowerOff;
-        message = detail;
-        hits.clear(); canvas.clear();
-        const int bottom = headline(manual ? tr("请手动关机") : power_selected == PowerAction::Restart ? tr("正在重启") : tr("已关机"), 440);
-        paragraph(detail, bottom + 24);
-    }
+    void draw_power_off(bool manual = false);
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
     bool sleep_destination_captured = false;
@@ -3041,7 +3031,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_detail_statistics_row();
     void redraw_detail_statistics_row();
     void draw_sleep();
-    int draw_title_plaque(const std::string& title, int middle);
+    int draw_title_plaque(graphics::Font& font, const std::string& title, int middle);
     void draw_sleep_position(int y);
     static constexpr int sleep_cover_width = 480, sleep_cover_height = 640;
     void draw_import();

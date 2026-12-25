@@ -91,6 +91,25 @@ void ReaderApp::Impl::draw_power_menu() {
     hits.push_back({page_left, action_top, page_width, action_height, PowerCancel});
 }
 
+void ReaderApp::Impl::draw_power_off(bool manual) {
+    view = View::PowerOff;
+    hits.clear(); canvas.clear();
+    const bool restarting = power_selected == PowerAction::Restart;
+    message.clear();
+    int y = draw_title_plaque(ui, manual ? tr("请手动关机") : restarting ? tr("正在重启") : tr("已关机"), 460) + 48;
+    const auto line = [&](const std::string& value, int height) {
+        label_center(value, page_left, y, page_width, 28);
+        message += value + "\n";
+        y += height;
+    };
+    if (power_reading) line(power_progress_saved ? tr("阅读位置已保存") : tr("阅读位置没有完整保存"), 72);
+    if (manual) {
+        line(tr("请长按电源键强制关机"), 48);
+        line(tr("若连接 USB，请拔下电源线"), 48);
+    }
+    if (!manual && !restarting) label_center(tr("长按电源键开机"), page_left, 1140, page_width, 24, muted);
+}
+
 void ReaderApp::Impl::close_power_menu() {
     if (!power_return) return;
     restore_power_canvas();
@@ -249,9 +268,8 @@ bool ReaderApp::Impl::save_power_settings() {
     return true;
 }
 
-int ReaderApp::Impl::draw_title_plaque(const std::string& title, int middle) {
+int ReaderApp::Impl::draw_title_plaque(graphics::Font& font, const std::string& title, int middle) {
     constexpr int size = 60, pitch = 76, padding = 24, maximum_rows = 8;
-    auto& font = library_text_font();
     auto scalars = decode_utf8(title);
     if (scalars.empty() || scalars.front() < 0x2e80) {
         const int text_height = title_lines(font, title, page_left, 0, page_width, 44, true, 3, 1, false, true);
@@ -323,7 +341,7 @@ void ReaderApp::Impl::draw_sleep() {
     canvas.clear();
     if (settings.sleep_screen == "cover") {
         if (!show_book) {
-            draw_title_plaque("Pico Page", 460);
+            draw_title_plaque(library_text_font(), "Pico Page", 460);
         } else {
             constexpr int cover_left = (684 - sleep_cover_width) / 2, cover_top = 132;
             bool covered = bool(sleep_cover_image);
@@ -353,7 +371,7 @@ void ReaderApp::Impl::draw_sleep() {
             }
         }
     } else {
-        const int bottom = draw_title_plaque(show_book ? metadata.title : "Pico Page", 460);
+        const int bottom = draw_title_plaque(library_text_font(), show_book ? metadata.title : "Pico Page", 460);
         if (show_page) draw_sleep_position(bottom + 48);
     }
     label_center(hint, page_left, 1140, page_width, 24, low_battery ? 1 : muted);
