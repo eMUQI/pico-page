@@ -16,7 +16,7 @@ namespace pico_page {
 namespace {
 constexpr std::size_t limit = 2U * 1024 * 1024;
 constexpr char version[] = "content-reading-v6";
-constexpr char original_version[] = "content-original-v5";
+constexpr char original_version[] = "content-original-v6";
 const char* revision(bool original) { return original ? original_version : version; }
 bool room(std::size_t bytes) {
     const bool admitted = bytes <= limit && chapter_memory_available(bytes + 64);
@@ -133,7 +133,7 @@ void encode_author(Writer& w, const Chapter& chapter, const std::function<bool()
                             style.width_px, style.max_width_px}) w.real(value);
         for (auto value : style.margin_px) w.real(value);
         for (auto value : style.padding_px) w.real(value);
-        w.word(style.box_percentages); w.word(style.font_families); w.word(style.margin_auto); w.word(style.bleed);
+        w.word(style.box_percentages); w.word(style.font_families); w.word(style.height_px + 1); w.word(style.margin_auto); w.word(style.bleed);
         w.word(static_cast<unsigned>(style.display)); w.word(static_cast<unsigned>(style.align));
         w.word(static_cast<unsigned>(style.break_before)); w.word(static_cast<unsigned>(style.break_after));
         w.word(static_cast<unsigned>(style.break_inside));
@@ -163,6 +163,7 @@ bool decode_author(Reader& r, Chapter& chapter, const std::function<bool()>& sto
         style.font_families = r.bounded(0xffff);
         for (auto slots = style.font_families; slots; slots >>= 4)
             if (!(slots & 15) || (slots & 15) > fonts) return false;
+        style.height_px = static_cast<std::int16_t>(static_cast<int>(r.bounded(32768)) - 1);
         style.margin_auto = r.bounded(15);
         style.bleed = r.bounded(15);
         style.display = static_cast<css::Display>(r.bounded(static_cast<unsigned>(css::Display::None)));

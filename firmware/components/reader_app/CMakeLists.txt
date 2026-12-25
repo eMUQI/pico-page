@@ -24,6 +24,8 @@ set(app_sources
     app_input.cpp
     app_library.cpp
     library_listing.cpp
+    library_edit.cpp
+    app_organize.cpp
     app_onboarding.cpp
     app_power.cpp
     app_reading.cpp

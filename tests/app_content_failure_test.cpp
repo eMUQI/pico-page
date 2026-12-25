@@ -19,16 +19,23 @@ static void update_test(const fs::path& root) {
         assert(update::decode_state(read(root / "PicoPage/cache" / update::state_cache), loaded));
         return loaded;
     };
-    const auto step = [](ReaderApp& app, Driver& driver, int x, int y) {
-        driver.tap(x, y);
+    const auto step = [](ReaderApp& app, Driver& driver, int control) {
+        driver.tap(control);
         if (app.pending_frame()) driver.present();
     };
-    const auto slide_below_button = [](Driver& driver, bool return_inside) {
+    const auto step_if_enabled = [&](ReaderApp& app, Driver& driver, int control) {
+        if (app.control_bounds_for_test(control)) step(app, driver, control);
+    };
+    const auto slide_below_button = [](Driver& driver, int control, bool return_inside) {
         using namespace platform;
+        const auto bounds = driver.app.control_bounds_for_test(control);
+        assert(bounds);
+        const int x = bounds->x + bounds->width / 2, bottom = bounds->y + bounds->height;
+        const int pressed_y = bottom - 12, outside_y = bottom + 12;
         input::ReleasedTap contact;
         const auto sequence = driver.sequence + 1;
-        const Event begin{EventKind::Touch, EventPhase::Begin, sequence, 342, 1068, 1000};
-        const Event move{EventKind::Touch, EventPhase::Move, sequence, 342, 1092, 51000, 342, 1068, 342, 1092};
+        const Event begin{EventKind::Touch, EventPhase::Begin, sequence, x, pressed_y, 1000};
+        const Event move{EventKind::Touch, EventPhase::Move, sequence, x, outside_y, 51000, x, pressed_y, x, outside_y};
         auto end = move;
         end.phase = EventPhase::End;
         end.time_us = 101000;
@@ -40,12 +47,12 @@ static void update_test(const fs::path& root) {
     };
     const auto open_page = [&](ReaderApp& app, Driver& driver) {
         assert(app.initialize()); driver.present(); assert(app.view() == View::Library);
-        driver.tap(600, 50); driver.present(); assert(app.view() == View::Settings);
-        driver.tap(300, 856); driver.present(); assert(app.view() == View::Update);
+        driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+        driver.tap(Control::UpdateOpen); driver.present(); assert(app.view() == View::Update);
     };
-    const auto check = [&](ReaderApp& app, Driver& driver, int y, const std::string& body, int status = 200,
-                           UpdateFailure failure = UpdateFailure::None, const std::string& detail = "", int x = 300) {
-        driver.tap(x, y); driver.present();
+    const auto check = [&](ReaderApp& app, Driver& driver, const std::string& body, int status = 200,
+                           UpdateFailure failure = UpdateFailure::None, const std::string& detail = "") {
+        driver.tap(Control::UpdateCheck); driver.present();
         assert(app.update_busy());
         const auto request = app.take_update_request();
         assert(request && request->kind == UpdateOperation::Kind::Check && request->url == update::manifest_url &&
@@ -62,41 +69,41 @@ static void update_test(const fs::path& root) {
         std::string vietnamese_notes = "## Ghi chú phát hành\\n";
         for (int i = 0; i < 40; ++i) vietnamese_notes += "- Các thay đổi đã hoàn tất.\\n";
         manifest.insert(manifest.size() - 1, ",\"notes_i18n\":{\"vi\":\"" + vietnamese_notes + "\"}");
-        const auto choose_language = [&](ReaderApp& app, Driver& driver, int y, i18n::Language language) {
-            step(app, driver, 30, 50);
-            step(app, driver, 30, 50);
+        const auto choose_language = [&](ReaderApp& app, Driver& driver, int choice, i18n::Language language) {
+            step(app, driver, Control::Back);
+            step(app, driver, Control::Back);
             assert(app.view() == View::Settings);
-            step(app, driver, 300, 370);
+            step(app, driver, Control::LanguageTimezoneSettings);
             assert(app.view() == View::LanguageTimezoneSettings);
-            step(app, driver, 300, 155);
+            step(app, driver, Control::LanguageSettings);
             assert(app.view() == View::LanguageSettings);
-            step(app, driver, 300, y);
+            step(app, driver, choice);
             assert(app.language() == language);
-            step(app, driver, 30, 50);
-            step(app, driver, 30, 50);
-            step(app, driver, 300, 856);
+            step(app, driver, Control::Back);
+            step(app, driver, Control::Back);
+            step(app, driver, Control::UpdateOpen);
             assert(app.view() == View::Update && !app.take_update_request());
         };
         {
             ReaderApp app(card.string()); Driver driver{app};
             app.set_firmware_version("0.2.0-beta.1");
             open_page(app, driver);
-            check(app, driver, 1130, manifest);
-            step(app, driver, 300, 760);
+            check(app, driver, manifest);
+            step(app, driver, Control::UpdateNotes);
             const auto first_page = app.canvas().pixels();
             driver.key(Input::K3); driver.present();
             assert(app.canvas().pixels() != first_page);
-            choose_language(app, driver, 480, i18n::Language::English);
-            step(app, driver, 300, 760);
+            choose_language(app, driver, Control::LanguageEnglish, i18n::Language::English);
+            step(app, driver, Control::UpdateNotes);
             driver.key(Input::K3);
             assert(!app.pending_frame());
-            choose_language(app, driver, 625, i18n::Language::Vietnamese);
+            choose_language(app, driver, Control::LanguageVietnamese, i18n::Language::Vietnamese);
         }
         ReaderApp reboot(card.string()); Driver driver{reboot};
         reboot.set_firmware_version("0.2.0-beta.1");
         open_page(reboot, driver);
         assert(reboot.language() == i18n::Language::Vietnamese && !reboot.take_update_request());
-        step(reboot, driver, 300, 760);
+        step(reboot, driver, Control::UpdateNotes);
         const auto cached_first_page = reboot.canvas().pixels();
         driver.key(Input::K3); driver.present();
         assert(reboot.canvas().pixels() != cached_first_page);
@@ -105,7 +112,7 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_layout_supported(false);
         open_page(app, driver);
-        step(app, driver, 300, 1130);
+        step_if_enabled(app, driver, Control::UpdateCheck);
         assert(!app.update_busy() && !app.take_update_request());
     }
     {
@@ -113,50 +120,54 @@ static void update_test(const fs::path& root) {
         app.set_firmware_version("0.2.0-beta.1");
         open_page(app, driver);
         assert(!fs::exists(root / "PicoPage/cache" / update::state_cache));
-        check(app, driver, 1130, "", 0, UpdateFailure::Link, "找不到网络「home」。");
-        check(app, driver, 1130, "not found", 404);
-        check(app, driver, 1130, "{\"manifest\":2,\"board\":\"other\"}", 200, UpdateFailure::None, "", 500);
-        check(app, driver, 1130, update_manifest("0.2"), 200, UpdateFailure::None, "", 500);
-        check(app, driver, 1130, "", 0, UpdateFailure::Internet, "无法解析更新服务器的地址", 500);
+        check(app, driver, "", 0, UpdateFailure::Link, "找不到网络「home」。");
+        check(app, driver, "not found", 404);
+        check(app, driver, "{\"manifest\":2,\"board\":\"other\"}", 200, UpdateFailure::None);
+        check(app, driver, update_manifest("0.2"), 200, UpdateFailure::None);
+        check(app, driver, "", 0, UpdateFailure::Internet, "无法解析更新服务器的地址");
         assert(!fs::exists(root / "PicoPage/cache" / update::state_cache));
-        driver.tap(500, 1130); driver.present(); assert(app.update_busy());
-        driver.tap(300, 1130); driver.present(); assert(!app.update_busy() && !app.take_update_request());
-        driver.tap(500, 1130); driver.present();
+        driver.tap(Control::UpdateCheck); driver.present(); assert(app.update_busy());
+        driver.tap(Control::UpdateCancel); driver.present(); assert(!app.update_busy() && !app.take_update_request());
+        driver.tap(Control::UpdateCheck); driver.present();
         auto held = app.take_update_request(); assert(held);
-        driver.tap(300, 1130); driver.present();
+        driver.tap(Control::UpdateCancel); driver.present();
         assert(app.update_busy() && !network::live(held->cancelled));
-        step(app, driver, 300, 1130); assert(app.update_busy());
+        step_if_enabled(app, driver, Control::UpdateCancel); assert(app.update_busy());
         app.complete_update(held->id + 1, UpdateFailure::None, 200, update_manifest("0.2.0-beta.2"), "");
         assert(app.update_busy() && !app.pending_frame());
         app.complete_update(held->id, UpdateFailure::None, 200, update_manifest("0.2.0-beta.2"), "");
         driver.present(); assert(!app.update_busy() && !fs::exists(root / "PicoPage/cache" / update::state_cache));
 
-        check(app, driver, 1130, update_manifest("0.2.0-beta.2", update::progress_schema,
-              "## 新增\\n" + [] { std::string items; for (int i = 0; i < 60; ++i) items += "- 第 " + std::to_string(i) + " 项改动，说明文字较长以便换行和分屏。\\n"; return items; }()), 200, UpdateFailure::None, "", 500);
+        check(app, driver, update_manifest("0.2.0-beta.2", update::progress_schema,
+              "## 新增\\n" + [] { std::string items; for (int i = 0; i < 60; ++i) items += "- 第 " + std::to_string(i) + " 项改动，说明文字较长以便换行和分屏。\\n"; return items; }()), 200, UpdateFailure::None);
         auto cached = state();
         assert(cached.manifest && cached.manifest->version == "0.2.0-beta.2" && cached.pending_to.empty());
-        driver.tap(300, 760); driver.present();
+        driver.tap(Control::UpdateNotes); driver.present();
         const auto first = app.canvas().pixels();
         driver.key(Input::K3); driver.present(); assert(app.canvas().pixels() != first);
         driver.key(Input::K1); driver.present(); assert(app.canvas().pixels() == first);
         driver.key(Input::K1); assert(!app.pending_frame());
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Update);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Update);
 
-        step(app, driver, 300, 1040); assert(!app.update_busy());
-        assert(app.canvas().pixel(24, 1040) == 1);
-        app.set_battery(19); step(app, driver, 300, 1040); assert(!app.update_busy());
-        assert(app.canvas().pixel(24, 1040) == 1);
+        const auto install_disabled = [&] {
+            const auto bounds = app.control_bounds_for_test(Control::UpdateStart);
+            return bounds && app.canvas().pixel(bounds->x + 20, bounds->y + 12) == 15;
+        };
+        step_if_enabled(app, driver, Control::UpdateStart); assert(!app.update_busy());
+        assert(install_disabled());
+        app.set_battery(19); step_if_enabled(app, driver, Control::UpdateStart); assert(!app.update_busy());
+        assert(install_disabled());
         app.set_battery(std::nullopt, true);
-        slide_below_button(driver, false);
+        slide_below_button(driver, Control::UpdateStart, false);
         assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::UpdateStart); driver.present();
         assert(app.update_busy() && !app.open_book("Books/none.epub"));
         auto download = app.take_update_request();
         assert(download && download->kind == UpdateOperation::Kind::Download && download->size == 2936012 &&
                download->url == cached.manifest->url && download->sha256 == std::string(64, 'a') &&
                download->version == "0.2.0-beta.2");
         app.update_progress(download->id, 2936012 / 2);
-        assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 300);
+        assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 168);
         driver.present();
         app.update_progress(download->id, 2936012 / 2 + 4096); assert(!app.pending_frame());
         app.update_progress(download->id + 1, 2936012); assert(!app.pending_frame());
@@ -164,44 +175,49 @@ static void update_test(const fs::path& root) {
         driver.present();
         app.complete_update(download->id, UpdateFailure::Mismatch, 0, "", ""); driver.present();
         assert(!app.update_busy() && app.take_power_request().action == PowerAction::None);
-        slide_below_button(driver, true);
+        slide_below_button(driver, Control::UpdateRetry, true);
         assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
-        driver.tap(300, 1020); driver.present(); assert(app.update_busy());
+        driver.tap(Control::UpdateRetry); driver.present(); assert(app.update_busy());
         download = app.take_update_request(); assert(download && download->kind == UpdateOperation::Kind::Download);
         app.stop_wifi(); if (app.pending_frame()) driver.present();
         assert(!network::live(download->cancelled) && app.update_busy());
         app.complete_update(download->id, UpdateFailure::Cancelled, 0, "", ""); driver.present();
         assert(!app.update_busy() && app.view() == View::Update);
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::UpdateStart); driver.present();
         download = app.take_update_request(); assert(download);
         app.complete_update(download->id, UpdateFailure::None, 0, "", ""); driver.present();
-        driver.tap(300, 1130); driver.present(); assert(app.view() == View::Settings);
-        driver.tap(300, 856); driver.present(); assert(app.view() == View::Update);
+        driver.tap(Control::UpdateLater); driver.present(); assert(app.view() == View::Settings);
+        driver.tap(Control::UpdateOpen); driver.present(); assert(app.view() == View::Update);
         app.set_battery(19);
-        step(app, driver, 300, 1020); assert(app.take_power_request().action == PowerAction::None);
+        step(app, driver, Control::UpdateRestart); assert(app.take_power_request().action == PowerAction::None);
         app.set_battery(40);
-        slide_below_button(driver, false);
+        slide_below_button(driver, Control::UpdateRestart, false);
         assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-        slide_below_button(driver, true);
+        slide_below_button(driver, Control::UpdateRestart, true);
         assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-        driver.drag(342, 1068, {340, 1066, 344, 1071});
+        {
+            const auto restart = app.control_bounds_for_test(Control::UpdateRestart);
+            assert(restart);
+            const int x = restart->x + restart->width / 2, y = restart->y + restart->height / 2;
+            driver.drag(x, y, {x - 2, y - 2, x + 2, y + 3});
+        }
         auto drained = app.take_power_request(); assert(drained.install);
         app.set_battery(std::nullopt);
         assert(!app.prepare_power(drained) && app.view() == View::Update); driver.present();
         assert(!fs::exists(root / "PicoPage/cache" / update::state_cache) || state().pending_to.empty());
         app.set_battery(std::nullopt, true);
-        driver.tap(300, 1020);
+        driver.tap(Control::UpdateRestart);
         const auto failed_install = app.take_power_request();
         assert(failed_install.install && app.prepare_power(failed_install)); driver.present();
         assert(app.complete_install_activation(false) == InstallResult::ActivationFailed); driver.present();
         assert(app.view() == View::Update && state().pending_to.empty());
         assert(app.take_power_request().action == PowerAction::None);
-        step(app, driver, 300, 1020);
+        step(app, driver, Control::UpdateRetry);
         const auto retry = app.take_update_request();
         assert(retry && retry->kind == UpdateOperation::Kind::Download);
         app.complete_update(retry->id, UpdateFailure::None, 0, "", ""); driver.present();
 
-        driver.tap(300, 1020);
+        driver.tap(Control::UpdateRestart);
         const auto power = app.take_power_request();
         assert(power.action == PowerAction::Restart && power.install && !power.without_save);
         assert(app.prepare_power(power) && app.view() == View::PowerOff); driver.present();
@@ -220,14 +236,14 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version("0.2.0-beta.3");
         open_page(app, driver);
-        check(app, driver, 1130, update_manifest("0.2.0-beta.4"));
+        check(app, driver, update_manifest("0.2.0-beta.4"));
         assert(state().pending_to.empty() && state().skipped.empty());
         app.set_battery(80);
-        step(app, driver, 300, 1040);
+        step(app, driver, Control::UpdateStart);
         const auto download = app.take_update_request();
         assert(download && download->kind == UpdateOperation::Kind::Download);
         app.complete_update(download->id, UpdateFailure::None, 0, "", ""); driver.present();
-        driver.tap(300, 1020);
+        driver.tap(Control::UpdateRestart);
         const auto install = app.take_power_request();
         assert(install.install && app.prepare_power(install)); driver.present();
         assert(fs::create_directory(temporary));
@@ -243,10 +259,10 @@ static void update_test(const fs::path& root) {
         const auto summary = app.canvas().pixels();
         driver.key(Input::K3); driver.present(); assert(app.canvas().pixels() != summary);
         assert(fs::create_directory(temporary));
-        step(app, driver, 300, 1050);
+        step(app, driver, Control::UpdateDismiss);
         assert(app.view() == View::Update && state().pending_to == original.pending_to);
         assert(fs::remove(temporary));
-        step(app, driver, 500, 1130);
+        step(app, driver, Control::UpdateDismiss);
         assert(app.view() == View::Library && state().pending_to.empty() && state().skipped.empty());
     }
     {
@@ -269,18 +285,18 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version(original.pending_from);
         assert(app.initialize() && app.view() == View::Update); driver.present();
-        step(app, driver, 300, 1020);
+        step(app, driver, Control::UpdateDismiss);
         assert(app.view() == View::Library && state().pending_to.empty() && state().skipped.empty());
-        step(app, driver, 600, 50);
-        step(app, driver, 300, 856);
-        check(app, driver, 920, update_manifest(original.pending_to));
-        step(app, driver, 60, 50);
-        step(app, driver, 300, 760); driver.complete_content();
-        step(app, driver, 300, 1120); driver.complete_content();
+        step(app, driver, Control::Settings);
+        step(app, driver, Control::UpdateOpen);
+        check(app, driver, update_manifest(original.pending_to));
+        step(app, driver, Control::Back);
+        step(app, driver, Control::StorageSettings); driver.complete_content();
+        step(app, driver, Control::ClearCache); driver.complete_content();
         assert(!fs::exists(record));
-        step(app, driver, 60, 50);
-        step(app, driver, 300, 856);
-        check(app, driver, 1130, update_manifest(original.pending_to));
+        step(app, driver, Control::Back);
+        step(app, driver, Control::UpdateOpen);
+        check(app, driver, update_manifest(original.pending_to));
         assert(state().manifest && state().manifest->version == original.pending_to);
     }
     {
@@ -291,11 +307,11 @@ static void update_test(const fs::path& root) {
         update::State replacement;
         replacement.skipped = "0.2.0-beta.7";
         write(record, update::encode_state(replacement));
-        step(app, driver, 300, 1130);
+        step(app, driver, Control::UpdateSkip);
         assert(app.view() == View::Update && state().skipped == replacement.skipped);
-        step(app, driver, 500, 1130);
+        step(app, driver, Control::UpdateSkip);
         assert(app.view() == View::Update && state().skipped == replacement.skipped);
-        step(app, driver, 120, 1130);
+        step(app, driver, Control::UpdateLater);
         assert(app.view() == View::Library && state().skipped == replacement.skipped);
     }
     {
@@ -305,31 +321,31 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version("0.2.0-beta.1"); app.set_battery(80);
         assert(app.initialize() && app.view() == View::Update); driver.present();
-        step(app, driver, 300, 300); step(app, driver, 600, 50);
+        driver.tap(300, 300); driver.tap(600, 50); assert(!app.pending_frame());
         driver.key(Input::K3); assert(!app.pending_frame() && app.view() == View::Update);
         driver.drag(300, 1130, {300, 1060, 300, 1130});
         assert(!app.pending_frame() && state().skipped.empty());
         assert(fs::create_directory(temporary));
-        step(app, driver, 300, 1130);
+        step(app, driver, Control::UpdateSkip);
         assert(app.view() == View::Update && state().pending_to == pending.pending_to && state().skipped.empty());
         assert(fs::remove(temporary));
-        step(app, driver, 500, 1130);
+        step(app, driver, Control::UpdateSkip);
         assert(app.view() == View::Library && state().pending_to.empty() && state().skipped == "0.2.0-beta.2");
-        driver.tap(600, 50); driver.present(); driver.tap(300, 856); driver.present(); assert(app.view() == View::Update);
-        check(app, driver, 1130, update_manifest("0.2.0-beta.2"));
-        step(app, driver, 300, 1040); assert(!app.update_busy() && state().skipped == "0.2.0-beta.2");
-        check(app, driver, 1130, update_manifest("0.2.0-beta.3", update::progress_schema + 1));
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::UpdateOpen); driver.present(); assert(app.view() == View::Update);
+        check(app, driver, update_manifest("0.2.0-beta.2"));
+        step_if_enabled(app, driver, Control::UpdateStart); assert(!app.update_busy() && state().skipped == "0.2.0-beta.2");
+        check(app, driver, update_manifest("0.2.0-beta.3", update::progress_schema + 1));
         assert(state().skipped.empty());
-        driver.tap(300, 1040); driver.present(); assert(!app.update_busy());
-        driver.tap(300, 1130); driver.present(); assert(!app.update_busy());
-        driver.tap(300, 1040); driver.present();
-        slide_below_button(driver, true);
+        driver.tap(Control::UpdateStart); driver.present(); assert(!app.update_busy());
+        driver.tap(Control::UpdateCancel); driver.present(); assert(!app.update_busy());
+        driver.tap(Control::UpdateStart); driver.present();
+        slide_below_button(driver, Control::UpdateConfirm, true);
         assert(!app.take_update_request() && !app.update_busy() && !app.pending_frame());
-        driver.tap(300, 1020); driver.present();
+        driver.tap(Control::UpdateConfirm); driver.present();
         const auto download = app.take_update_request();
         assert(download && download->version == "0.2.0-beta.3");
         app.complete_update(download->id, UpdateFailure::Network, 0, "", ""); driver.present();
-        driver.tap(300, 1130); driver.present(); assert(!app.update_busy() && app.view() == View::Update);
+        driver.tap(Control::UpdateLater); driver.present(); assert(!app.update_busy() && app.view() == View::Update);
     }
     {
         ReaderApp app(root.string()); Driver driver{app};
@@ -337,12 +353,12 @@ static void update_test(const fs::path& root) {
         open_page(app, driver);
         const auto shown = *state().manifest;
         const auto unchanged = update_manifest(shown.version, shown.progress_schema);
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::UpdateStart); driver.present();
         auto confirm = app.take_update_request();
         assert(confirm && confirm->kind == UpdateOperation::Kind::Check);
         app.complete_update(confirm->id, UpdateFailure::None, 200, unchanged, ""); driver.present();
         assert(!app.update_busy() && !app.take_update_request());
-        driver.tap(300, 1020); driver.present();
+        driver.tap(Control::UpdateConfirm); driver.present();
         auto download = app.take_update_request();
         assert(download && download->kind == UpdateOperation::Kind::Download && download->version == "0.2.0-beta.3" &&
                download->url == shown.url && download->sha256 == shown.sha256);
@@ -365,8 +381,8 @@ static void update_test(const fs::path& root) {
             ReaderApp app(card.string()); Driver driver{app};
             app.set_firmware_version("0.3.0+g1234567.dirty"); app.set_battery(80);
             open_page(app, driver);
-            if (!cached) check(app, driver, 920, body);
-            driver.tap(300, 1040); driver.present();
+            if (!cached) check(app, driver, body);
+            driver.tap(Control::UpdateStart); driver.present();
             if (cached) {
                 const auto request = app.take_update_request();
                 assert(request && request->kind == UpdateOperation::Kind::Check);
@@ -376,11 +392,11 @@ static void update_test(const fs::path& root) {
                 assert(!app.update_busy() && !app.take_update_request());
                 driver.key(Input::K2); assert(app.pending_frame()); driver.present();
                 assert(!app.update_busy() && !app.take_update_request());
-                driver.tap(300, 1130); driver.present();
+                driver.tap(Control::UpdateCancel); driver.present();
                 assert(!app.update_busy() && !app.take_update_request());
-                driver.tap(300, 1040); driver.present();
+                driver.tap(Control::UpdateStart); driver.present();
                 assert(!app.update_busy() && !app.take_update_request());
-                driver.tap(300, 1020); driver.present();
+                driver.tap(Control::UpdateConfirm); driver.present();
             }
             const auto download = app.take_update_request();
             assert(download && download->kind == UpdateOperation::Kind::Download && download->version == manifest.version &&
@@ -398,7 +414,7 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version("0.2.0-beta.9+g1234567.dirty"); app.set_battery(80);
         open_page(app, driver);
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::UpdateStart); driver.present();
         const auto confirm = app.take_update_request();
         assert(confirm && confirm->kind == UpdateOperation::Kind::Check && confirm->url == update::manifest_url);
         app.complete_update(confirm->id, UpdateFailure::None, 200, update_manifest("0.2.0-beta.3", update::progress_schema + 1), "");
@@ -410,15 +426,15 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version("0.2.0-beta.9+g1234567.dirty"); app.set_battery(80);
         open_page(app, driver);
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::UpdateStart); driver.present();
         const auto confirm = app.take_update_request();
         assert(confirm && confirm->kind == UpdateOperation::Kind::Check);
         app.complete_update(confirm->id, UpdateFailure::Network, 0, "", ""); driver.present();
         assert(!app.update_busy() && !app.take_update_request());
         const auto failed = app.canvas().pixels();
-        driver.tap(60, 50); driver.present(); assert(app.view() == View::Settings);
-        driver.tap(300, 890); driver.present(); assert(app.view() == View::Update && app.canvas().pixels() == failed);
-        driver.tap(300, 1040); driver.present();
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Settings);
+        driver.tap(Control::UpdateOpen); driver.present(); assert(app.view() == View::Update && app.canvas().pixels() == failed);
+        driver.tap(Control::UpdateStart); driver.present();
         const auto again = app.take_update_request();
         assert(again && again->kind == UpdateOperation::Kind::Check);
         app.complete_update(again->id, UpdateFailure::Cancelled, 0, "", ""); driver.present();
@@ -429,7 +445,7 @@ static void update_test(const fs::path& root) {
             ReaderApp app(root.string()); Driver driver{app};
             app.set_firmware_version("0.2.0-beta.3"); app.set_battery(80);
             open_page(app, driver);
-            driver.tap(300, 1130); driver.present();
+            driver.tap(Control::WifiSettings); driver.present();
             assert(app.view() == View::WifiSettings && !app.update_busy());
         }
         for (const bool configured : {true, false}) {
@@ -441,8 +457,8 @@ static void update_test(const fs::path& root) {
                 ReaderApp app(root.string()); Driver driver{app};
                 app.set_firmware_version("0.2.0-beta.1"); app.set_battery(80);
                 open_page(app, driver);
-                if (notes) { driver.tap(300, 760); driver.present(); assert(app.view() == View::Update); }
-                driver.tap(300, 1040); driver.present();
+                if (notes) { driver.tap(Control::UpdateNotes); driver.present(); assert(app.view() == View::Update); }
+                driver.tap(Control::UpdateStart); driver.present();
                 assert(app.view() == View::WifiSettings && !app.update_busy() && !app.take_update_request());
             }
         }
@@ -453,10 +469,10 @@ static void update_test(const fs::path& root) {
         ReaderApp app(root.string()); Driver driver{app};
         app.set_firmware_version("0.2.0-beta.3"); app.set_battery(80);
         open_page(app, driver);
-        step(app, driver, 300, 1040); assert(!app.update_busy());
-        check(app, driver, 1130, update_manifest("0.3.0", update::progress_schema - 1));
+        step_if_enabled(app, driver, Control::UpdateStart); assert(!app.update_busy());
+        check(app, driver, update_manifest("0.3.0", update::progress_schema - 1));
         assert(state().manifest->version == "0.3.0");
-        step(app, driver, 300, 1040); assert(!app.update_busy());
+        step_if_enabled(app, driver, Control::UpdateStart); assert(!app.update_busy());
     }
 }
 static void body_image_cache_checks(const fs::path& root, const fs::path& fixtures) {

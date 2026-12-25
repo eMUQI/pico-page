@@ -863,6 +863,22 @@ int main(int argc, char** argv) {
     }
     {
         const std::string directory = std::string(argv[1]).substr(0, std::string(argv[1]).find_last_of('/') + 1);
+        for (const auto& [name, title, author] : {
+                 std::tuple{"Books/故事新编.txt", "故事新编", ""},
+                 {"《朝花夕拾》.txt", "朝花夕拾", ""},
+                 {"《西游记》  作者：吴承恩.txt", "西游记", "吴承恩"},
+                 {"《某书》（校对版全本）作者:甲乙　.TXT", "某书", "甲乙"},
+                 {"某书 作者：甲（完结）.txt", "某书", "甲"},
+                 {"《三体》第二部.txt", "《三体》第二部", ""},
+                 {"边城 - 沈从文.txt", "边城 - 沈从文", ""},
+                 {"《》.txt", "《》", ""},
+                 {"作者：甲.txt", "作者：甲", ""},
+                 {"《某书》作者：.txt", "《某书》作者：", ""},
+                 {".txt", "", ""}}) {
+            std::string read_title, read_author;
+            read_txt_labels(name, read_title, read_author);
+            assert(read_title == title && read_author == author);
+        }
         EpubDocument txt;
         assert(txt.open(directory + "sample.txt", error));
         assert(txt.metadata().title == "sample" && txt.spine().size() == 1 && txt.toc().size() == 1);

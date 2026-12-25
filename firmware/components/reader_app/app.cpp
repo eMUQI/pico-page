@@ -103,26 +103,33 @@ void ReaderApp::Impl::apply_typography() {
     adopt_chapter_cache(std::move(applied_cache));
     if (reader) { chapter_session = std::move(reader); chapter_stream_bytes = reader_bytes; }
     session.change_layout();
-    show_page(offset);
+    show_current_page();
 }
 void ReaderApp::Impl::apply_refresh(int id) {
     auto values = edit_snapshot.config.settings;
     values.refresh_preset = id == RefreshClear ? "clear" : id == RefreshFast ? "fast" : "balanced";
-    save_refresh(values);
+    if (!store_refresh(values)) return;
+    draw_refresh();
+    overlay();
 }
-void ReaderApp::Impl::save_refresh(const ReaderSettings &values) {
-    if (!bookmark_io_ready()) return;
+bool ReaderApp::Impl::store_refresh(const ReaderSettings &values) {
+    if (!bookmark_io_ready()) return false;
     std::string detail;
     if (store.apply_settings(edit_snapshot, values, !refresh_from_settings, detail) != StoreStatus::Ok) {
         error(trf("刷新设置未保存。{reason}。", {{"reason", reason(detail)}}));
-        return;
+        return false;
     }
     const auto effective = store.load_settings(book_path).settings;
     settings.refresh_preset = effective.refresh_preset;
     settings.balanced_full_refresh_pages = effective.balanced_full_refresh_pages;
     settings.fast_full_refresh_pages = effective.fast_full_refresh_pages;
     edit_snapshot = store.settings_snapshot(refresh_from_settings ? "" : book_path);
-    draw_refresh();
+    return true;
+}
+void ReaderApp::Impl::save_interval() {
+    if (!store_refresh(draft)) return;
+    draft = edit_snapshot.config.settings;
+    draw_interval();
     overlay();
 }
 
@@ -141,18 +148,22 @@ bool ReaderApp::set_diagnostic_transfer(bool active) {
     return true;
 }
 
+void ReaderApp::Impl::release_storage_readers() {
+    library_font_reload = true;
+    library_listing_dirty = card_available;
+    library_listing_refresh = LibraryListingRefresh::Scan;
+    invalidate_library_metadata();
+    abandon_content(); take_foreground_job(); drain_save(); stop_covers();
+    clear_prefetch(); stop_counting_job();
+    font_identity.clear(); font_scan.reset(); effective_font.clear();
+    reset_dictionary_contact();
+    dictionary_session.reset(); dictionary_definition.reset();
+    dictionary_failed_sources.clear();
+    dictionary_pages.clear(); dictionary_page = {};
+}
 void ReaderApp::invalidate_identity_cache() {
-    impl_->library_font_reload = true;
-    impl_->library_listing_dirty = impl_->card_available;
-    impl_->library_listing_refresh = Impl::LibraryListingRefresh::Scan;
-    impl_->invalidate_library_metadata();
-    impl_->abandon_content(); impl_->take_foreground_job(); impl_->drain_save(); impl_->stop_covers();
-    impl_->clear_prefetch(); impl_->stop_counting_job(); impl_->identities.clear();
-    impl_->font_identity.clear(); impl_->font_scan.reset(); impl_->effective_font.clear();
-    impl_->reset_dictionary_contact();
-    impl_->dictionary_session.reset(); impl_->dictionary_definition.reset();
-    impl_->dictionary_failed_sources.clear();
-    impl_->dictionary_pages.clear(); impl_->dictionary_page = {};
+    impl_->release_storage_readers();
+    impl_->identities.clear();
 }
 ReaderApp::~ReaderApp() {
     network::release(impl_->manual_hold);
@@ -228,12 +239,26 @@ void ReaderApp::input(const AppInput &event) {
     impl_->input(event);
     if (reading && !impl_->pending) impl_->resume_statistics();
 }
+#ifndef ESP_PLATFORM
+std::optional<RefreshRegion> ReaderApp::control_bounds_for_test(int id) const {
+    for (const auto& hit : impl_->hits)
+        if (hit.id == id) return RefreshRegion{hit.x, hit.y, hit.w, hit.h};
+    return std::nullopt;
+}
+std::optional<RefreshRegion> ReaderApp::key_bounds_for_test(const std::string& label) const {
+    for (const auto& key : impl_->keyboard())
+        if (key.label == label || (label == "\n" && key.kind == Impl::KeyKind::Enter) ||
+            (label == "\b" && key.kind == Impl::KeyKind::Backspace))
+            return RefreshRegion{key.x, key.y, key.w, key.h};
+    return std::nullopt;
+}
+#endif
 bool ReaderApp::can_long_press_at(int x, int y) const {
     if (impl_->image_at(x, y)) return true;
     if (impl_->view == View::Reading && !impl_->image_viewing && y < impl_->reading_touch_bottom() &&
         graphics::text_hit(impl_->page, x, y)) return true;
     return impl_->view == View::Library && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
-        return hit.contains(x, y) && (hit.id == Tools || (hit.id >= EntryBase && hit.id < TocBase &&
+        return hit.contains(x, y) && (hit.id == Tools || (!impl_->organizer.active && hit.id >= EntryBase && hit.id < TocBase &&
                !impl_->library_listing.entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
     });
 }
@@ -717,7 +742,9 @@ PowerRequest ReaderApp::take_power_request() {
 }
 void ReaderApp::power_unavailable(const std::string& message) {
     if (impl_->display.busy()) return;
-    impl_->note(impl_->tr(message.c_str()), 1012);
+    constexpr int notice_top = 1000, notice_height = 80;
+    impl_->canvas.fill_rect(0, notice_top, 684, notice_height, 15);
+    impl_->title_lines(impl_->tr(message.c_str()), Impl::page_left, notice_top + 8, Impl::page_width, 24);
     impl_->overlay();
 }
 bool ReaderApp::prepare_power(PowerRequest request) {
@@ -770,7 +797,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
     impl_->power_return.reset();
     impl_->power_request = {};
     if (install) impl_->draw_installing();
-    else impl_->draw_power_off(impl_->power_saved_note());
+    else impl_->draw_power_off();
     impl_->overlay(true);
     return true;
 }
@@ -786,7 +813,7 @@ bool ReaderApp::close_power_files() {
 }
 void ReaderApp::show_power_off_help() {
     if (impl_->display.busy() || impl_->view != View::PowerOff) return;
-    impl_->draw_power_off(impl_->trf("{saved}请长按电源键强制关机；若连接 USB，请拔下电源线。", {{"saved", impl_->power_saved_note()}}), true);
+    impl_->draw_power_off(true);
     impl_->overlay(true);
 }
 bool ReaderApp::begin_sleep() {
@@ -794,7 +821,7 @@ bool ReaderApp::begin_sleep() {
         impl_->view == View::PowerMenu || impl_->view == View::PowerOff || update_busy()) return false;
     impl_->pause_statistics();
     impl_->statistics_sleep_flushed = false;
-    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_waiting_for_worker = false;
     impl_->sleep_onboarding = impl_->view == View::Onboarding;
     impl_->sleep_origin = impl_->origin_for(impl_->view);
     impl_->sleep_destination_captured = true;
@@ -802,13 +829,13 @@ bool ReaderApp::begin_sleep() {
     return true;
 }
 bool ReaderApp::sleep_pending() const {
-    return impl_->sleep_cover_deadline || impl_->sleep_waiting_for_dictionary ||
+    return impl_->sleep_cover_deadline || impl_->sleep_waiting_for_worker ||
         (impl_->sleep_destination_captured && impl_->counting_job && impl_->counting_job->request.statistics);
 }
 void ReaderApp::cancel_sleep() {
     impl_->statistics_sleep_flushed = false;
     impl_->sleep_destination_captured = false;
-    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_waiting_for_worker = false;
     impl_->custom_sleep_attempted = false;
     impl_->custom_prepare_finished = false; impl_->custom_prepare_attempts = 0;
     impl_->custom_sleep_image.reset();
@@ -827,13 +854,17 @@ void ReaderApp::cancel_sleep() {
         impl_->start_wifi(WifiOperation::Kind::Connect, std::move(*target), impl_->manual_hold);
 }
 bool ReaderApp::prepare_sleep() {
-    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_waiting_for_worker = false;
     if (impl_->power_menu_wait) return false;
     impl_->pause_statistics();
-    if (impl_->foreground_job && ContentJob::dictionary_kind(impl_->foreground_job->request.kind) &&
-        impl_->foreground_job->started() && !impl_->foreground_job->done()) {
-        impl_->sleep_waiting_for_dictionary = true;
-        impl_->foreground_job->cancel();
+    if (impl_->foreground_job && impl_->foreground_job->started() && !impl_->foreground_job->done()) {
+        impl_->sleep_waiting_for_worker = true;
+        impl_->pause_foreground();
+        return false;
+    }
+    if (impl_->cover_job && impl_->cover_job->started() && !impl_->cover_job->done()) {
+        impl_->sleep_waiting_for_worker = true;
+        impl_->pause_covers();
         return false;
     }
     bool cover_attempted = false;
@@ -868,7 +899,7 @@ bool ReaderApp::prepare_sleep() {
         } else impl_->sleep_cover_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         return false;
     }
-    invalidate_identity_cache();
+    impl_->release_storage_readers();
     impl_->link_return = impl_->confirmed_link_return;
     impl_->sync_return = impl_->confirmed_sync_return;
     if (!impl_->persist()) {
@@ -886,7 +917,7 @@ bool ReaderApp::prepare_sleep() {
     impl_->clear_prefetch();
     impl_->release_counting();
     if (impl_->card_available && impl_->settings.sleep_screen == "custom" && !impl_->custom_sleep_attempted) {
-        impl_->covers.clear(); impl_->make_room_for_cold_image();
+        impl_->release_cover_images(); impl_->make_room_for_cold_image();
         impl_->prepare_custom_sleep(true);
         if (impl_->counting_job) {
             impl_->sleep_waiting_for_cover = false;
@@ -895,9 +926,9 @@ bool ReaderApp::prepare_sleep() {
         }
     }
     const bool show_book = impl_->sleep_screen_shows_book();
-    if (!cover_attempted && impl_->async_content && impl_->settings.sleep_screen == "cover" &&
+    if (!cover_attempted && impl_->async_content && impl_->sleep_uses_cover() &&
         show_book && !txt_name(impl_->book_path)) {
-        impl_->covers.clear(); impl_->make_room_for_cold_image();
+        impl_->release_cover_images(); impl_->make_room_for_cold_image();
         impl_->prepare_sleep_cover();
         if (impl_->counting_job) {
             impl_->sleep_waiting_for_cover = true;
@@ -905,7 +936,6 @@ bool ReaderApp::prepare_sleep() {
             return false;
         }
     }
-    const auto sync_state = show_book ? impl_->sync_badge() : std::string{};
     impl_->cancel_sync();
     network::release(impl_->manual_hold);
     network::release(impl_->wifi_hold);
@@ -913,7 +943,7 @@ bool ReaderApp::prepare_sleep() {
     std::fill(impl_->account.password.begin(), impl_->account.password.end(), '\0');
     impl_->account.password.clear();
     impl_->release_author_fonts();
-    impl_->draw_sleep(sync_state);
+    impl_->draw_sleep();
     if (impl_->view != View::Sleeping) return false;
     save_clock_sync(ClockSave::BeforeHandoff);
     impl_->reset_contents_jump();
@@ -932,7 +962,7 @@ void ReaderApp::wake(bool slept) {
     impl_->custom_prepare_finished = false; impl_->custom_prepare_attempts = 0;
     impl_->custom_sleep_deadline.reset();
     impl_->sleep_destination_captured = false;
-    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_waiting_for_worker = false;
     impl_->custom_notice_pending = slept && impl_->settings.sleep_screen == "custom" && !impl_->custom_notice.empty();
     if (slept) impl_->sleep_wifi_target.reset();
     else cancel_sleep();
@@ -948,7 +978,7 @@ void ReaderApp::wake(bool slept) {
 void ReaderApp::card_unavailable(CardIssue issue) {
     const bool had_card = std::exchange(impl_->card_available, false);
     impl_->sleep_destination_captured = false;
-    impl_->sleep_waiting_for_dictionary = false;
+    impl_->sleep_waiting_for_worker = false;
     impl_->sleep_cover_deadline.reset();
     impl_->sleep_wait_footer.reset();
     impl_->sleep_wait_restore_pending = false;
@@ -1015,13 +1045,16 @@ bool ReaderApp::content_busy() const {
            (impl_->async_content && impl_->view == View::Reading && !impl_->image_viewing && impl_->body_images_pending);
 }
 bool ReaderApp::background_due() const {
-    return (impl_->statistics_flush_requested && impl_->statistics_collector.pending_count() &&
+    const bool statistics_due = impl_->statistics_collector.pending_count()
+        ? impl_->statistics_flush_requested && !impl_->statistics_retry_ms && !impl_->save_failed &&
+              impl_->statistics_milliseconds() >= impl_->statistics_commit_after_ms
+        : impl_->reading_totals_due();
+    return (statistics_due &&
             impl_->card_available && !impl_->usb_prepared && !impl_->portal_live && !impl_->statistics_serial_transfer &&
-            !impl_->statistics_retry_ms && !impl_->save_failed && !impl_->active_network && !impl_->network_worker_id &&
+            !impl_->active_network && !impl_->network_worker_id &&
             !impl_->power_menu_wait && !impl_->content_loading && !impl_->display.busy() &&
             !impl_->foreground_job && !impl_->pending_content && !impl_->save_job && !impl_->bookmark_job &&
             !impl_->session.needs_save() && !impl_->sleep_destination_captured &&
-            impl_->statistics_milliseconds() >= impl_->statistics_commit_after_ms &&
             impl_->view != View::PowerMenu && impl_->view != View::PowerOff && impl_->view != View::Sleeping) ||
            (impl_->library_listing_dirty && impl_->library_work_allowed()) ||
            !!impl_->cover_job || impl_->pending_covers.has_value() || !!impl_->counting_job ||

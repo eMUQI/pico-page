@@ -26,6 +26,99 @@ static std::string get(const fs::path& path) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
+static void library_file_tests(const fs::path& root) {
+    const FileStore store(root.string());
+    const auto language = i18n::Language::SimplifiedChinese;
+    const auto record = root / "PicoPage/data/library-move.txt";
+    const auto recent = root / "PicoPage/data/recent-books.txt";
+    const auto last = root / "PicoPage/data/last-book.txt";
+    std::string error;
+    put(root / "Books/a.epub", "book a");
+    put(root / "Books/a.epub.picopage/bookmarks.json", "marks a");
+    put(root / "Books/b.txt", "book b");
+    assert(store.create_library_folder("Books/小说") == StoreStatus::Ok);
+    assert(store.create_library_folder("Books/小说") == StoreStatus::NameInUse);
+    for (const auto* name : {"", ".hidden", "a/b", "a:b", "tail.", "tail ", "x.picopage", "tab\t"}) assert(!valid_library_name(name));
+    assert(valid_library_name("背影 - 朱自清.epub") && !valid_library_name(std::string(241, 'a')));
+    assert(store.create_library_folder("Books/a:b") == StoreStatus::UnsafePath);
+    assert(store.create_library_folder("PicoPage/x") == StoreStatus::UnsafePath);
+
+    const ReadingRecord progress{"book-a", "revision", "writer", 1, {"chapter", "/body/p[1]", 3}};
+    assert(store.save_progress("Books/a.epub", progress).status == StoreStatus::Ok);
+    store.save_cache(FileStore::position_cache_name("Books/a.epub"),
+                     store.encode_cached_position("Books/a.epub", progress, "第一章", "12%", language));
+    assert(store.save_last_book("Books/b.txt", error) == StoreStatus::Ok);
+    assert(store.save_last_book("Books/a.epub", error) == StoreStatus::Ok);
+    assert(store.move_library_item("Books/a.epub", "Books/小说/甲.epub", language) == StoreStatus::Ok);
+    assert(!fs::exists(root / "Books/a.epub") && !fs::exists(root / "Books/a.epub.picopage") && !fs::exists(record));
+    assert(get(root / "Books/小说/甲.epub") == "book a" && get(root / "Books/小说/甲.epub.picopage/bookmarks.json") == "marks a");
+    assert(store.recalled_position("Books/小说/甲.epub", language) == std::make_pair(std::string("第一章"), std::string("12%")));
+    assert(store.load_last_book(error) == std::optional<std::string>("Books/小说/甲.epub"));
+
+    assert(store.move_library_item("Books/小说", "Books/小说/内", language) == StoreStatus::Invalid);
+    assert(store.move_library_item("Books/小说", "Books/读完", language) == StoreStatus::Ok);
+    const auto books = store.load_recent_books(error);
+    assert(books.size() == 2 && books[0].path == "Books/读完/甲.epub" && books[1].path == "Books/b.txt");
+    assert(store.recalled_position("Books/读完/甲.epub", language).second == "12%");
+    assert(store.remove_library_item("Books/读完") == StoreStatus::FolderNotEmpty && fs::exists(root / "Books/读完/甲.epub"));
+
+    put(root / "Books/读完/b.txt", "other b");
+    assert(store.move_library_item("Books/b.txt", "Books/读完/b.txt", language) == StoreStatus::NameInUse);
+    assert(get(root / "Books/读完/b.txt") == "other b" && get(root / "Books/b.txt") == "book b");
+    put(root / "Books/c.txt.picopage/progress.json", "kept");
+    put(root / "Books/b.txt.picopage/progress.json", "own");
+    assert(store.move_library_item("Books/b.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
+    assert(get(root / "Books/c.txt.picopage/progress.json") == "kept" && !fs::exists(record));
+    put(root / "Books/unopened.txt", "never opened");
+    assert(store.move_library_item("Books/unopened.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
+    assert(fs::exists(root / "Books/unopened.txt") && !fs::exists(root / "Books/c.txt") && !fs::exists(record));
+    fs::remove(root / "Books/unopened.txt");
+    assert(store.move_library_item("Books/b.txt", "Books/b.pdf", language) == StoreStatus::UnsafePath);
+    assert(store.move_library_item("Books/b.txt", "Books/没有/b.txt", language) == StoreStatus::Missing);
+
+    assert(store.remove_library_item("Books/b.txt") == StoreStatus::Ok);
+    assert(!fs::exists(root / "Books/b.txt") && get(root / "Books/b.txt.picopage/progress.json") == "own");
+    assert(store.create_library_folder("Books/空") == StoreStatus::Ok && store.remove_library_item("Books/空") == StoreStatus::Ok);
+    assert(store.remove_library_item("Books/读完/甲.epub.picopage") == StoreStatus::UnsafePath);
+
+    put(root / "Books/旧书/a.epub.picopage/progress.json", "left");
+    put(root / "Books/旧书/a.epub.picopage/bookmarks/one.json", "left");
+    put(root / "Books/旧书/._a.epub", "mac");
+    put(root / "Books/旧书/.DS_Store", "mac");
+    put(root / "Books/旧书/notes.pdf", "mine");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::FolderNotEmpty);
+    assert(get(root / "Books/旧书/a.epub.picopage/progress.json") == "left" && fs::exists(root / "Books/旧书/._a.epub"));
+    fs::remove(root / "Books/旧书/notes.pdf");
+    fs::create_directories(root / "Books/旧书/内");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::FolderNotEmpty && fs::exists(root / "Books/旧书/a.epub.picopage"));
+    fs::remove(root / "Books/旧书/内");
+    assert(store.remove_library_item("Books/旧书") == StoreStatus::Ok && !fs::exists(root / "Books/旧书"));
+
+    const auto interrupted = [&](bool book_moved, bool companion_moved) {
+        fs::remove_all(root / "Books/x"); fs::remove_all(root / "Books/y");
+        put(root / (book_moved ? "Books/y/d.epub" : "Books/x/d.epub"), "book d");
+        put(root / (companion_moved ? "Books/y/d.epub.picopage/bookmarks.json" : "Books/x/d.epub.picopage/bookmarks.json"), "marks d");
+        fs::create_directories(root / "Books/y");
+        put(last, "Books/x/d.epub\n");
+        put(recent, "PPRECENT1\n0\tBooks/x/d.epub\n0\tBooks/y/d.epub\n");
+        put(record, "PPMOVE1\nBooks/x/d.epub\nBooks/y/d.epub\n");
+        store.finish_library_move();
+        assert(!fs::exists(record));
+        const std::string home = book_moved ? "Books/y/d.epub" : "Books/x/d.epub";
+        assert(get(root / home) == "book d" && get(root / (home + ".picopage/bookmarks.json")) == "marks d");
+        assert(store.load_last_book(error) == std::optional<std::string>(home));
+        assert(store.load_recent_books(error).size() == (book_moved ? 1 : 2) && error.empty());
+    };
+    interrupted(false, false);
+    interrupted(true, false);
+    interrupted(true, true);
+    put(record, "PPMOVE1\n../x\nBooks/y\n");
+    store.finish_library_move();
+    assert(!fs::exists(record));
+    fs::remove_all(root / "Books");
+    fs::remove_all(root / "PicoPage");
+}
+
 static void timezone_settings_tests(const fs::path& root) {
     const FileStore store(root.string());
     const auto global = root / "PicoPage/settings.toml";
@@ -1034,6 +1127,7 @@ int main() {
     bookmark_tests(root, store);
     dictionary_files_tests(root, store);
     clock_sync_tests(root / "clock");
+    library_file_tests(root / "library");
     timezone_settings_tests(root / "timezone");
 
     fs::remove_all(root);

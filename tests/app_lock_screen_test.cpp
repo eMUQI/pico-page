@@ -66,38 +66,33 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         use_unified_footer_layout(card);
         ReaderApp app(card.string(), "selection-layout", true, true); Driver driver{app};
         assert(app.initialize()); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         FileStore settings_store(card.string());
-        const auto saved_settings = read(card / "PicoPage/settings.toml");
-        const std::pair<int, int> cell_hits[] = {{341, 283}, {342, 192}, {36, 284}, {647, 375}};
+        constexpr int cell_controls[] = {Control::SleepFramedCover, Control::SleepReading, Control::SleepSimple, Control::SleepCustom};
         for (int selected = 0; selected < 4; ++selected) {
-            driver.tap(cell_hits[selected].first, cell_hits[selected].second); driver.present();
+            if (selected) { driver.tap(cell_controls[selected]); driver.present(); }
             for (int cell = 0; cell < 4; ++cell)
-                assert(app.canvas().pixel(44 + (cell % 2) * 306, 200 + (cell / 2) * 92) == (cell == selected ? 1 : 15));
-            assert(read(card / "PicoPage/settings.toml") == saved_settings);
+                assert(app.canvas().pixel(102 + cell * 160, 455) == (cell == selected ? 1 : 15));
+            constexpr const char* styles[] = {"framed_cover", "reading", "simple", "custom"};
+            assert(settings_store.load_settings().settings.sleep_screen == styles[selected]);
         }
         const auto overlay_off = app.canvas().pixels();
-        driver.tap(24, 552); driver.present();
-        assert(app.canvas().pixels() != overlay_off && !settings_store.load_settings().settings.sleep_overlay);
+        driver.tap(Control::SleepOverlay); driver.present();
+        assert(app.canvas().pixels() != overlay_off && settings_store.load_settings().settings.sleep_overlay);
         driver.refresh();
-        driver.tap(659, 655); driver.present(); assert(app.canvas().pixels() == overlay_off);
-        driver.tap(24, 552); driver.present(); driver.tap(150, 1120); driver.present();
-        assert(read(card / "PicoPage/settings.toml") == saved_settings);
-        driver.tap(340, 640); driver.present();
-        assert(app.canvas().pixel(44, 200) == 1);
-        driver.tap(647, 375); driver.present(); driver.tap(659, 655); driver.present();
-        driver.tap(500, 1120); driver.present();
+        driver.tap(Control::SleepOverlay); driver.present(); assert(app.canvas().pixels() == overlay_off);
+        driver.tap(Control::SleepOverlay); driver.present(); driver.tap(Control::Back); driver.present();
         assert(settings_store.load_settings().settings.sleep_screen == "custom" && settings_store.load_settings().settings.sleep_overlay);
-        driver.tap(340, 640); driver.present(); driver.tap(150, 450); driver.present(); driver.complete_content();
+        driver.tap(Control::PowerSettings); driver.present(); driver.tap(Control::SleepChoose); driver.present(); driver.complete_content();
         assert(app.view() == View::LockScreens);
         for (int selected = 0; selected < 6; ++selected) {
-            driver.tap(24, 300 + selected * 90); driver.present();
+            driver.tap(Control::LockScreenBase + selected); driver.present();
             for (int row = 0; row < 6; ++row)
-                assert(app.canvas().pixel(624, 345 + row * 90) == (row == selected ? 1 : 15));
-            assert(settings_store.load_settings().settings.sleep_image.empty());
+                assert(choice_marked(app, Control::LockScreenBase + row) == (row == selected));
+            const char* const names[] = {"01.png", "02.png", "03.png", "04.png", "05.png", long_name.c_str()};
+            assert(settings_store.load_settings().settings.sleep_image == names[selected]);
         }
-        driver.refresh(); driver.tap(300, 848); assert(!app.pending_frame());
-        driver.tap(450, 1020); driver.present(); driver.tap(500, 1120); driver.present();
+        driver.refresh(); driver.tap(300, 1000); assert(!app.pending_frame());
         assert(settings_store.load_settings().settings.sleep_image == long_name);
     }
     write(root / "LockScreens/01.png", png);
@@ -366,34 +361,34 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         assert(sleep_frame(app)); driver.present();
         assert(app.canvas().pixels() == expected.pixels() && graphics::image_decode_count() == decoded);
         app.wake(); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         assert(app.view() == View::PowerSettings);
-        driver.tap(300, 610); driver.present();
-        assert(FileStore(overlay_root.string()).load_settings().settings.sleep_overlay);
+        driver.tap(Control::SleepOverlay); driver.present();
+        assert(!FileStore(overlay_root.string()).load_settings().settings.sleep_overlay);
         ContentJob::fail_starts_for_test(ContentJob::Kind::LockScreenPreview, 1, ContentJob::StartFailure::TaskCreate);
-        driver.tap(480, 470); driver.present(); driver.complete_content();
-        assert(app.view() == View::PowerSettings && FileStore(overlay_root.string()).load_settings().settings.sleep_overlay);
-        driver.tap(480, 470); driver.present(); driver.complete_content();
+        driver.tap(Control::SleepPreview); driver.present(); driver.complete_content();
+        assert(app.view() == View::PowerSettings && !FileStore(overlay_root.string()).load_settings().settings.sleep_overlay);
+        driver.tap(Control::SleepPreview); driver.present(); driver.complete_content();
         assert(app.view() == View::LockScreenPreview);
-        driver.refresh(); driver.tap(300, 1140); driver.present();
+        driver.refresh(); driver.tap(Control::Back); driver.present();
         assert(app.view() == View::PowerSettings);
-        driver.tap(300, 610); driver.present();
+        driver.tap(Control::SleepOverlay); driver.present();
         auto preview_expected = app.canvas();
         assert(graphics::composite_image_layer(preview_expected, layer, 0, 1216));
         const auto before_preview = graphics::image_decode_count();
-        driver.tap(480, 470); driver.present(); driver.complete_content();
+        driver.tap(Control::SleepPreview); driver.present(); driver.complete_content();
         assert(app.view() == View::LockScreenPreview && graphics::image_decode_count() == before_preview);
         assert(std::equal(preview_expected.pixels().begin() + 120 * 342, preview_expected.pixels().begin() + 1048 * 342,
                           app.canvas().pixels().begin() + 120 * 342));
-        driver.tap(300, 1140); driver.present(); driver.tap(150, 1120); driver.present();
+        driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present();
         assert(app.view() == View::Settings && FileStore(overlay_root.string()).load_settings().settings.sleep_overlay);
         for (bool started : {false, true}) {
             use_unified_footer_layout(overlay_root);
             ReaderApp sleeping(overlay_root.string(), "preview-sleep", true, true); Driver sleep_driver{sleeping};
             assert(sleeping.initialize()); sleep_driver.present();
-            sleep_driver.tap(600, 50); sleep_driver.present(); sleep_driver.tap(340, 640); sleep_driver.present();
+            sleep_driver.tap(Control::Settings); sleep_driver.present(); sleep_driver.tap(Control::PowerSettings); sleep_driver.present();
             ContentJob::delay_starts_for_test(ContentJob::Kind::LockScreenPreview, std::chrono::seconds(30));
-            sleep_driver.tap(480, 470); sleep_driver.present();
+            sleep_driver.tap(Control::SleepPreview); sleep_driver.present();
             if (started) sleeping.poll_background();
             assert(sleeping.view() == View::Loading && sleeping.content_busy());
             assert(sleep_frame(sleeping)); sleep_driver.present();
@@ -578,7 +573,7 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
             }
             assert(!app.power_menu_pending());
             suppressed.clear();
-            driver.tap(300, 1120); driver.present();
+            driver.tap(Control::PowerCancel); driver.present();
             assert(app.view() == View::Library && app.canvas().pixels() == original);
         } else if (fail_frame) {
             assert(app.view() == View::Error && app.status().find("屏幕局部更新失败") != std::string::npos);
@@ -718,14 +713,14 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         assert(graphics::image_decode_count() > decodes);
         assert(*app.saved_record() == saved);
         assert(std::equal(body.begin(), body.begin() + 1128 * app.canvas().stride(), app.canvas().pixels().begin()));
-        driver.tap(342, 500); driver.present(); driver.tap(50, 50); driver.present();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
         assert(app.view() == View::Library);
         for (int i = 0; i < 2; ++i) {
             assert(sleep_frame(app)); driver.present();
             app.wake(); driver.present(); app.poll_background();
             assert(app.view() == View::Library && !app.content_busy() && *app.saved_record() == saved);
             assert(app.status().find("简洁屏保") != std::string::npos);
-            assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 1120);
+            assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 1144);
             driver.present();
         }
     }
@@ -759,18 +754,17 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         auto expected = run(true, "02.PNG"); assert(expected.image);
         assert(app.canvas().pixels() == expected.image->pixels());
         app.wake(); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         assert(app.view() == View::PowerSettings);
-        driver.tap(480, 350); driver.present(); driver.tap(330, 470); driver.present(); driver.complete_content();
+        driver.tap(Control::SleepChoose); driver.present(); driver.complete_content();
         assert(app.view() == View::LockScreens); driver.refresh();
-        driver.tap(300, 190); driver.present(); driver.tap(450, 1020); driver.present();
-        driver.tap(500, 1120); driver.present();
+        driver.tap(Control::SleepRotation); driver.present(); driver.tap(Control::Back); driver.present();
         assert(store.load_settings().settings.sleep_image.empty());
     }
     {
         const auto switched = root / "CoverSwitch";
         write(switched / "LockScreens/custom.png", png);
-        write(switched / "PicoPage/settings.toml", "schema_version=1\n[power]\nsleep_screen='cover'\nsleep_image='custom.png'\n");
+        write(switched / "PicoPage/settings.toml", "schema_version=1\n[power]\nsleep_screen='framed_cover'\nsleep_image='custom.png'\n");
         fs::create_directories(switched / "Books");
         fs::copy_file(fixtures / "image-cover.epub", switched / "Books/cover.epub");
         use_unified_footer_layout(switched);
@@ -779,13 +773,13 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         assert(sleep_frame(app)); driver.present();
         const auto default_sleep_pixels = app.canvas().pixels();
         app.wake(); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
-        driver.tap(480, 350); driver.present(); driver.tap(500, 1120); driver.present();
-        driver.tap(60, 50); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
+        driver.tap(Control::SleepCustom); driver.present();
+        driver.tap(Control::Back); driver.present(); driver.tap(Control::Back); driver.present();
         opened(app, "Books/cover.epub"); driver.present();
         driver.complete_content();
-        driver.tap(342, 500); driver.present(); driver.tap(50, 50); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         assert(app.view() == View::PowerSettings);
         const auto prepare_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (std::string(app.background_state()) != "sleep-cover") {
@@ -795,11 +789,12 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
             assert(std::chrono::steady_clock::now() < prepare_deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        driver.tap(150, 240); driver.present(); driver.tap(500, 1120); driver.present();
-        assert(app.view() == View::Settings);
+        driver.tap(Control::SleepFramedCover); driver.present();
+        assert(app.view() == View::PowerSettings);
         assert(!app.prepare_sleep() && app.sleep_pending());
         assert(sleep_frame(app)); driver.present();
-        assert(app.canvas().pixels() == default_sleep_pixels);
+        assert(std::equal(default_sleep_pixels.begin(), default_sleep_pixels.begin() + 1120 * app.canvas().stride(),
+                          app.canvas().pixels().begin()));
     }
     for (const bool usb : {true, false}) {
         use_unified_footer_layout(root);
@@ -807,9 +802,9 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         assert(app.initialize()); driver.present();
         app.background_step();
         assert(std::string(app.background_state()) == "sleep-cover");
-        driver.tap(600, 50); driver.present(); driver.tap(300, 180); driver.present();
+        driver.tap(Control::Import); driver.present();
         assert(app.view() == View::Import);
-        driver.tap(342, usb ? 330 : 660);
+        driver.tap(usb ? Control::UsbStart : Control::WifiUpload);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         for (;;) {
             const bool ready = usb ? app.take_usb_transfer_action() == UsbTransferAction::Start :
@@ -835,9 +830,9 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         app.wake(); driver.present(); app.poll_background();
         assert(app.view() == View::Library && app.status().find("简洁屏保") != std::string::npos);
         if (app.pending_frame()) driver.present();
-        for (const auto& point : {std::pair{150, 240}, std::pair{480, 240}, std::pair{150, 350}}) {
-            driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
-            driver.tap(point.first, point.second); driver.present(); driver.tap(500, 1120); driver.present();
+        for (const int choice : {Control::SleepFramedCover, Control::SleepReading, Control::SleepSimple}) {
+            driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
+            driver.tap(choice); driver.present();
             assert(sleep_frame(app)); driver.present(); app.wake(); driver.present(); app.poll_background();
             assert(app.view() == View::Settings);
             driver.close(); driver.present(); assert(app.view() == View::Library);

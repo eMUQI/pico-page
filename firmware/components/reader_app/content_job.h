@@ -7,6 +7,7 @@
 #include "page_cache.h"
 #include "content_cache.h"
 #include "statistics_work.h"
+#include "library_edit.h"
 #include "library_listing.h"
 #include "pico_page/graphics.h"
 #include "pico_page/store.h"
@@ -35,13 +36,20 @@ struct CoverEntry {
     std::size_t bytes;
 };
 CoverEntry cover_entry(const std::string& relative, const struct stat& info, int width, int height, bool crop);
+inline bool txt_name(std::string name) {
+    for (auto &c : name)
+        if (c >= 'A' && c <= 'Z') c += 32;
+    return name.size() > 4 && name.substr(name.size() - 4) == ".txt";
+}
 struct LibraryItemDetails {
-    std::string status, position;
+    std::string status, position, percent, title, author;
     std::optional<std::vector<std::uint8_t>> cover;
 };
 void read_library_labels(const FileStore& store, const std::string& root, const std::string& path,
                          i18n::Language language, bool status, bool position, bool recently_opened,
                          LibraryItemDetails& item);
+void read_book_names(const FileStore& store, const std::string& root, const std::string& path,
+                     LibraryItemDetails& item, const std::function<bool()>& stop = {});
 
 inline constexpr std::size_t kCoverFailureBytes = 71;
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind);
@@ -149,7 +157,7 @@ struct LibraryScanWork {
 
 class ContentJob {
 public:
-    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan, PrepareManagement, ManageBook };
+    enum class Kind { Pagination, FontIdentity, Image, ImageViewer, Open, Chapter, SaveProgress, LibraryCovers, PageCacheRead, PageCacheWrite, Inspect, SleepCover, MapUpload, MapDownload, SaveBookmarks, LockScreenList, LockScreen, ContentCacheWrite, LockScreenPreview, DictionaryList, DictionaryPrepare, DictionaryLookup, DictionaryRead, DictionaryPage, StorageScan, ClearCache, ReadingStatistics, LibraryScan, PrepareManagement, ManageBook, EditLibrary };
     static bool dictionary_kind(Kind kind) {
         return kind == Kind::DictionaryList || kind == Kind::DictionaryPrepare ||
                kind == Kind::DictionaryLookup || kind == Kind::DictionaryRead || kind == Kind::DictionaryPage;
@@ -167,6 +175,7 @@ public:
         std::shared_ptr<StatisticsWork> statistics;
         std::shared_ptr<LibraryScanWork> library_scan;
         std::shared_ptr<BookManagementWork> management;
+        std::shared_ptr<LibraryEditWork> library_edit;
         bool sleep_overlay = false;
         std::shared_ptr<graphics::Canvas> lock_background;
         std::string lock_screen_shown;

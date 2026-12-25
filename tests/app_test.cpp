@@ -23,6 +23,7 @@ int main(int argc, char** argv) {
             else if (suite == "txt") run_app_txt_suite(ctx);
             else if (suite == "sync") run_app_sync_suite(ctx);
             else if (suite == "bookmarks") run_app_bookmarks_suite(ctx);
+            else if (suite == "organize") run_app_organize_suite(ctx);
             else { std::cerr << "Unknown suite: " << suite << '\n'; return 2; }
             fs::remove_all(ctx.card);
             return 0;
@@ -41,6 +42,7 @@ int main(int argc, char** argv) {
     run_app_sync_suite(ctx);
     run_app_sleep_suite(ctx);
     run_app_bookmarks_suite(ctx);
+    run_app_organize_suite(ctx);
     run_app_card_flow_suite(ctx);
     fs::remove_all(ctx.card);
     std::cout << "reader app display, progress protection, typography, cover and stale network checks: passed\n";

@@ -35,6 +35,9 @@ enum class View {
     StorageSettings,
     InputSettings,
     BookManagement,
+    OrganizeMove,
+    OrganizeDelete,
+    OrganizeResult,
     SyncSettings,
     Portal,
     Loading,
@@ -183,6 +186,10 @@ class ReaderApp {
     bool initialize();
 #ifndef ESP_PLATFORM
     void set_statistics_clock_for_test(std::function<StatisticsClock()> source);
+    /** Bounds of the first enabled control with this id on the current screen. */
+    std::optional<RefreshRegion> control_bounds_for_test(int id) const;
+    /** Bounds of an on-screen key by label; "\n" names the confirm key and "\b" the backspace key. */
+    std::optional<RefreshRegion> key_bounds_for_test(const std::string& label) const;
 #endif
     /** Refuses during active sync or portal work; cancelled HTTP may drain while local reading resumes. */
     bool open_book(const std::string &relative_path);

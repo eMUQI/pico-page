@@ -4,6 +4,18 @@ namespace pico_page::app_test {
 
 namespace {
 
+bool shows_sleep_cover(const ReaderApp& app) {
+    return app.canvas().pixel(150, 300) == 0 && app.canvas().pixel(150, 600) == 5 && app.canvas().pixel(50, 100) == 15;
+}
+
+bool shows_filled_sleep_cover(const ReaderApp& app) {
+    return app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5 && app.canvas().pixel(20, 1100) == 1;
+}
+
+bool shows_library_illustration(const ReaderApp& app) {
+    return app.canvas().pixel(276, 334) == 1 && app.canvas().pixel(260, 483) == 1 && app.canvas().pixel(300, 700) == 15;
+}
+
 void run_sleep_worker_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
@@ -23,26 +35,69 @@ void run_sleep_worker_checks(const Context& ctx) {
         const auto replacement = read(config);
         app.card_unavailable(CardIssue::Unreadable); driver.present();
         assert(app.view() == View::Library && !app.content_busy());
-        driver.tap(600, 50); driver.present();
+        driver.tap(Control::Settings); driver.present();
         assert(app.view() == View::Settings);
         shot("wake-card-settings", app);
         driver.tap(340, 640); driver.tap(600, 750); driver.tap(500, 1120);
         assert(!app.pending_frame() && app.auto_sleep_minutes() == 10);
-        driver.tap(300, 160); driver.present(); assert(app.view() == View::Help);
-        driver.tap(300, 1040); assert(app.view() == View::Onboarding && app.prepare_frame());
+        driver.tap(Control::Help); driver.present(); assert(app.view() == View::Help);
+        driver.tap(Control::HelpPageBase); driver.present(); driver.tap(Control::OnboardingReplay); assert(app.view() == View::Onboarding && app.prepare_frame());
         app.complete_frame(true);
-        driver.tap(300, 480); assert(app.pending_frame() && app.prepare_frame()); app.complete_frame(true);
+        driver.tap(Control::LanguageEnglish); assert(app.pending_frame() && app.prepare_frame()); app.complete_frame(true);
         assert(app.language() == i18n::Language::SimplifiedChinese);
-        driver.tap(50, 50); driver.present(); assert(app.view() == View::Help);
-        driver.tap(50, 50); driver.present(); assert(app.view() == View::Settings);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Help);
+        driver.tap(Control::Back); driver.present(); assert(app.view() == View::Settings);
         assert(sleep_frame(app)); driver.present(); app.wake(); driver.present();
         assert(app.view() == View::Settings && !app.open_book("Books/book.epub") && !app.prepare_usb_transfer());
-        driver.tap(300, 260); driver.present(); assert(app.view() == View::PowerMenu);
-        driver.tap(300, 650);
+        driver.tap(Control::PowerMenu); driver.present(); assert(app.view() == View::PowerMenu);
+        driver.tap(Control::PowerRestart);
         const auto request = app.take_power_request();
         assert(request.action == PowerAction::Restart && app.prepare_power(request));
         driver.present();
         assert(read(config) == replacement && read(card / "OldCard/PicoPage/settings.toml") == original);
+    }
+    for (const std::string screen : {"cover", "reading", "simple"}) {
+        const auto root = card / ("SleepWhileLoading-" + screen);
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        write(root / "PicoPage/settings.toml", read(root / "PicoPage/settings.toml") + "[power]\nsleep_screen = \"" + screen + "\"\n");
+        ReaderApp app(root.string(), "sleep-loading", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto turn_until_loading = [&] {
+            for (int turns = 0; turns < 20; ++turns) {
+                driver.key(Input::K3);
+                if (!app.pending_frame() && app.content_busy()) return;
+                driver.present(); driver.complete_content();
+            }
+            assert(!"no chapter load started");
+        };
+        turn_until_loading();
+        auto shown = *app.saved_record();
+        assert(app.begin_sleep());
+        if (app.pending_frame()) app.complete_frame(true);
+        while (!app.prepare_sleep()) assert(app.sleep_pending());
+        app.complete_frame(true);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+        turn_until_loading(); app.poll_background();
+        assert(app.begin_sleep());
+        if (app.pending_frame()) app.complete_frame(true);
+        app.prepare_sleep(); app.cancel_sleep();
+        driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor != shown.anchor);
+        driver.key(Input::K1); driver.present(); driver.complete_content();
+        turn_until_loading(); app.poll_background();
+        shown = *app.saved_record();
+        assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
+        shot(("sleep-loading-" + screen).c_str(), app);
+        app.wake(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+        assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
+        app.wake(); driver.present();
+        assert(app.view() == View::Library);
     }
     {
         const auto root = card / "SleepSaveFailure";
@@ -65,12 +120,12 @@ void run_sleep_worker_checks(const Context& ctx) {
         app.cancel_sleep();
         assert(app.view() == View::Error && app.pending_frame());
         driver.present();
-        driver.tap(500, 1120); driver.present();
+        driver.tap(Control::SaveRetry); driver.present();
         assert(app.view() == View::Error && app.status().find("进度未保存") != std::string::npos);
         FileStore store(root.string());
         assert(store.load_progress("Books/book.epub", saved.book_id, saved.content_revision).record == saved);
         fs::remove(temporary);
-        driver.tap(500, 1120); driver.present(); driver.complete_content();
+        driver.tap(Control::SaveRetry); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor == next);
         assert(store.load_progress("Books/book.epub", saved.book_id, saved.content_revision).record == app.saved_record());
         assert(sleep_frame(app));
@@ -115,7 +170,7 @@ void run_sleep_worker_checks(const Context& ctx) {
                 assert(app.view() == View::Tools);
             } else assert(*app.saved_record() == saved && app.canvas().pixels() == restored_pixels);
         }
-        driver.tap(50, 50); driver.present();
+        driver.tap(Control::Library); driver.present();
         assert(app.view() == View::Library && app.can_long_press_at(300, 220));
         assert(!app.can_long_press_at(50, 50));
         assert(sleep_frame(app)); driver.present(); app.wake(false); driver.present();
@@ -153,12 +208,12 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(!app.pending_frame() && app.canvas().pixels() == body_pixels && *app.saved_record() == saved);
         assert(sleep_frame(app)); driver.present();
         assert(graphics::image_decode_count() == cold_decodes + 1 && app.view() == View::Sleeping);
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         assert(*app.saved_record() == saved);
         app.wake(); driver.present(); driver.complete_content();
         bool old_entry_written = false;
         for (const auto& entry : fs::directory_iterator(root / "PicoPage/cache/covers")) {
-            if (entry.path().filename().string().find("-684x1040c") == std::string::npos) continue;
+            if (entry.path().filename().string().find("-480x640") == std::string::npos) continue;
             auto bytes = read(entry.path());
             assert(bytes.rfind("PPCOVER4\n", 0) == 0);
             std::size_t header_end = 0;
@@ -170,13 +225,13 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(old_entry_written);
         assert(sleep_frame(app)); driver.present();
         assert(graphics::image_decode_count() == cold_decodes + 2);
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         app.wake(); driver.present(); driver.complete_content();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         const auto prepared_decodes = graphics::image_decode_count();
         assert(sleep_frame(app)); driver.present();
         assert(graphics::image_decode_count() == prepared_decodes && app.view() == View::Sleeping);
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         app.wake(); driver.present(); driver.complete_content();
         fs::remove_all(root / "PicoPage/cache/covers");
         while (app.save_due() || app.save_busy() || app.background_due()) {
@@ -188,35 +243,84 @@ void run_sleep_worker_checks(const Context& ctx) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         assert(graphics::image_decode_count() == prepared_decodes && app.book_pages());
-        const auto sleep_with_default_cover = [&] {
+        const auto sleep_without_book = [&] {
             assert(app.begin_sleep()); driver.present();
             assert(app.prepare_sleep() && !app.sleep_pending()); driver.present();
-            assert(app.view() == View::Sleeping && app.canvas().pixels() == default_sleep_pixels);
+            assert(app.view() == View::Sleeping);
+            assert(std::equal(default_sleep_pixels.begin(), default_sleep_pixels.begin() + 1120 * app.canvas().stride(),
+                              app.canvas().pixels().begin()));
             assert(*app.saved_record() == saved);
             app.wake(); driver.present();
         };
         driver.typography();
         assert(sleep_frame(app)); driver.present();
         assert(app.view() == View::Sleeping && *app.saved_record() == saved);
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         app.wake(); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading);
         driver.tap(342, 500); driver.present();
-        driver.tap(60, 50); driver.present();
+        driver.tap(Control::Library); driver.present();
         assert(app.view() == View::Library);
-        sleep_with_default_cover();
+        sleep_without_book();
         assert(app.view() == View::Library);
-        driver.tap(600, 50); driver.present();
-        driver.tap(340, 470); driver.present();
+        driver.tap(Control::Settings); driver.present();
+        driver.tap(Control::Refresh); driver.present();
         assert(app.view() == View::Refresh);
-        driver.tap(300, 270); driver.present(); driver.complete_content();
+        driver.tap(Control::Typography); driver.present(); driver.complete_content();
         assert(app.view() == View::Typography);
-        sleep_with_default_cover();
+        sleep_without_book();
         assert(app.view() == View::Settings);
-        driver.tap(60, 50); driver.present();
+        driver.tap(Control::Back); driver.present();
         assert(app.view() == View::Library);
-        driver.tap(100, 230); driver.present();
+        driver.tap(Control::Tools); driver.present();
         assert(app.view() == View::Reading && *app.saved_record() == saved);
+    }
+    {
+        const auto root = card / "SleepCoverStyles";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-cover-styles", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        const auto saved_style = [&] { return FileStore(root.string()).load_settings().settings.sleep_screen; };
+        const auto sleep_from_book = [&] {
+            opened(app, "Books/cover.epub"); driver.present(); driver.complete_content();
+            assert(sleep_frame(app)); driver.present();
+            assert(app.view() == View::Sleeping);
+        };
+        const auto choose_style = [&](int control) {
+            app.wake(); driver.present(); driver.complete_content();
+            driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+            driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
+            driver.tap(control); driver.present();
+        };
+        const auto sleep_from_settings = [&] {
+            assert(sleep_frame(app)); driver.present();
+            assert(app.view() == View::Sleeping && shows_library_illustration(app));
+            app.wake(); driver.present();
+        };
+        assert(sleep_frame(app)); driver.present();
+        assert(shows_library_illustration(app));
+        shot("sleep-no-book", app);
+        app.wake(); driver.present();
+        sleep_from_book();
+        assert(shows_sleep_cover(app));
+        shot("sleep-cover-framed", app);
+        choose_style(Control::SleepCover);
+        assert(saved_style() == "cover");
+        constexpr int thumbnail_x = 102, thumbnail_y = 300;
+        driver.tap(thumbnail_x, thumbnail_y);
+        assert(!app.pending_frame() && saved_style() == "cover");
+        shot("power-settings-filled-cover", app);
+        sleep_from_settings();
+        sleep_from_book();
+        assert(shows_filled_sleep_cover(app));
+        shot("sleep-cover-fill", app);
+        choose_style(Control::SleepFramedCover);
+        assert(saved_style() == "framed_cover");
+        sleep_from_settings();
+        sleep_from_book();
+        assert(shows_sleep_cover(app));
     }
     {
         const auto root = card / "SleepAdopt";
@@ -254,7 +358,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(app.view() == View::Sleeping);
         app.wake(); driver.present(); driver.complete_content();
         assert(sleep_frame(app)); driver.present();
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
     }
     {
         const auto root = card / "SleepHandoff";
@@ -289,19 +393,19 @@ void run_sleep_worker_checks(const Context& ctx) {
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        driver.present(); driver.tap(300, 1120); driver.present();
+        driver.present(); driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == View::Reading && app.canvas().pixels() == pixels);
         assert(std::string(app.background_state()) != "sleep-cover");
         const auto retry_decodes = graphics::image_decode_count();
         assert(sleep_frame(app)); driver.present();
         assert(graphics::image_decode_count() == retry_decodes + 1);
         assert(app.view() == View::Sleeping && *app.saved_record() == saved);
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         app.wake(); driver.present(); driver.complete_content();
         ContentJob::fail_starts_for_test(ContentJob::Kind::SleepCover, 1, ContentJob::StartFailure::InternalMemory);
         assert(app.prepare_sleep() && !app.sleep_pending()); driver.present();
         assert(app.view() == View::Sleeping && *app.saved_record() == saved);
-        assert(app.canvas().pixel(50, 900) != 5);
+        assert(!shows_sleep_cover(app));
         app.wake(); driver.present(); driver.complete_content();
         assert(sleep_frame(app)); driver.present();
         assert(app.view() == View::Sleeping && *app.saved_record() == saved);
@@ -309,7 +413,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         app.wake(); driver.present(); driver.complete_content();
         fs::remove(root / "PicoPage/cache/covers");
         assert(sleep_frame(app)); driver.present();
-        assert(app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5);
+        assert(shows_sleep_cover(app));
         assert(*app.saved_record() == saved);
     }
 }
@@ -325,12 +429,12 @@ void run_power_checks(const Context& ctx) {
         use_unified_footer_layout(home);
         ReaderApp app(home.string()); Driver driver{app};
         assert(app.initialize()); driver.present();
-        driver.tap(600, 50); driver.present(); driver.tap(340, 640); driver.present();
+        driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         assert(app.view() == View::PowerSettings);
-        driver.tap(600, 750); driver.present();
+        driver.tap(Control::SleepMore); driver.present();
         const auto draft = app.canvas().pixels();
         host_work::power_canvas_block_limit = 3;
-        driver.tap(300, 990);
+        driver.tap(Control::PowerMenu);
         assert(app.view() == View::PowerSettings && app.pending_frame() && !host_work::power_canvas_live_blocks);
         const auto buttons = 952 * app.canvas().stride();
         assert(std::equal(draft.begin() + buttons, draft.end(), app.canvas().pixels().begin() + buttons));
@@ -338,11 +442,11 @@ void run_power_checks(const Context& ctx) {
         driver.present();
         assert(app.canvas().pixels() == draft);
         host_work::power_canvas_block_limit = 8;
-        driver.tap(300, 990); driver.present();
+        driver.tap(Control::PowerMenu); driver.present();
         assert(app.view() == View::PowerMenu && host_work::power_canvas_live_blocks == 8);
-        driver.tap(100, 1100); driver.present();
+        driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == View::PowerSettings && app.canvas().pixels() == draft && !host_work::power_canvas_live_blocks);
-        driver.tap(100, 1100); driver.present();
+        driver.tap(Control::Back); driver.present();
         opened(app, "Books/book.epub"); driver.present();
         const auto saved = app.saved_record();
         driver.key(Input::K3);
@@ -369,7 +473,7 @@ void run_power_checks(const Context& ctx) {
             assert(app.take_power_request().action == PowerAction::None);
             host_work::power_canvas_block_limit = 8;
             assert(app.show_power_menu() && app.view() == View::PowerMenu && host_work::power_canvas_live_blocks == 8);
-            app.complete_frame(true); driver.tap(100, 1100); app.complete_frame(true);
+            app.complete_frame(true); driver.tap(Control::PowerCancel); app.complete_frame(true);
             assert(!host_work::power_canvas_live_blocks && app.view() == View::Reading && app.canvas().pixels() == pixels);
             assert(app.save_due() && app.saved_record() == saved);
         }
@@ -393,26 +497,29 @@ void run_power_checks(const Context& ctx) {
         driver.present(); driver.refresh();
         driver.key(Input::K1); driver.key(Input::K3);
         assert(!app.pending_frame() && app.take_power_request().action == PowerAction::None);
-        driver.tap(100, 1100);
+        driver.tap(Control::PowerCancel);
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
         driver.present();
         assert(app.view() == View::Reading && app.canvas().pixels() == pixels && app.saved_record() == before);
         driver.typography();
         const auto draft_view = app.view(); const auto draft_pixels = app.canvas().pixels();
-        assert(app.show_power_menu()); driver.present(); driver.tap(100, 1100); driver.present();
+        assert(app.show_power_menu()); driver.present(); driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == draft_view && app.canvas().pixels() == draft_pixels);
         assert(app.show_power_menu()); driver.present();
-        const int y = action == PowerAction::Shutdown ? 520 : 650;
-        driver.input_during_refresh(Input::TouchCenter, true, 300, y);
+        const auto button = app.control_bounds_for_test(action == PowerAction::Shutdown ? Control::PowerShutdown : Control::PowerRestart);
+        assert(button);
+        const int left = button->x, right = left + button->width, top = button->y, bottom = top + button->height;
+        const int x = left + button->width / 2, y = top + button->height / 2;
+        driver.input_during_refresh(Input::TouchCenter, true, x, y);
         assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-        driver.drag(300, y, {23, y, 300, y});
-        driver.drag(300, y, {300, y, 660, y});
-        driver.drag(300, y, {300, y - 45, 300, y});
-        driver.drag(300, y, {300, y, 300, y + 96});
+        driver.drag(x, y, {left - 1, y, x, y});
+        driver.drag(x, y, {x, y, right, y});
+        driver.drag(x, y, {x, top - 1, x, y});
+        driver.drag(x, y, {x, y, x, bottom});
         assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-        driver.drag(10, y, {10, y, 300, y});
+        driver.drag(left - 10, y, {left - 10, y, x, y});
         assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-        driver.drag(300, y, {298, y - 2, 303, y + 2});
+        driver.drag(x, y, {x - 2, y - 2, x + 3, y + 2});
         const auto request = app.take_power_request();
         assert(request.action == action && !request.without_save && !app.pending_frame());
         assert(app.take_power_request().action == PowerAction::None);
@@ -447,7 +554,7 @@ void run_power_checks(const Context& ctx) {
         driver.key(Input::K3); app.complete_frame(true);
         const auto sidecar = home / "Books/book.epub.picopage";
         fs::rename(sidecar, sidecar.string() + ".held"); write(sidecar, "not a directory");
-        assert(app.show_power_menu()); driver.present(); driver.tap(300, 520);
+        assert(app.show_power_menu()); driver.present(); driver.tap(Control::PowerShutdown);
         assert(!app.prepare_power(app.take_power_request()));
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
         driver.present();
@@ -458,7 +565,7 @@ void run_power_checks(const Context& ctx) {
             driver.drag(500, 1100, {353, 1100, 500, 1100});
             driver.input_during_refresh(Input::TouchCenter, true, 500, 1100);
             assert(app.take_power_request().action == PowerAction::None && !app.pending_frame());
-            driver.tap(500, 1100);
+            driver.tap(Control::PowerForce);
             const auto request = app.take_power_request();
             assert(request.action == PowerAction::Shutdown && request.without_save);
             assert(app.prepare_power(request)); app.complete_frame(false);
@@ -468,10 +575,10 @@ void run_power_checks(const Context& ctx) {
             assert(app.status().find("没有完整保存") != std::string::npos && app.saved_record() == previous);
             assert(!app.take_network_request());
         } else {
-            driver.tap(100, 1100); driver.present();
+            driver.tap(Control::PowerCancel); driver.present();
             assert(app.view() == View::Reading && app.saved_record() == previous);
             fs::remove(sidecar); fs::rename(sidecar.string() + ".held", sidecar);
-            assert(app.show_power_menu()); driver.present(); driver.tap(300, 650);
+            assert(app.show_power_menu()); driver.present(); driver.tap(Control::PowerRestart);
             assert(app.prepare_power(app.take_power_request())); driver.present();
             assert(app.saved_record()->anchor != previous->anchor);
             assert(app.status().find("已保存") != std::string::npos);
@@ -507,7 +614,7 @@ void run_power_checks(const Context& ctx) {
         assert(deferred.ready(!app.content_busy() && !app.pending_frame(), true) && deferred.menu());
         assert(app.show_power_menu()); deferred.clear(); driver.present();
         assert(app.view() == View::PowerMenu && app.saved_record() == saved && !app.take_network_request());
-        driver.tap(300, 1120); driver.present();
+        driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == View::Sync && app.saved_record() == saved);
     }
     for (const bool upload : {false, true}) {
@@ -526,16 +633,16 @@ void run_power_checks(const Context& ctx) {
         app.complete_network(request.id, 200, upload ? "{}" :
             R"({"progress":"/body[1]/DocFragment[1]/body[1]/h1[1]/text()[1].0","percentage":0.1})", "");
         driver.present();
-        if (upload) { driver.tap(180, 1164); driver.present(); }
+        if (upload) { driver.tap(Control::SyncUpload); driver.present(); }
         const auto sync_view = app.view(); const auto pixels = app.canvas().pixels();
         const auto recent = home / "PicoPage/data/last-book.txt";
         fs::rename(recent, recent.string() + ".held"); fs::create_directory(recent);
-        assert(app.show_power_menu()); driver.present(); driver.tap(300, 520);
+        assert(app.show_power_menu()); driver.present(); driver.tap(Control::PowerShutdown);
         assert(!app.prepare_power(app.take_power_request())); driver.present();
-        driver.tap(100, 1100); driver.present();
+        driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == sync_view && app.canvas().pixels() == pixels);
         fs::remove(recent); fs::rename(recent.string() + ".held", recent);
-        driver.tap(500, upload ? 1120 : 800); driver.present();
+        driver.tap(upload ? Control::SyncConfirm : Control::SyncJump); driver.present();
         if (upload) {
             const auto sent = app.take_network_request();
             assert(sent && sent->request.method == "PUT");
@@ -555,7 +662,7 @@ void run_power_checks(const Context& ctx) {
         const auto placeholders = app.canvas().pixels();
         app.poll_background();
         assert(app.show_power_menu()); driver.present();
-        driver.tap(100, 1100); driver.present();
+        driver.tap(Control::PowerCancel); driver.present();
         assert(app.view() == View::Library && app.background_due());
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (app.background_due()) {

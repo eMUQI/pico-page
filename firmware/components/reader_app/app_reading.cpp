@@ -18,7 +18,7 @@ bool ReaderApp::Impl::open(std::string path) {
     clear_body_cache();
     clear_prefetch();
     if (!safe_existing(root, path)) {
-        error(tr("书籍路径无效或包含符号链接"));
+        error(tr("找不到这本书。它可能已被移动或删除。"));
         return false;
     }
     if (has_book()) {
@@ -120,19 +120,17 @@ void ReaderApp::Impl::footer() {
     canvas.fill_rect(reading_footer::device_left, footer_top, 684 - reading_footer::device_left, 1216 - footer_top, 15);
     footer_charging = battery_charging;
     if (footer_device == reading_footer::Device::Clock) {
-        center(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes),
-               reading_footer::device_left, 1156,
-               684 - reading_footer::device_left, 24, 3);
+        label_right(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes), page_right, footer_text_top, 20, 120, muted);
     } else if (footer_device == reading_footer::Device::Battery) {
-        draw_battery_icon(623, 1175);
+        draw_battery_icon(page_right - 24, footer_text_top + 14, muted);
     }
 }
 
 void ReaderApp::Impl::draw_footer_position() {
     canvas.fill_rect(0, footer_top, reading_footer::device_left, 1216 - footer_top, 15);
     const auto& status = notice();
-    text(status.empty() && footer_position == reading_footer::Position::ChapterName ? body : ui,
-         status.empty() ? footer_position_text() : status, 36, 1156, 24, 476, 3);
+    label(status.empty() && footer_position == reading_footer::Position::ChapterName ? body : ui,
+          status.empty() ? footer_position_text() : status, page_left, footer_text_top, 20, reading_footer::device_left - page_left, muted);
     footer_pages_complete = status.empty() && pages_complete;
     footer_pages_failed = status.empty() && pages_failed;
 }
@@ -152,22 +150,18 @@ void ReaderApp::Impl::refresh_pagination_footer() {
     display.present(std::move(frame));
 }
 
-void ReaderApp::Impl::draw_battery_icon(int center_x, int center_y) {
+void ReaderApp::Impl::draw_battery_icon(int center_x, int center_y, std::uint8_t gray) {
     if (!battery_charging && !battery_percent) return;
-    constexpr int width = 46, height = 22, terminal_width = 3;
+    constexpr int width = 44, height = 22, terminal_width = 4, inset = 4;
     const int x = center_x - (width + terminal_width) / 2, y = center_y - height / 2;
-    outline(x, y, width, height, 2, 3);
-    canvas.fill_rect(x + width, center_y - 4, terminal_width, 8, 3);
+    outline(x, y, width, height, 2, gray);
+    canvas.fill_rect(x + width, center_y - 4, terminal_width, 8, gray);
     if (battery_charging) {
         static constexpr std::uint16_t bolt[] = {12, 28, 56, 112, 224, 510, 255, 14, 28, 56, 112, 224, 192};
         for (int row = 0; row < 13; ++row)
             for (int col = 0; col < 9; ++col)
-                if (bolt[row] & (1U << (8 - col))) canvas.pixel(x + (width - 9) / 2 + col, y + 4 + row, 3);
-    } else {
-        const int filled_cells = (*battery_percent + 19) / 20;
-        for (int cell = 0; cell < filled_cells; ++cell)
-            canvas.fill_rect(x + 4 + cell * 8, y + 4, 6, 14, 5);
-    }
+                if (bolt[row] & (1U << (8 - col))) canvas.pixel(x + (width - 9) / 2 + col, y + 4 + row, gray);
+    } else canvas.fill_rect(x + inset, y + inset, (width - 2 * inset) * *battery_percent / 100, height - 2 * inset, gray);
 }
 
 void ReaderApp::Impl::reclaim_caches() {
@@ -258,7 +252,7 @@ void ReaderApp::Impl::reclaim_caches() {
     if (counting_job && counting_job->request.session && counting_job->request.generation == counting_generation &&
         counting_blocked == chapter_index) return;
     const StageTimer timer{"cache_reclaim"};
-    if (!covers.empty()) { covers.clear(); ++cache_evictions; }
+    if (release_cover_images()) ++cache_evictions;
     bool dropped = false;
     constexpr std::size_t pressure_check_bytes = 16 * 1024;
     std::size_t reclaimed_since_check = pressure_check_bytes;
@@ -579,8 +573,9 @@ bool ReaderApp::Impl::render_body(std::size_t start) {
     }
     if (link_return) {
         canvas.fill_rect(0, 0, 684, 104, 15);
-        text(tr("‹ 返回原位置"), 28, 30, 28, 612);
-        canvas.line(0, 102, 683, 102, 1, 3);
+        chevron(page_left, 52, false);
+        label(tr("返回原位置"), page_left + 24, 34, 28, page_width - 24);
+        rule(102, 1, 0, 684);
         links.push_back({0, 0, 684, 104, LinkReturn});
     }
     const bool marked = bookmarked(page.start, page.end);
@@ -591,6 +586,11 @@ bool ReaderApp::Impl::render_body(std::size_t start) {
     }
     else clear_body_cache();
     return true;
+}
+
+void ReaderApp::Impl::draw_book_end() {
+    toast(tr("已到全书末尾"), reading_touch_bottom() - toast_height, {Library, tr("返回书库")});
+    if (!settings.fullscreen_reading) footer();
 }
 
 bool ReaderApp::Impl::show_page(std::size_t start, bool reverse_page_effect, PageTurnOrigin origin) {
@@ -660,18 +660,17 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
             change_part(chapter_index, [this, next, origin] {
                 if (load_chapter(chapter_index, next)) show_page(0, false, origin);
             });
-        } else if (chapter_index + 1 < document.spine().size()) {
+        } else {
             auto next = chapter_index + 1;
             while (next < document.spine().size() && !document.spine()[next].linear)
                 ++next;
-            if (next < document.spine().size()) expire_sync_return();
-            if (async_content && next < document.spine().size()) { begin_chapter(next, 0, ContentJob::Target::Start, 0, origin); return; }
-            if (next < document.spine().size() && load_chapter(next, 0, ChapterNavigation::Turn))
-                show_page(0, false, origin);
-        } else {
-            message = tr("已到全书末尾");
-            draw_tools();
-            overlay();
+            if (next >= document.spine().size()) {
+                if (hits.empty()) { draw_book_end(); overlay(); }
+                return;
+            }
+            expire_sync_return();
+            if (async_content) { begin_chapter(next, 0, ContentJob::Target::Start, 0, origin); return; }
+            if (load_chapter(next, 0, ChapterNavigation::Turn)) show_page(0, false, origin);
         }
     } else {
         if (offset == readable_offset(0)) {

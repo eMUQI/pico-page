@@ -143,6 +143,9 @@ struct Chapter {
 std::uint64_t identity_hash_count();
 std::uint64_t epub_open_count();
 
+/** Title and author from a TXT file name such as 《书名》作者：某某.txt. Other names give the whole stem and no author. */
+void read_txt_labels(std::string_view path, std::string& title, std::string& author);
+
 /** SHA-256 of a file, read in 8 KiB chunks. Empty on read failure or cancellation. */
 std::string sha256_file(const std::string& path, const std::function<bool()>& stop = {});
 
@@ -202,8 +205,11 @@ private:
 /** Frees all memory held by a chapter; assigning an empty chapter may keep string capacity. */
 void release(Chapter& chapter);
 
-/** Reading or Original parsed a complete, supported EPUB body with no content. */
+/** Reading or Original parsed a complete, supported EPUB body with no content. Linked style sheets are not inspected. */
 inline constexpr char kEmptyChapter[] = "Chapter body is empty";
+/** Reading or Original found no content but could not rule out content it does not support. */
+inline constexpr char kUnsupportedChapter[] = "Unsupported chapter body or style";
+inline bool chapter_shows_nothing(std::string_view error) { return error == kEmptyChapter || error == kUnsupportedChapter; }
 
 /** Exact load_chapter error when its stop callback requests cancellation. */
 inline constexpr char kChapterCancelled[] = "Chapter load cancelled";
@@ -344,6 +350,9 @@ public:
      */
     static bool read_cover(const std::string& path, std::vector<std::uint8_t>& bytes, std::string& error,
                            const std::function<bool()>& stop = {}, ContentFailureKind* failure_kind = nullptr);
+    /** Reads the package title and author without hashing the book. title stays empty when the package declares none. */
+    static bool read_labels(const std::string& path, std::string& title, std::string& author, std::string& error,
+                            const std::function<bool()>& stop = {}, ContentFailureKind* failure_kind = nullptr);
 private:
     enum class OpenMode { Book, Cover, Resources };
     bool open_impl(const std::string& path, std::string& error, OpenMode mode,

@@ -131,6 +131,27 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
     prefetch_done = true;
 }
 
+void ReaderApp::Impl::remember_cover(CoverThumbnail cover) {
+    const auto has_image = [](const auto& item) { return !item.pixels.empty(); };
+    std::size_t limit = kCoverlessBooks;
+    if (has_image(cover)) {
+        limit = kRoomyCoverSlots;
+#ifdef ESP_PLATFORM
+        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < kRoomyCoverFreeBytes) limit = kCoverSlots;
+#endif
+    }
+    const auto same_kind = [&](const auto& item) { return has_image(item) == has_image(cover); };
+    for (auto held = static_cast<std::size_t>(std::count_if(covers.begin(), covers.end(), same_kind)); held >= limit; --held)
+        covers.erase(std::find_if(covers.begin(), covers.end(), same_kind));
+    covers.push_back(std::move(cover));
+}
+
+bool ReaderApp::Impl::release_cover_images() {
+    const auto held = covers.size();
+    covers.erase(std::remove_if(covers.begin(), covers.end(), [](const auto& item) { return !item.pixels.empty(); }), covers.end());
+    return covers.size() != held;
+}
+
 void ReaderApp::Impl::poll_covers(bool input_pending) {
     if (poll_library_scan(input_pending)) return;
     if (!library_work_allowed() && (cover_job || pending_covers)) cancel_covers();
@@ -149,6 +170,8 @@ void ReaderApp::Impl::poll_covers(bool input_pending) {
                     for (auto j = library_begin(); j < end; ++j) {
                         if (library_listing.entries[j].path == source.path) {
                             library_listing.entries[j].status = std::move(item.status);
+                            library_listing.entries[j].title = item.title;
+                            library_listing.entries[j].author = item.author;
                             library_listing.entries[j].described = true;
                             changed = true;
                             break;
@@ -156,13 +179,16 @@ void ReaderApp::Impl::poll_covers(bool input_pending) {
                     }
                 }
                 if (source.position) {
-                    changed |= !item.position.empty();
-                    library_resume_position = std::move(item.position);
+                    changed |= !item.percent.empty() || !item.title.empty();
+                    auto& labels = library_resume_labels.emplace();
+                    labels.position = std::move(item.position);
+                    labels.percent = std::move(item.percent);
+                    labels.title = item.title;
+                    labels.author = item.author;
                 }
                 if (!source.cover) continue;
                 if (!item.cover) { retry = true; continue; }
-                if (covers.size() == kCoverSlots) covers.erase(covers.begin());
-                covers.push_back({source.path, 0, 0, std::move(*item.cover)});
+                remember_cover({source.path, 0, 0, std::move(*item.cover), std::move(item.title), std::move(item.author)});
                 changed = true;
             }
             if (job->result.deferred_library_covers) {
@@ -207,6 +233,8 @@ ReaderApp::Impl::Origin ReaderApp::Impl::origin_for(View source) const {
     case View::Dictionary:
         return body_origin;
     case View::Statistics: case View::Library: case View::BookDetails: case View::BookManagement:
+    case View::Import: case View::UsbTransfer: case View::Portal:
+    case View::OrganizeMove: case View::OrganizeDelete: case View::OrganizeResult:
         return Origin::Library;
     case View::Typography:
         return typography_from_settings ? Origin::Settings : body_origin;
@@ -216,8 +244,6 @@ ReaderApp::Impl::Origin ReaderApp::Impl::origin_for(View source) const {
         return onboarding_from_help ? Origin::Settings : Origin::Library;
     case View::Help:
         return help_from_settings ? Origin::Settings : Origin::Library;
-    case View::Import: case View::UsbTransfer: case View::Portal:
-        return import_from_settings ? Origin::Settings : Origin::Library;
     case View::Settings: case View::WifiSettings: case View::PowerSettings: case View::StorageSettings:
     case View::LanguageSettings: case View::LanguageTimezoneSettings: case View::TimezoneSettings:
     case View::InputSettings: case View::SyncSettings: case View::TextEntry: case View::LockScreens:
@@ -253,11 +279,17 @@ void ReaderApp::Impl::draw_image_viewer(bool full) {
         }
     }
     canvas.fill_rect(0, 0, 684, viewer_toolbar_height, 15);
-    text(tr("‹ 返回正文"), 28, 30, 28, 300);
-    canvas.line(viewer_action_left - 1, 0, viewer_action_left - 1, viewer_toolbar_height - 1, 1, 2);
-    center(trf("对比度 {level}/3", {{"level", std::to_string(image_contrast_level)}}), viewer_action_left, 30,
-           684 - viewer_action_left, 24);
-    canvas.line(0, viewer_toolbar_height - 1, 683, viewer_toolbar_height - 1, 1, 2);
+    chevron(page_left, 52, false);
+    label(tr("返回正文"), page_left + 24, 34, 28, 300);
+    constexpr int dot_pitch = 34;
+    const int dots_left = page_right - (viewer_contrast_levels - 1) * dot_pitch - 14;
+    for (int i = 0; i < viewer_contrast_levels; ++i) {
+        const float x = dots_left + 7.f + i * dot_pitch;
+        if (i < image_contrast_level) disc(x, 52, 7.f);
+        else ring(x, 52, 5.75f);
+    }
+    label_right(tr("对比度"), dots_left - 24, 36, 24, 180);
+    rule(viewer_toolbar_height - 2, 1, 0, 684);
     image_viewing = true;
     view = View::Reading;
     overlay(full);
@@ -285,7 +317,7 @@ bool ReaderApp::Impl::begin_image(std::size_t start, const graphics::Page& plann
     request.generation = foreground_generation; request.chapter = chapter_index;
     request.part = chapter.part; request.offset = start;
     pending_content = std::move(request);
-    clear_prefetch(); covers.clear(); make_room_for_cold_image();
+    clear_prefetch(); release_cover_images(); make_room_for_cold_image();
 #ifdef ESP_PLATFORM
     if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ContentJob::cold_image_memory_required_bytes + 256U * 1024) {
         recent_chapter_cache.reset(); recent_cache_write_needed = false;
@@ -369,7 +401,7 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
         content_loading = true; view = View::Loading; hits.clear(); loading_cancel = {};
         chapter_feedback_after = std::chrono::steady_clock::now() + std::chrono::seconds(1);
     } else loading(tr("正在准备章节…"));
-    clear_body_cache(); clear_prefetch(); covers.clear(); release(chapter); page = {};
+    clear_body_cache(); clear_prefetch(); release_cover_images(); release(chapter); page = {};
     author_fonts.clear(); author_fonts_released = false;
     if (prepared) { ++chapter_prefetch_hits; finish_chapter(*prepared, origin); }
     return true;
@@ -532,6 +564,11 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
     auto job = take_foreground_job();
     const auto& request = job->request;
     if ((!content_loading && !inline_image_pending) || request.generation != foreground_generation) return;
+    if (request.library_edit) {
+        content_loading = false;
+        finish_library_edit(request.library_edit);
+        return;
+    }
     if (request.management) {
         content_loading = false;
         finish_management(request);
@@ -559,10 +596,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
         if (!job->result.image) { draw_power(tr("图片无法预览，请检查图片或稍后重试。")); overlay(); return; }
         canvas = std::move(*job->result.image);
         view = View::LockScreenPreview; hits.clear();
-        canvas.fill_rect(0, 0, 684, 120, 15); header(tr("休眠图片预览"), Back, tr("休眠"));
-        canvas.fill_rect(0, 1048, 684, 168, 15);
-        text(draft.sleep_overlay ? tr("透明区域以进入预览前画面为底。") : tr("透明区域显示为白色。"), 36, 1054, 24, 612, 1);
-        button(Back, tr("返回"), 24, 1104, 636, 88, true);
+        header(tr("休眠图片预览"), Back, tr("休眠"));
         overlay(true); return;
     }
     if (request.kind == ContentJob::Kind::ImageViewer) {
@@ -668,7 +702,7 @@ void ReaderApp::Impl::finish_chapter(ContentJob& job, PageTurnOrigin origin) {
     }
     chapter_stream_bytes = job.request.chapter_session == chapter_session ? job.result.chapter_stream_bytes : 0;
     content_loading = false; chapter_feedback_after.reset();
-    if (job.result.error == kEmptyChapter && job.request.navigation == ChapterNavigation::Turn) {
+    if (chapter_shows_nothing(job.result.error) && job.request.navigation == ChapterNavigation::Turn) {
         restore_after_empty_turn(job.request.target == ContentJob::Target::Start);
         return;
     }
@@ -718,7 +752,8 @@ void ReaderApp::Impl::poll_counting_job() {
 #ifdef ESP_PLATFORM
         if (!result.error.empty()) ESP_LOGW("reader_app", "Sleep cover: %s", result.error.c_str());
 #endif
-        if (sleep_cover_deadline && settings.sleep_screen == "cover" && request.path == root + "/" + book_path)
+        if (sleep_cover_deadline && sleep_uses_cover() && request.layout.width == sleep_cover_layout().width &&
+            request.path == root + "/" + book_path)
             sleep_cover_image = std::move(job->result.image);
         return;
     }

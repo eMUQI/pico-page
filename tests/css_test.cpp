@@ -84,6 +84,10 @@ int main() {
         assert(near(style(units, {"span", "", ""}, &multiple, "font-size:50%").line_height_px, 15));
         const auto reset = style(units, {"p", "", ""}, &p, "font-size:initial;line-height:unset;margin:inherit;text-align:initial");
         assert(near(reset.font_px, 16) && near(reset.line_height_px, 36) && near(reset.margin_px[0], 30));
+        assert(multiple.height_px == -1);
+        assert(style(units, {"img", "", ""}, &parent, "height:1.2em").height_px == 24);
+        assert(style(units, {"img", "", ""}, &parent, "height:20px;height:50%").height_px == 20);
+        assert(style(units, {"img", "", ""}, &parent, "height:20px;height:auto").height_px == -1);
     }
     {
         StyleSheet recovery;

@@ -1,5 +1,4 @@
 #include "app_impl.h"
-#include "third_party/phosphor/dictionary_icons.h"
 
 namespace pico_page {
 namespace {
@@ -7,9 +6,10 @@ constexpr int kDictionaryPanelHeight = 560;
 constexpr int kDictionaryLowerTop = 1216 - kDictionaryPanelHeight;
 constexpr int kDictionarySelectionClearance = 36;
 constexpr auto kDictionarySlowDelay = std::chrono::seconds(3);
-constexpr int kDictionaryHeaderHeight = 72, kDictionaryDefinitionTop = 108;
-constexpr int kDictionaryRowHeight = 72, kDictionaryTableHeight = 2 * kDictionaryRowHeight + 88;
-constexpr std::size_t kDictionarySourcesPerPage = 5;
+constexpr int kDictionaryDefinitionTop = 108;
+constexpr int kDictionaryRowHeight = 72, kDictionaryTableHeight = 3 * kDictionaryRowHeight + 2;
+constexpr std::size_t kDictionariesPerPage = 4;
+constexpr std::size_t kDictionarySourcesPerPage = 7;
 constexpr const char* kMissingDictionary = "Missing dictionary";
 std::string dictionary_error(const dictionary::Result& status, i18n::Language language) {
     const auto tr = [language](const char* source) { return i18n::text(language, source); };
@@ -55,42 +55,57 @@ void ReaderApp::Impl::open_dictionary_settings(bool from_lookup) {
 }
 
 void ReaderApp::Impl::draw_dictionary_settings() {
-    view = View::DictionarySettings; canvas.clear(); hits.clear(); header(tr("离线词典"), Back, dictionary_settings_from_lookup ? tr("查词") : tr("设置"));
-    text(tr("复制词典目录到 TF 卡 Dictionaries/"), 36, 116, 23, 612, 3);
-    const auto screens = std::max<std::size_t>(1, (dictionary_items.size() + 3) / 4);
+    view = View::DictionarySettings; canvas.clear(); hits.clear();
+    header(tr("离线词典"), Back, dictionary_settings_from_lookup ? tr("查词") : tr("阅读"));
+    const ActionButton scan{DictionaryScan, tr("重新扫描"), !content_loading};
+    if (dictionary_items.empty()) {
+        if (content_loading) {
+            note(tr("正在查找词典，可返回取消…"), 140);
+            return;
+        }
+        const int y = headline(tr("没有找到词典"), 140) + 24;
+        paragraph(dictionary_notice.empty() ? tr("请复制含 .ifo、.idx 和 .dict 或 .dict.dz 的词典文件夹到 TF 卡 Dictionaries/，再重新扫描。")
+                                            : tr("无法读取词典目录，请重新扫描。"), y);
+        action(scan);
+        return;
+    }
+    constexpr int list_top = 180, row_height = 136, command_gap = 24;
+    const auto status = content_loading ? std::string(tr("正在查找词典，可返回取消…")) : !dictionary_notice.empty() ? dictionary_notice :
+        std::string(!dictionary_list_complete ? tr("已达到扫描上限，部分目录未扫描。") : tr("按下面的顺序查词"));
+    label(status, page_left, 140, 24, page_width, muted);
+    const auto screens = 1 + (dictionary_items.size() - 1) / kDictionariesPerPage;
     dictionary_list_page = std::min(dictionary_list_page, screens - 1);
-    for (std::size_t row = 0; row < 4; ++row) {
-        const auto index = dictionary_list_page * 4 + row;
-        if (index >= dictionary_items.size()) break;
+    const auto begin = dictionary_list_page * kDictionariesPerPage, end = std::min(begin + kDictionariesPerPage, dictionary_items.size());
+    const int column = std::max({72, text_width(tr("上移"), 24), text_width(tr("下移"), 24), text_width(tr("停用"), 24), text_width(tr("启用"), 24)});
+    for (auto index = begin; index < end; ++index) {
         const auto& item = dictionary_items[index];
         const auto found = std::find(settings.dictionary_enabled.begin(), settings.dictionary_enabled.end(), item.id);
         const bool enabled = found != settings.dictionary_enabled.end();
-        const int y = 164 + static_cast<int>(row) * 184;
-        title_lines(item.info.name.empty() ? basename(item.id) : item.info.name, 36, y, 450, 26, true, 2);
-        const auto label = item.status.message == kMissingDictionary ? tr("找不到这套词典的文件") :
-                           !item.status ? dictionary_error(item.status, settings.language) : enabled ? tr("已启用") : tr("未启用");
-        text(label, 36, y + 62, 22, 612, 3);
-        if (!content_loading) button(DictionaryToggleBase + static_cast<int>(index), enabled ? tr("停用") : tr("启用"), 516, y, 144, 60, false, 23);
-        if (!content_loading && enabled) {
+        const int y = list_top + static_cast<int>(index - begin) * row_height;
+        int right = page_right;
+        const auto command = [&](int id, const char* title) {
+            label_right(title, right, y + 50, 24, column);
+            const int hit_right = right == page_right ? 684 : right + command_gap / 2;
+            if (!content_loading)
+                hits.push_back({right - column - command_gap / 2, y, hit_right - right + column + command_gap / 2, row_height,
+                                id + static_cast<int>(index)});
+            right -= column + command_gap;
+        };
+        command(DictionaryToggleBase, enabled ? tr("停用") : tr("启用"));
+        if (enabled) {
             const auto order = static_cast<std::size_t>(found - settings.dictionary_enabled.begin());
-            if (order) button(DictionaryUpBase + static_cast<int>(index), tr("上移"), 24, y + 100, 198, 60, false, 23);
-            if (order + 1 < settings.dictionary_enabled.size()) button(DictionaryDownBase + static_cast<int>(index), tr("下移"), 234, y + 100, 198, 60, false, 23);
+            if (order + 1 < settings.dictionary_enabled.size()) command(DictionaryDownBase, tr("下移"));
+            if (order) command(DictionaryUpBase, tr("上移"));
         }
-        canvas.line(36, y + 176, 648, y + 176, 12, 2);
+        const auto state = item.status.message == kMissingDictionary ? std::string(tr("找不到这套词典的文件")) :
+                           !item.status ? dictionary_error(item.status, settings.language) : std::string(enabled ? tr("已启用") : tr("未启用"));
+        label(item.info.name.empty() ? basename(item.id) : item.info.name, page_left, y + 32, 28, right - page_left);
+        label(state, page_left, y + 72, 24, right - page_left, muted);
+        if (index + 1 < end) rule(y + row_height - 2);
     }
-    if (dictionary_items.empty() && !content_loading)
-        wrapped(dictionary_notice.empty() ? tr("没有找到词典。请复制含 .ifo、.idx 和 .dict 或 .dict.dz 的词典文件夹，再重新扫描。")
-                                          : tr("无法读取词典目录，请重新扫描。"), 36, 220, 612, 26);
-    constexpr int pagination_top = 928, pagination_height = 68, pagination_text_size = 24;
-    const int page_number_top = top_for_middle(ui, pagination_text_size, pagination_top + pagination_height / 2);
-    if (!content_loading && dictionary_list_page) button(Prev, tr("上一页"), 24, pagination_top, 198, pagination_height, false, pagination_text_size);
-    center(std::to_string(dictionary_list_page + 1) + " / " + std::to_string(screens), 222, page_number_top, 240, pagination_text_size);
-    if (!content_loading && dictionary_list_page + 1 < screens) button(Next, tr("下一页"), 462, pagination_top, 198, pagination_height, false, pagination_text_size);
-    const auto status = content_loading ? tr("正在查找词典，可返回取消…") : !dictionary_notice.empty() ? dictionary_notice :
-        !dictionary_list_complete ? tr("已达到扫描上限，部分目录未扫描。") : tr("已启用词典按列表顺序查询。");
-    title_lines(status, 36, 1010, 612, 23, false, 2);
-    button(DictionaryScan, tr("重新扫描"), 24, 1104, 306, 80, false, 26);
-    button(Back, dictionary_settings_from_lookup ? tr("返回查词") : tr("返回设置"), 354, 1104, 306, 80, false, 26);
+    note(tr("把词典目录复制到 TF 卡 Dictionaries/，再重新扫描。"), list_top + static_cast<int>(end - begin) * row_height + 32);
+    action(scan, screens > 1 ? paged_action_top : action_top);
+    footer_bar("", dictionary_list_page, screens);
 }
 
 std::pair<int, int> ReaderApp::Impl::dictionary_bounds(bool full) const {
@@ -126,7 +141,7 @@ graphics::LayoutSpec ReaderApp::Impl::dictionary_layout(bool full) const {
     const int entry_height = dictionary_entry_base || dictionary_entries.size() > 1 || dictionary_more_entries ? 48 : 0;
     spec.left = 36; spec.top = top + kDictionaryDefinitionTop + entry_height; spec.width = 612;
     spec.height = height - kDictionaryDefinitionTop - entry_height - kDictionaryTableHeight;
-    spec.font_px = 28; spec.line_height = 42; spec.indent_chars = 0;
+    spec.font_px = 28; spec.line_height = 44; spec.indent_chars = 0;
     return spec;
 }
 
@@ -324,34 +339,36 @@ void ReaderApp::Impl::draw_dictionary() {
         handle(boxes.front(), true); handle(boxes.back(), false);
     }
     if (dictionary_selecting) {
-        canvas.fill_rect(0, selection_controls_top, 684, 1216 - footer_top, 15);
-        text(dictionary_notice.empty() ? tr("拖动端点，松手查词") : dictionary_notice, 24, selection_controls_top + 8, 21, 636, 3);
-        if (!dictionary_contact) button(DictionaryRetry, tr("查词"), 24, selection_controls_top + 40, 306, 44, false, 23);
-        button(DictionaryClose, tr("取消"), 354, selection_controls_top + 40, 306, 44, false, 23);
+        constexpr int controls_height = 1216 - footer_top;
+        canvas.fill_rect(0, selection_controls_top, 684, controls_height, 15);
+        int right = page_right;
+        const auto command = [&](int id, const char* title) {
+            const int width = text_width(title, 28), left = right - width;
+            label(title, left, selection_controls_top + 26, 28, width);
+            hits.push_back({left - 24, selection_controls_top, width + (right == page_right ? 60 : 48), controls_height, id});
+            right = left - 48;
+        };
+        command(DictionaryClose, tr("取消"));
+        if (!dictionary_contact) command(DictionaryRetry, tr("查词"));
+        label(dictionary_notice.empty() ? tr("拖动端点，松手查词") : dictionary_notice, page_left, selection_controls_top + 28, 24,
+              right - page_left, muted);
         return;
     }
-    canvas.fill_rect(0, top, 684, height, 15); canvas.line(0, top, 683, top, 1, 2);
+    canvas.fill_rect(0, top, 684, height, 15);
+    if (top) rule(top, 1, 0, 684);
+    if (bottom < 1216) rule(bottom - 2, 1, 0, 684);
     const auto selected = snippet(std::u32string_view(chapter.text).substr(dictionary_selection.begin, dictionary_selection.end - dictionary_selection.begin), 64);
     const auto heading = dictionary_headword.empty() ? selected : dictionary_headword;
-    const auto icon = [&](int id, const std::uint8_t* pixels, int cx, int cy, int width, int height, bool enabled = true) {
-        for (int y = 0; y < dictionary_icons::kSize; ++y)
-            for (int x = 0; x < dictionary_icons::kSize; ++x) {
-                const int offset = y * dictionary_icons::kSize + x;
-                const int alpha = (pixels[offset / 2] >> ((offset % 2) * 4)) & 15;
-                if (alpha) canvas.pixel(cx - dictionary_icons::kSize / 2 + x,
-                                        cy - dictionary_icons::kSize / 2 + y,
-                                        15 - alpha * (enabled ? 14 : 7) / 15);
-            }
-        if (enabled && id) hits.push_back({cx - width / 2, cy - height / 2, width, height, id});
-    };
     const bool page_ready = dictionary_definition && !content_loading;
-    const bool paged = page_ready && dictionary_notice.empty();
-    const auto page_label = trf("第 {page} 页", {{"page", std::to_string(dictionary_page_number + 1)}});
-    const int page_width = paged ? text_width(page_label, 24) : 0;
-    if (paged) text(page_label, 572 - page_width, top_for_middle(ui, 24, top + 36), 24, page_width, 3);
-    text(body, heading, 24, top_for_middle(body, 30, top + 36), 30, (paged ? 556 - page_width : 572) - 24, 1, true);
-    icon(DictionaryClose, dictionary_icons::kClose, 636, top + 36, 96, 72);
-    canvas.line(0, top + kDictionaryHeaderHeight, 683, top + kDictionaryHeaderHeight, 1, 2);
+    const int close_left = page_right - 24, close_top = top + 28;
+    stroke({{close_left + 2.f, close_top + 2.f}, {close_left + 22.f, close_top + 22.f}});
+    stroke({{close_left + 22.f, close_top + 2.f}, {close_left + 2.f, close_top + 22.f}});
+    hits.push_back({close_left - 30, top, 684 - close_left + 30, 80, DictionaryClose});
+    int heading_right = close_left - 32;
+    if (page_ready && dictionary_notice.empty())
+        heading_right -= label_right(trf("第 {page} 页", {{"page", std::to_string(dictionary_page_number + 1)}}),
+                                     heading_right, top + 24, 24, 160, muted) + 32;
+    label(body, heading, page_left, top + 16, 40, heading_right - page_left, 1, true);
     const auto heading_scalars = decode_utf8(heading);
     const bool missing_glyphs = dictionary_missing_glyphs || std::any_of(heading_scalars.begin(), heading_scalars.end(),
         [&](char32_t scalar) { return body.missing(scalar); });
@@ -359,114 +376,121 @@ void ReaderApp::Impl::draw_dictionary() {
         dictionary_omitted_fields ? (missing_glyphs ? tr("部分内容无法显示，且有缺字。") : tr("部分内容无法显示。")) :
         missing_glyphs ? tr("部分字符缺字，请更换支持音标和生僻字的字体。") :
         dictionary_next.degraded && dictionary_definition ? tr("部分格式已简化显示。") : "";
-    if (warning.empty() && heading != selected) text(body, selected + " → " + heading, 36, top + 80, 20, 612, 3, false);
-    else text(warning, 36, top + 80, 20, 612, 3);
+    if (warning.empty() && heading != selected) label(body, selected + " → " + heading, page_left, top + 72, 20, page_width, muted);
+    else label(warning, page_left, top + 72, 20, page_width, muted);
     if (dictionary_entry_base || dictionary_entries.size() > 1 || dictionary_more_entries) {
         const auto number = dictionary_entry_base + dictionary_entry + 1;
-        text(trf("同名词条 {number}", {{"number", std::to_string(number)}}), 36, top + kDictionaryDefinitionTop + 8, 23, 380);
-        if (!content_loading) button(DictionaryNextEntry, tr("下一条"), 480, top + kDictionaryDefinitionTop, 180, 44, false, 22);
+        const int entry_top = top + kDictionaryDefinitionTop;
+        label(trf("同名词条 {number}", {{"number", std::to_string(number)}}), page_left, entry_top + 6, 24, 380, muted);
+        if (!content_loading) {
+            const int width = label_right(tr("下一条"), page_right - 24, entry_top + 6, 24, 180);
+            chevron(page_right - 12, entry_top + 22);
+            hits.push_back({page_right - 48 - width, entry_top - 8, width + 84, 60, DictionaryNextEntry});
+        }
     }
     const auto area = dictionary_layout(dictionary_full);
+    const auto explain = [&](const std::string& value) { note(value, area.top + 4); };
+    const bool lookup_ready = !settings.dictionary_enabled.empty();
     if (content_loading)
-        wrapped(dictionary_slow ? tr("查词耗时较长。首次使用词典需要建立索引，请稍候；可关闭取消。") : tr("正在查词，可关闭取消…"),
-                36, area.top + 8, 612, 24);
+        explain(dictionary_slow ? tr("查词耗时较长。首次使用词典需要建立索引，请稍候；可关闭取消。") : tr("正在查词，可关闭取消…"));
     else if (!dictionary_page.glyphs.empty()) {
         if (!graphics::render_page(canvas, body, dictionary_page)) {
             canvas.fill_rect(area.left, area.top, area.width, area.height, 15);
-            wrapped(tr("释义绘制失败，可关闭后重试。"), 36, area.top + 8, 612, 24);
+            explain(tr("释义绘制失败，可关闭后重试。"));
         }
-    } else wrapped(dictionary_notice.empty() ? tr("暂无可显示释义。") : dictionary_notice, 36, area.top + 8, 612, 24);
+    } else explain(dictionary_notice.empty() ? tr("暂无可显示释义。") : dictionary_notice);
+    if (!lookup_ready) {
+        action({DictionaryManage, tr("设置词典")}, bottom - 124);
+        return;
+    }
 
     const int range_top = bottom - kDictionaryTableHeight, source_top = range_top + kDictionaryRowHeight;
     const int page_top = source_top + kDictionaryRowHeight;
-    canvas.line(0, range_top, 683, range_top, 1, 2);
-    canvas.fill_rect(0, source_top, 684, 1, 1); canvas.fill_rect(0, page_top, 684, 1, 1);
-    const auto cell = [&](int id, const std::string& label, int x, int y, int w, int h, bool enabled) {
-        center(label, x, top_for_middle(ui, 28, y + h / 2), w, 28, enabled ? 1 : 5);
-        if (enabled) hits.push_back({x, y, w, h, id});
+    const auto step = [&](int id, int x, int middle, bool forward, bool enabled, int hit_left, int hit_right) {
+        chevron(x, middle, forward, enabled ? 1 : 10);
+        if (enabled) hits.push_back({hit_left, middle - kDictionaryRowHeight / 2 + 1, hit_right - hit_left, kDictionaryRowHeight, id});
     };
-    const bool lookup_ready = !settings.dictionary_enabled.empty();
-    const std::pair<int, const char*> ranges[] = {{DictionaryStartPrevious, tr("‹ 起点")}, {DictionaryStartNext, tr("起点 ›")},
-                                                  {DictionaryEndPrevious, tr("‹ 终点")}, {DictionaryEndNext, tr("终点 ›")}};
-    for (int i = 0; i < 4; ++i) {
-        if (i) canvas.fill_rect(i * 171, range_top + 2, 1, kDictionaryRowHeight - 2, 1);
-        cell(ranges[i].first, ranges[i].second, i * 171, range_top + 2, 171, kDictionaryRowHeight - 2,
-             lookup_ready && (dictionary_range_step(ranges[i].first, false).has_value() ||
-                              dictionary_range_step(ranges[i].first, true).has_value()));
+    const auto can_step = [&](int id) {
+        return dictionary_range_step(id, false).has_value() || dictionary_range_step(id, true).has_value();
+    };
+    const auto range_steps = [&](const char* title, int left, int previous, int next, int hit_left, int hit_right) {
+        const int width = text_width(title, 24), middle = range_top + 1 + kDictionaryRowHeight / 2;
+        const int center_x = left + 28 + width / 2;
+        step(previous, left, middle, false, can_step(previous), hit_left, center_x);
+        label(title, left + 28, middle - 16, 24, width);
+        step(next, left + 44 + width, middle, true, can_step(next), center_x, hit_right);
+    };
+    rule(range_top);
+    range_steps(tr("起点"), page_left, DictionaryStartPrevious, DictionaryStartNext, 0, 270);
+    label_center(tr("选词"), 270, range_top + 21, 144, 24, muted);
+    range_steps(tr("终点"), page_right - 56 - text_width(tr("终点"), 24), DictionaryEndPrevious, DictionaryEndNext, 414, 684);
+
+    rule(source_top);
+    const auto index = std::min(dictionary_source, settings.dictionary_enabled.size() - 1);
+    const auto& id = settings.dictionary_enabled[index];
+    const auto found = std::find_if(dictionary_items.begin(), dictionary_items.end(), [&](const auto& item) { return item.id == id; });
+    const auto name = !dictionary_name.empty() ? dictionary_name : found != dictionary_items.end() && !found->info.name.empty() ? found->info.name : basename(id);
+    const auto unusable = [&](const std::string& source) {
+        return std::any_of(dictionary_failed_sources.begin(), dictionary_failed_sources.end(),
+                           [&](const auto& item) { return item.id == source; });
+    };
+    std::size_t usable_before = 0, usable_after = 0;
+    for (std::size_t i = 0; i < settings.dictionary_enabled.size(); ++i)
+        if (i != index && !unusable(settings.dictionary_enabled[i])) ++(i < index ? usable_before : usable_after);
+    const auto order = std::to_string(usable_before + 1) + " / " + std::to_string(usable_before + usable_after + 1);
+    const int source_middle = source_top + 1 + kDictionaryRowHeight / 2;
+    step(DictionaryPreviousSource, page_left, source_middle, false,
+         !content_loading && usable_before && !dictionary_previous_exhausted, 0, 160);
+    step(DictionaryNextSource, page_right - 12, source_middle, true,
+         !content_loading && usable_after && !dictionary_next_exhausted, 524, 684);
+    const int order_width = text_width(order, 24), name_width = std::min(text_width(body, name, 24), 364 - 24 - order_width);
+    const int name_left = 160 + (364 - name_width - 24 - order_width) / 2;
+    label(body, name, name_left, source_middle - 16, 24, name_width, content_loading ? unavailable : 1);
+    label(order, name_left + name_width + 24, source_middle - 16, 24, order_width, muted);
+    if (!content_loading) hits.push_back({160, source_top + 1, 364, kDictionaryRowHeight, DictionarySources});
+
+    rule(page_top, 1, 0, 684);
+    const int page_middle = page_top + 1 + kDictionaryRowHeight / 2;
+    if (page_ready && dictionary_page_number) {
+        const int width = std::min(text_width(tr("上一页"), 24), 180);
+        chevron(page_left, page_middle, false);
+        label(tr("上一页"), page_left + 24, page_middle - 16, 24, width);
+        hits.push_back({0, page_top, 230, kDictionaryRowHeight, Prev});
     }
-    if (!lookup_ready) cell(DictionaryManage, tr("设置词典"), 0, source_top + 1, 684, kDictionaryRowHeight - 1, true);
-    else {
-        const auto index = std::min(dictionary_source, settings.dictionary_enabled.size() - 1);
-        const auto& id = settings.dictionary_enabled[index];
-        const auto found = std::find_if(dictionary_items.begin(), dictionary_items.end(), [&](const auto& item) { return item.id == id; });
-        const auto name = !dictionary_name.empty() ? dictionary_name : found != dictionary_items.end() && !found->info.name.empty() ? found->info.name : basename(id);
-        const auto unusable = [&](const std::string& source) {
-            return std::any_of(dictionary_failed_sources.begin(), dictionary_failed_sources.end(),
-                               [&](const auto& item) { return item.id == source; });
-        };
-        std::size_t usable_before = 0, usable_after = 0;
-        for (std::size_t i = 0; i < settings.dictionary_enabled.size(); ++i)
-            if (i != index && !unusable(settings.dictionary_enabled[i])) ++(i < index ? usable_before : usable_after);
-        const auto order = std::to_string(usable_before + 1) + "/" + std::to_string(usable_before + usable_after + 1);
-        canvas.fill_rect(171, source_top + 1, 1, kDictionaryRowHeight - 1, 1);
-        canvas.fill_rect(513, source_top + 1, 1, kDictionaryRowHeight - 1, 1);
-        const int middle = source_top + kDictionaryRowHeight / 2;
-        icon(DictionaryPreviousSource, dictionary_icons::kPreviousSource, 85, middle, 171, kDictionaryRowHeight - 1,
-             !content_loading && usable_before && !dictionary_previous_exhausted);
-        icon(DictionaryNextSource, dictionary_icons::kNextSource, 598, middle, 171, kDictionaryRowHeight - 1,
-             !content_loading && usable_after && !dictionary_next_exhausted);
-        const std::uint8_t gray = content_loading ? 5 : 1;
-        const int order_width = text_width(body, order, 26);
-        const int name_width = std::min(text_width(body, name, 26), 342 - 40 - 16 - order_width);
-        const int left = 171 + (342 - name_width - 16 - order_width) / 2;
-        text(body, name, left, top_for_middle(body, 26, middle), 26, name_width, gray, false);
-        text(body, order, left + name_width + 16, top_for_middle(body, 26, middle), 26, order_width, gray, false);
-        if (!content_loading) hits.push_back({172, source_top + 1, 341, kDictionaryRowHeight - 1, DictionarySources});
+    if (page_ready && !dictionary_page_end) {
+        label_right(tr("下一页"), page_right - 24, page_middle - 16, 24, 180);
+        chevron(page_right - 12, page_middle);
+        hits.push_back({454, page_top, 230, kDictionaryRowHeight, Next});
     }
-    const int page_height = bottom - page_top - 1;
-    canvas.fill_rect(171, page_top + 1, 1, page_height, 1); canvas.fill_rect(513, page_top + 1, 1, page_height, 1);
-    cell(Prev, tr("‹ 上一页"), 0, page_top + 1, 171, page_height, page_ready && dictionary_page_number != 0);
-    cell(Next, tr("下一页 ›"), 513, page_top + 1, 171, page_height, page_ready && !dictionary_page_end);
-    if (!content_loading && (dictionary_definition ? !dictionary_notice.empty() : lookup_ready))
-        cell(DictionaryRetry, dictionary_definition ? tr("重试") : tr("重新查询"), 171, page_top + 1, 342, page_height, true);
-    else {
-        const auto label = dictionary_full ? tr("收起") : tr("展开");
-        const bool expandable = !content_loading && dictionary_definition;
-        const int label_width = text_width(label, 28), left = 171 + (342 - 40 - 8 - label_width) / 2;
-        const int middle = page_top + 1 + page_height / 2;
-        icon(0, dictionary_full ? dictionary_icons::kCollapse : dictionary_icons::kExpand, left + 20, middle, 0, 0, expandable);
-        text(label, left + 48, top_for_middle(ui, 28, middle), 28, label_width, expandable ? 1 : 5);
-        if (expandable) hits.push_back({172, page_top + 1, 341, page_height, DictionaryExpand});
-    }
-    canvas.line(0, bottom - 1, 683, bottom - 1, 1, 2);
+    const bool retry = !content_loading && (!dictionary_definition || !dictionary_notice.empty());
+    const auto command = retry ? dictionary_definition ? tr("重试") : tr("重新查询") : dictionary_full ? tr("收起") : tr("展开");
+    const bool available = retry || page_ready;
+    label_center(command, 230, page_middle - 16, 224, 24, available ? 1 : unavailable);
+    if (available) hits.push_back({230, page_top, 224, kDictionaryRowHeight, retry ? DictionaryRetry : DictionaryExpand});
 }
 
 void ReaderApp::Impl::draw_dictionary_sources() {
     view = View::Dictionary; canvas.clear(); hits.clear();
-    header(tr("选择词典"), 0); button(Back, tr("取消"), 540, 24, 120, 60, false, 24);
-    text(body, trf("当前选词：{word}", {{"word", snippet(std::u32string_view(chapter.text).substr(dictionary_selection.begin,
-         dictionary_selection.end - dictionary_selection.begin), 64)}}), 36, 120, 26, 612, 1, false);
+    header(tr("选择词典"), Back, tr("查词"));
+    label(body, trf("当前选词：{word}", {{"word", snippet(std::u32string_view(chapter.text).substr(dictionary_selection.begin,
+          dictionary_selection.end - dictionary_selection.begin), 64)}}), page_left, 140, 24, page_width, muted);
     const auto count = settings.dictionary_enabled.size();
     const auto screens = std::max<std::size_t>(1, (count + kDictionarySourcesPerPage - 1) / kDictionarySourcesPerPage);
     dictionary_picker_page = std::min(dictionary_picker_page, screens - 1);
-    for (std::size_t row = 0; row < kDictionarySourcesPerPage; ++row) {
-        const auto index = dictionary_picker_page * kDictionarySourcesPerPage + row;
-        if (index >= count) break;
+    const auto begin = dictionary_picker_page * kDictionarySourcesPerPage, end = std::min(begin + kDictionarySourcesPerPage, count);
+    std::vector<Choice> sources;
+    for (auto index = begin; index < end; ++index) {
         const auto& id = settings.dictionary_enabled[index];
         const auto found = std::find_if(dictionary_items.begin(), dictionary_items.end(), [&](const auto& item) { return item.id == id; });
-        const auto name = found != dictionary_items.end() && !found->info.name.empty() ? found->info.name : basename(id);
-        const int y = 184 + static_cast<int>(row) * 132;
-        text(body, name, 36, y + 24, 26, 490, 1, index == dictionary_source);
-        if (index == dictionary_source) text(tr("当前"), 560, y + 24, 23, 100);
-        if (found != dictionary_items.end() && !found->status) text(tr("暂不可用"), 36, y + 70, 21, 490, 3);
-        canvas.line(24, y + 128, 660, y + 128, 12, 2);
-        if (!content_loading) hits.push_back({24, y, 636, 128, DictionarySourceBase + static_cast<int>(index)});
+        const bool known = found != dictionary_items.end();
+        sources.push_back({content_loading ? 0 : DictionarySourceBase + static_cast<int>(index),
+                           known && !found->info.name.empty() ? found->info.name : basename(id),
+                           known && !found->status ? tr("暂不可用") : "", index == dictionary_source, true});
     }
-    if (!content_loading && dictionary_picker_page) button(Prev, tr("上一页"), 24, 872, 198, 64, false, 24);
-    if (!content_loading && dictionary_picker_page + 1 < screens) button(Next, tr("下一页"), 462, 872, 198, 64, false, 24);
-    if (screens > 1) center(std::to_string(dictionary_picker_page + 1) + " / " + std::to_string(screens), 222, 890, 240, 24);
-    title_lines(content_loading ? tr("正在读取词典名称，可取消…") : dictionary_notice, 36, 966, 612, 23, false, 2);
-    if (!content_loading) button(DictionaryManage, tr("管理词典"), 24, 1104, 636, 80, false, 26);
+    const int bottom = choices(184, sources, 96);
+    note(content_loading ? std::string(tr("正在读取词典名称，可取消…")) : dictionary_notice, bottom + 24);
+    if (!content_loading) action({DictionaryManage, tr("管理词典")}, screens > 1 ? paged_action_top : action_top);
+    if (screens > 1) footer_bar("", dictionary_picker_page, screens);
 }
 
 void ReaderApp::Impl::cancel_dictionary_sources() {

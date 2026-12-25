@@ -69,43 +69,27 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
 }
 
 void ReaderApp::Impl::draw_font_picker() {
-    const bool unavailable = font_fallback || weight_unavailable;
-    canvas.fill_rect(0, 500, 684, 716, 15);
-    canvas.line(0, 500, 683, 500, 1, 2);
-    text(tr("预览 · 尚未应用"), 36, 514, 24, 350, 3);
-    const auto label = font_name(draft.font);
-    const auto width = std::min(220, text_width(label, 24));
-    text(label, 648 - width, 514, 24, width, 3);
-    canvas.line(0, 550, 683, 550, 1, 2);
-    text(tr("选择字体"), 36, 576, 32, 350, 1, true);
-    const auto count = trf("共 {count} 款", {{"count", std::to_string(fonts.size())}});
-    text(count, 648 - text_width(count, 24), 582, 24, 220);
+    canvas.fill_rect(0, panel_top, 684, 1216 - panel_top, 15);
+    rule(panel_top, 1, 0, 684);
+    panel_title(tr("排版"), tr("选择字体"), trf("共 {count} 款", {{"count", std::to_string(fonts.size())}}), FontCancel);
     const auto pages = std::max<std::size_t>(1, (fonts.size() + fonts_per_screen - 1) / fonts_per_screen);
     font_picker_page = std::min(font_picker_page, pages - 1);
-    for (std::size_t row = 0; row < fonts_per_screen; ++row) {
-        const auto index = font_picker_page * fonts_per_screen + row;
-        if (index >= fonts.size()) break;
-        const int y = 624 + static_cast<int>(row) * 90;
+    std::vector<Choice> shown;
+    const auto begin = font_picker_page * fonts_per_screen;
+    for (auto index = begin; index < std::min(fonts.size(), begin + fonts_per_screen); ++index) {
         const auto& path = fonts[index];
-        const bool current = path == edit_snapshot.config.settings.font;
         auto name = font_name(path);
         if (name != basename(path)) {
             if (path.find("-Light.") != std::string::npos) name += tr(" · 细");
             else if (path.find("-Medium.") != std::string::npos) name += tr(" · 中粗");
             else if (path.find("-Bold.") != std::string::npos) name += tr(" · 粗");
         }
-        file_choice(FontEntryBase + static_cast<int>(index), name, "", y, path == draft.font, current ? tr("当前使用") : nullptr);
+        shown.push_back({FontEntryBase + static_cast<int>(index), std::move(name), "", path == draft.font});
     }
-    constexpr int pagination_top = 1008, pagination_height = 88, page_number_size = 24;
-    const int page_number_top = top_for_middle(ui, page_number_size, pagination_top + pagination_height / 2);
-    if (font_picker_page) button(Prev, tr("上一页"), 36, pagination_top, 216, pagination_height);
-    else disabled_button(tr("上一页"), 36, pagination_top, 216, pagination_height);
-    center(std::to_string(font_picker_page + 1) + " / " + std::to_string(pages), 252, page_number_top, 180, page_number_size);
-    if (font_picker_page + 1 < pages) button(Next, tr("下一页"), 432, pagination_top, 216, pagination_height);
-    else disabled_button(tr("下一页"), 432, pagination_top, 216, pagination_height);
-    button(FontCancel, tr("取消"), 24, 1104, 312, 96);
-    if (!unavailable) button(FontAccept, tr("选用此字体"), 348, 1104, 312, 96, true);
-    else disabled_button(tr("选用此字体"), 348, 1104, 312, 96);
+    choices(panel_list_top, shown, 86);
+    panel_pages(font_picker_page, pages, 1006, 72);
+    const bool usable = !font_fallback && !weight_unavailable;
+    actions({FontCancel, tr("取消")}, {FontAccept, tr("选用此字体"), usable});
 }
 
 void ReaderApp::Impl::font_picker_control(int id) {
@@ -181,7 +165,7 @@ void ReaderApp::Impl::change_epub_layout() {
     pending_content = std::move(request);
     loading(tr("正在准备排版预览…"));
     clear_body_cache();
-    covers.clear();
+    release_cover_images();
     trim_glyph_caches_for_free_memory(2U * 1024 * 1024);
 }
 
@@ -210,179 +194,142 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
         button(Dismiss, tr("取消"), 262, 368, 160, 64, false, 24);
         loading_cancel = hits.back();
     } else {
-        if (!preview.error.empty() || !draw_page_content(preview, spec, false, &fonts_for(source)))
+        if (!preview.error.empty() || preview.end <= preview.start || !draw_page_content(preview, spec, false, &fonts_for(source)))
             text(tr("预览暂不可用"), 36, 96, 28);
     }
-    const int panel_top = font_picker_open ? 500 : typography_strip_top();
+    const auto preview_notice = font_fallback ? tr("所选字体不可用，预览使用替代字体。")
+        : weight_unavailable ? tr(kWeightUnavailableNotice)
+        : preview_ready && spec.original_epub && source.author_style_fallback ? tr("原书样式不可用，本段使用基本排版") : "";
+    const int preview_bottom = *preview_notice ? panel_top - 56 : panel_top;
     for (const auto& line : preview.lines)
-        if (line.top < panel_top && line.bottom > panel_top) canvas.fill_rect(0, line.top, 684, panel_top - line.top, 15);
-    if (font_picker_open) {
-        if (font_fallback || weight_unavailable) {
-            int clear_top = 430;
-            for (const auto& line : preview.lines)
-                if (line.top < clear_top && line.bottom > 430) clear_top = line.top;
-            canvas.fill_rect(0, clear_top, 684, 500 - clear_top, 15);
-            note(font_fallback ? tr("所选字体不可用，预览使用替代字体。") : tr(kWeightUnavailableNotice), 446);
-        }
-        draw_font_picker();
-        return;
-    }
-    const bool changed = typography_changed();
-    const bool txt = txt_name(book_path);
-    canvas.fill_rect(0, panel_top, 684, 1216 - panel_top, 15);
-    tabs(typography_tabs_top(), Typography);
-    canvas.fill_rect(24, panel_top + 5, 636, 44, 15);
-    const int strip_text_top = top_for_middle(ui, 24, panel_top + panel_strip / 2);
-    text(changed ? tr("预览 · 尚未应用") : tr("当前排版 · 此书"), 36, strip_text_top, 24, 340, 3);
-    constexpr int defaults_left = 420, defaults_width = 96;
-    text(tr("恢复默认"), defaults_left, strip_text_top, 24, defaults_width);
-    hits.insert(hits.begin(), {defaults_left - 20, panel_top, defaults_width + 40, panel_strip, Defaults});
-    text(changed ? tr("放弃修改") : tr("收起"), changed ? 540 : 600, strip_text_top, 24, 120);
+        if (line.top < preview_bottom && line.bottom > preview_bottom)
+            canvas.fill_rect(0, line.top, 684, preview_bottom - line.top, 15);
+    canvas.fill_rect(0, preview_bottom, 684, 1216 - preview_bottom, 15);
+    if (*preview_notice) label(preview_notice, page_left, panel_top - 46, 24, page_width, muted);
+    if (font_picker_open) { draw_font_picker(); return; }
 
-    const int style_top = typography_style_top();
+    const bool changed = typography_changed(), txt = txt_name(book_path);
+    rule(panel_top, 1, 0, 684);
+    constexpr int status_top = 420, status_hit_top = panel_top + 2, status_height = 76;
+    int right = page_right;
+    const auto text_action = [&](int id, const std::string& title) {
+        const int width = text_width(title, 24), left = right - width;
+        label(title, left, status_top, 24, width);
+        const int hit_right = right == page_right ? 684 : right + 18;
+        hits.push_back({left - 18, status_hit_top, hit_right - left + 18, status_height, id});
+        right = left - 36;
+    };
+    if (changed) text_action(Back, tr("放弃修改"));
+    text_action(Defaults, tr("恢复默认"));
+    label(changed ? tr("预览 · 尚未应用") : tr("当前排版 · 此书"), page_left, status_top, 24, right - page_left, muted);
+
+    constexpr int half = column_width, second = second_column, style_top = 478, style_height = 64;
     if (txt) {
-        panel_choice_card(TxtKeepLineBreaks, tr("保留换行"), panel_card_left, style_top, !draft.txt_reflow);
-        panel_choice_card(TxtReflowParagraphs, tr("重排段落"), panel_card_right, style_top, draft.txt_reflow);
+        radio(TxtKeepLineBreaks, tr("保留换行"), page_left, style_top, half, style_height, !draft.txt_reflow);
+        radio(TxtReflowParagraphs, tr("重排段落"), second, style_top, half, style_height, draft.txt_reflow);
     } else {
-        panel_choice_card(EpubLayoutOriginal, tr("原书排版"), panel_card_left, style_top, draft.original_epub);
-        panel_choice_card(EpubLayoutUnified, tr("统一排版"), panel_card_right, style_top, !draft.original_epub);
+        radio(EpubLayoutOriginal, tr("原书排版"), page_left, style_top, half, style_height, draft.original_epub);
+        radio(EpubLayoutUnified, tr("统一排版"), second, style_top, half, style_height, !draft.original_epub);
     }
 
-    constexpr int card_width = panel_card_width, zone_width = 64;
-    const int card_height = typography_card_height;
-    const auto card_text = [&](int x, int y, const std::string& label, const std::string& value, int width) {
-        text(label, x + 20, top_for_middle(ui, 24, y + 28), 24, width, 3);
-        text(value, x + 20, top_for_middle(ui, 28, y + 60), 28, width, 1, true);
+    constexpr int cells_top = 556, cell_height = 100;
+    const auto cell_frame = [&](int x, int row, int width, const std::string& name, bool ruled) {
+        const int y = cells_top + row * cell_height;
+        label(name, x, y + 10, 20, width, muted);
+        if (ruled) rule(y + cell_height - 2, hairline, x, width);
+        return y;
     };
-    const auto zone_divider = [&](int x, int y) { canvas.fill_rect(x, y, 2, card_height, 1); };
-    const auto stepper_card = [&](int x, int y, const std::string& label, const std::string& value,
-                                  int less_id, int more_id, bool can_less, bool can_more) {
-        outline(x, y, card_width, card_height, 2);
-        card_text(x, y, label, value, card_width - 2 * zone_width - 28);
-        const int less_x = x + card_width - 2 * zone_width, more_x = x + card_width - zone_width;
-        zone_divider(less_x, y);
-        zone_divider(more_x, y);
-        const int glyph_top = top_for_middle(ui, 40, y + card_height / 2);
-        center("−", less_x, glyph_top, zone_width, 40, can_less ? 1 : 5);
-        center("+", more_x, glyph_top, zone_width, 40, can_more ? 1 : 5);
-        if (can_less) hits.push_back({less_x, y, zone_width, card_height, less_id});
-        if (can_more) hits.push_back({more_x, y, zone_width, card_height, more_id});
+    const auto step_cell = [&](int x, int row, const std::string& name, const std::string& value,
+                               int less_id, int more_id, bool can_less, bool can_more, bool ruled = true) {
+        const int y = cell_frame(x, row, half, name, ruled), middle = y + 68;
+        step_glyph(false, x + 12, middle, can_less);
+        step_glyph(true, x + half - 12, middle, can_more);
+        label_center(value, x + 36, middle - 18, half - 72, 28);
+        const int split = x + half / 2, hit_left = x == page_left ? 0 : x - 12, hit_right = x == page_left ? second - 12 : 684;
+        if (can_less) hits.push_back({hit_left, y, split - hit_left, cell_height, less_id});
+        if (can_more) hits.push_back({split, y, hit_right - split, cell_height, more_id});
     };
-    const auto toggle_card = [&](int x, int y, int width, int id, const char* label, const char* value) {
-        outline(x, y, width, card_height, 2);
-        if (width == card_width) {
-            const std::string hint = tr("点按切换");
-            const int hint_width = text_width(hint, 20);
-            card_text(x, y, label, value, width - hint_width - 56);
-            text(hint, x + width - 20 - hint_width, top_for_middle(ui, 20, y + card_height / 2), 20, hint_width, 3);
-        } else {
-            center(label, x + 8, top_for_middle(ui, 24, y + 28), width - 16, 24, 3);
-            center(value, x + 8, top_for_middle(ui, 26, y + 60), width - 16, 26, 1, true);
-        }
-        hits.push_back({x, y, width, card_height, id});
+    const auto open_cell = [&](int x, int row, int width, int id, const std::string& name, const std::string& value,
+                               bool ruled = true) {
+        const int y = cell_frame(x, row, width, name, ruled), middle = y + 68;
+        label(value, x, middle - 18, 28, width - 24);
+        chevron(x + width - 12, middle);
+        hits.push_back({x - 12, y, width + 24, cell_height, id});
     };
-    const bool lightest_weight = draft.font_weight == (light_available(draft) ? "light" : "regular");
-    const auto size_card = [&](int x, int y) {
-        stepper_card(x, y, tr("字号"), std::to_string(draft.font_size_px) + " px", FontSizeLess, FontSizeMore,
-                     draft.font_size_px > 28, draft.font_size_px < 56);
-    };
-    const auto margin_card = [&](int x, int y) {
-        stepper_card(x, y, tr("页边距"), std::to_string(draft.margin_x_px) + " px", MarginLess, MarginMore,
-                     draft.margin_x_px > 24, draft.margin_x_px < 52);
-    };
-    constexpr int left = panel_card_left, right = panel_card_right;
-    const int pitch = typography_card_pitch;
-    const int row = typography_cards_top();
-    panel_navigation_card(FontChoice, tr("字体"), font_name(draft.font), left, row, card_width);
-    size_card(right, row);
     const auto fullscreen = draft.fullscreen_reading ? tr("开") : tr("关");
+    open_cell(page_left, 0, half, FontChoice, tr("字体"), font_name(draft.font));
+    step_cell(second, 0, tr("字号"), std::to_string(draft.font_size_px) + " px", FontSizeLess, FontSizeMore,
+              draft.font_size_px > 28, draft.font_size_px < 56);
+    const auto margin_cell = [&](int x, int row) {
+        step_cell(x, row, tr("页边距"), std::to_string(draft.margin_x_px) + " px", MarginLess, MarginMore,
+                  draft.margin_x_px > 24, draft.margin_x_px < 52);
+    };
     if (spec.original_epub) {
-        margin_card(left, row + pitch);
-        toggle_card(right, row + pitch, card_width, FullscreenToggle, tr("全屏阅读"), fullscreen);
         const int adjustment = draft.original_weight_adjustment;
-        stepper_card(left, row + 2 * pitch, tr("字重"),
-                     adjustment < 0 ? tr("稍细") : adjustment > 0 ? tr("稍粗") : tr("按原书"),
-                     OriginalWeightLess, OriginalWeightMore, adjustment > -1, adjustment < 1);
-        text(tr("行距、段距和首行缩进按原书"), 36, top_for_middle(ui, 24, 1098), 24, 612, 3);
+        step_cell(page_left, 1, tr("字重"), adjustment < 0 ? tr("稍细") : adjustment > 0 ? tr("稍粗") : tr("按原书"),
+                  OriginalWeightLess, OriginalWeightMore, adjustment > -1, adjustment < 1);
+        margin_cell(second, 1);
+        open_cell(page_left, 2, half, FullscreenToggle, tr("全屏阅读"), fullscreen, false);
+        note(tr("行距、段距和首行缩进按原书。"), cells_top + 3 * cell_height + 16);
     } else {
-        stepper_card(left, row + pitch, tr("字重"), weight_name(draft.font_weight), FontWeightLess, FontWeightMore,
-                     !lightest_weight, draft.font_weight != "bold");
-        stepper_card(right, row + pitch, tr("行距"), decimal(draft.line_height), LineHeightLess, LineHeightMore,
-                     draft.line_height > 1.35001, draft.line_height < 1.64999);
-        margin_card(left, row + 2 * pitch);
-        stepper_card(right, row + 2 * pitch, tr("段距"), decimal(draft.paragraph_gap_lines) + tr(" 行"), GapLess, GapMore,
-                     draft.paragraph_gap_lines > 0.00001, draft.paragraph_gap_lines < 0.99999);
-        stepper_card(left, row + 3 * pitch, tr("首行缩进"), std::to_string(draft.indent_chars) + tr(" 字"), IndentLess, IndentMore,
-                     draft.indent_chars > 0, draft.indent_chars < 2);
-        constexpr int fullscreen_width = 168, toggle_gap = 12;
-        toggle_card(right, row + 3 * pitch, fullscreen_width, FullscreenToggle, tr("全屏阅读"), fullscreen);
-        toggle_card(right + fullscreen_width + toggle_gap, row + 3 * pitch,
-                    card_width - fullscreen_width - toggle_gap, AlignmentToggle, tr("对齐"),
-                    draft.justify ? tr("两端对齐") : tr("左对齐"));
+        const bool lightest = draft.font_weight == (light_available(draft) ? "light" : "regular");
+        step_cell(page_left, 1, tr("字重"), weight_name(draft.font_weight), FontWeightLess, FontWeightMore,
+                  !lightest, draft.font_weight != "bold");
+        step_cell(second, 1, tr("行距"), decimal(draft.line_height), LineHeightLess, LineHeightMore,
+                  draft.line_height > 1.35001, draft.line_height < 1.64999);
+        margin_cell(page_left, 2);
+        step_cell(second, 2, tr("段距"), decimal(draft.paragraph_gap_lines) + tr(" 行"), GapLess, GapMore,
+                  draft.paragraph_gap_lines > 0.00001, draft.paragraph_gap_lines < 0.99999);
+        step_cell(page_left, 3, tr("首行缩进"), std::to_string(draft.indent_chars) + tr(" 字"), IndentLess, IndentMore,
+                  draft.indent_chars > 0, draft.indent_chars < 2, false);
+        constexpr int narrow = 126, third = page_right - narrow;
+        open_cell(second, 3, narrow, FullscreenToggle, tr("全屏"), fullscreen, false);
+        open_cell(third, 3, narrow, AlignmentToggle, tr("对齐"), draft.justify ? tr("两端") : tr("左"), false);
     }
 
-    const int actions_top = typography_actions_top, action_height = typography_action_height;
-    if (!font_fallback && !weight_unavailable && !mode_changed && draft.txt_reflow == settings.txt_reflow)
-        button(Scope, tr("设为阅读默认"), left, actions_top, card_width, action_height);
-    else disabled_button(tr("设为阅读默认"), left, actions_top, card_width, action_height);
+    const bool faces_usable = !font_fallback && !weight_unavailable;
     const bool layout_mode_changed = mode_changed || draft.txt_reflow != settings.txt_reflow;
     const bool mode_preview_valid = !layout_mode_changed || (preview_ready && preview.error.empty() && preview.end > preview.start);
-    if (font_fallback || weight_unavailable || !mode_preview_valid) disabled_button(tr("无法应用"), right, actions_top, card_width, action_height);
-    else if (changed) button(Apply, tr("应用到此书"), right, actions_top, card_width, action_height, true);
-    else button(Back, tr("完成"), right, actions_top, card_width, action_height);
-    if (preview_ready && spec.original_epub && source.author_style_fallback)
-        note(tr("原书样式不可用，本段使用基本排版"), panel_top - 40);
-    if (font_fallback || weight_unavailable) {
-        canvas.fill_rect(24, panel_top - 70, 636, 58, 15);
-        note(weight_unavailable && !font_fallback ? tr(kWeightUnavailableNotice) : tr("所选字体不可用，预览使用替代字体。"), panel_top - 60);
-    }
+    const bool appliable = faces_usable && mode_preview_valid;
+    const auto apply_button = [&](int id, const std::string& title, int x, bool enabled, bool filled) {
+        if (enabled) button(id, title, x, panel_action_top, half, action_height, filled);
+        else disabled_button(title, x, panel_action_top, half, action_height);
+    };
+    apply_button(Scope, tr("设为阅读默认"), page_left, faces_usable && !layout_mode_changed, false);
+    apply_button(Apply, appliable ? tr("应用到此书") : tr("无法应用"), second, appliable && changed, true);
+    draw_toolbar(Typography);
+}
+
+int ReaderApp::Impl::draw_refresh_choices(int y, int height) {
+    const auto& preset = edit_snapshot.config.settings.refresh_preset;
+    return choices(y, {{RefreshClear, tr("清晰"), tr("每页执行全刷，减少残影"), preset == "clear"},
+                       {RefreshBalanced, tr("均衡"), tr("灰阶更新，定期全刷"), preset == "balanced"},
+                       {RefreshFast, tr("快速"), tr("优先响应速度，可能更易留痕"), preset == "fast"}}, height);
+}
+
+std::vector<Row> ReaderApp::Impl::refresh_rows() const {
+    const auto& values = edit_snapshot.config.settings;
+    const bool every_page = values.refresh_preset == "clear";
+    Row interval{every_page ? 0 : RefreshInterval, tr("自动全刷间隔"), "",
+                 every_page ? std::string(tr("每页")) : refresh_interval_label(values)};
+    std::string effect;
+    for (const auto& option : page_effect_choices) if (option.effect == page_effect) effect = tr(option.title);
+    return {std::move(interval), {PageEffects, tr("翻页效果"), "", std::move(effect)}};
 }
 
 void ReaderApp::Impl::draw_reading_settings() {
     view = View::Refresh;
     hits.clear(); canvas.clear(); header(tr("阅读"), Back, tr("设置"));
     const auto &values = edit_snapshot.config.settings;
-    text(tr("阅读默认值 · 单本书的调整不受影响"), 36, 118, 24, 612, 5);
-    text(tr("排版"), 36, 192, 24, 612, 5);
-    canvas.line(36, 234, 647, 234, 12, 2);
-    text(tr("默认排版"), 36, 250, 28, 440);
-    text(typography_summary(values), 36, 294, 24, 440, 3);
-    if (has_book()) {
-        text("›", 636, 268, 28, 24);
-        hits.push_back({24, 234, 636, 108, Typography});
-    } else text(tr("打开书后可调整"), 648 - text_width(tr("打开书后可调整"), 24), 272, 24, 200, 3);
-    canvas.line(36, 341, 647, 341, 12, 2);
-    text(tr("刷新"), 36, 374, 24, 612, 5);
-    const std::array<std::pair<const char*, const char*>, 3> modes{{
-        {tr("清晰"), tr("每页执行全刷，减少残影")}, {tr("均衡"), tr("灰阶更新，定期全刷")}, {tr("快速"), tr("优先响应速度，可能更易留痕")}}};
-    const std::array<const char*, 3> presets{{"clear", "balanced", "fast"}};
-    for (int i = 0; i < 3; ++i) {
-        const int y = 416 + i * 114;
-        const bool selected = values.refresh_preset == presets[i];
-        for (int row = -15; row <= 15; ++row)
-            for (int col = -15; col <= 15; ++col) {
-                const int radius = row * row + col * col;
-                if ((radius <= 225 && radius >= 144) || (selected && radius <= 49)) canvas.pixel(51 + col, y + 56 + row, 1);
-            }
-        text(modes[i].first, 88, y + 17, 28, 540, 1, selected);
-        text(modes[i].second, 88, y + 63, 24, 540, 3);
-        canvas.line(36, y + 113, 647, y + 113, 12, 2);
-        hits.push_back({24, y, 636, 114, RefreshClear + i});
-    }
-    const auto value_line = [&](int id, const std::string& title, const std::string& value, int y) {
-        text(title, 36, y + 25, 28, 360);
-        text(value, 648 - text_width(value, 24), y + 27, 24, 280, 3);
-        canvas.line(36, y + 89, 647, y + 89, 12, 2);
-        if (id) hits.push_back({24, y, 636, 90, id});
-    };
-    if (values.refresh_preset == "clear") value_line(0, tr("自动全刷间隔"), tr("每页"), 758);
-    else value_line(RefreshInterval, tr("自动全刷间隔"), refresh_interval_label(values) + " ›", 758);
-    for (const auto& option : page_effect_choices) {
-        if (option.effect == page_effect)
-            value_line(PageEffects, tr("翻页效果"), std::string(tr(option.title)) + " ›", 848);
-    }
-    value_line(DictionaryOpen, tr("离线词典"), trf("已启用 {count} 套 ›", {{"count", std::to_string(settings.dictionary_enabled.size())}}), 938);
-    button(FullRefresh, tr("立即全刷"), 24, 1080, 636, 96);
+    rows(112, {{has_book() ? Typography : 0, tr("默认排版"), typography_summary(values),
+                has_book() ? "" : tr("打开书后调整")}}, 112);
+    label(tr("刷新"), page_left, 268, 24, page_width, muted);
+    draw_refresh_choices(300, 112);
+    auto items = refresh_rows();
+    items.push_back({DictionaryOpen, tr("离线词典"), "", settings.dictionary_enabled.empty() ? std::string(tr("未启用"))
+        : trf("已启用 {count} 套", {{"count", std::to_string(settings.dictionary_enabled.size())}})});
+    rows(684, items);
+    action({FullRefresh, tr("立即全刷")});
 }
 
 void ReaderApp::Impl::draw_settings() {
@@ -390,8 +337,7 @@ void ReaderApp::Impl::draw_settings() {
     view = View::Settings;
     hits.clear(); canvas.clear(); header(tr("设置"), Back, tr("书库"));
     if (!card_available) {
-        value_row(Help, tr("使用说明"), "", "", 112);
-        value_row(PowerMenu, tr("关机 / 重启"), "", "", 216);
+        rows(116, {{Help, tr("使用说明")}, {PowerMenu, tr("关机 / 重启")}});
         footer_bar(library_problem().title);
         return;
     }
@@ -402,51 +348,30 @@ void ReaderApp::Impl::draw_settings() {
     const bool configured = sync::load_config(root, account, detail);
     std::uint64_t card_total = 0, card_free = 0;
     const bool measured = store.card_space(card_total, card_free);
-    int y = 112;
-    const auto row = [&](int id, const std::string& title, const std::string& value) {
-        settings_row(id, title, value, y, 12, settings_pitch);
-        y += settings_pitch;
-    };
-    const auto wifi = wifi_summary();
-    row(Import, tr("网络与传输"),
-        wifi.rfind("Wi-Fi", 0) == 0 || wifi.rfind(tr("设备热点"), 0) == 0 ? wifi : "Wi-Fi " + wifi);
-    row(SyncSettings, tr("KOReader 同步"), configured ? server_name(account) + " · " + account.username : tr("未配置"));
+    constexpr int group_gap = 48;
+    int y = 116;
+    const auto group = [&](const std::vector<Row>& items) { y = rows(y, items) + group_gap; };
+    group({{Refresh, tr("阅读"), "", font_name(values.font) + " " + std::to_string(values.font_size_px) + " · " + refresh_name(values)},
+           {InputSettings, tr("书库"), "", values.library_view == "grid" ? tr("卡片") : tr("列表")}});
+    group({{WifiSettings, "Wi-Fi", "", wifi_enabled() ? wifi_summary() : std::string(tr("已关闭"))},
+           {SyncSettings, tr("KOReader 同步"), "", configured ? account.username : tr("未配置")}});
     const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
-    row(LanguageTimezoneSettings, tr("语言与时区"), std::string(i18n::language_name(settings.language)) + " · " +
-        std::string(timezone->label));
-    row(Refresh, tr("阅读"), trf("{font} {size} · 行距 {spacing} · {refresh}刷新",
-        {{"font", font_name(values.font)}, {"size", std::to_string(values.font_size_px)},
-         {"spacing", compact(values.line_height)}, {"refresh", refresh_name(values)}}));
-    row(InputSettings, tr("书库"), trf("{view}视图 · 文件夹{order}",
-        {{"view", values.library_view == "grid" ? tr("卡片") : tr("列表")},
-         {"order", values.library_folders == "first" ? tr("置顶") : tr("跟随最近")}}));
-    const auto sleep = values.sleep_screen == "reading" ? std::string(tr("休眠保留正文")) : values.sleep_screen == "cover"
-        ? std::string(tr("休眠显示封面")) : trf("休眠显示{screen}", {{"screen", sleep_name(values)}});
-    row(PowerSettings, tr("电源与休眠"), sleep + " · " +
-        (values.auto_sleep_minutes ? trf("{minutes} 分钟后休眠", {{"minutes", std::to_string(values.auto_sleep_minutes)}}) : tr("不自动休眠")));
-    row(StorageSettings, tr("存储"), measured ? trf("可用 {size}", {{"size", file_size(card_free)}}) : tr("可用空间未知"));
-    const auto minor = [&](int id, const std::string& title, const std::string& value, bool bold, int top) {
-        const int value_width = std::min(260, text_width(value, 24));
-        text(title, 36, top + 21, 28, value.empty() ? 554 : 628 - value_width - 16 - 36);
-        if (!value.empty()) text(value, 628 - value_width, top + 24, 24, value_width, bold ? 1 : 3, bold);
-        text("›", 636, top + 20, 28, 24);
-        canvas.line(36, top + 81, 647, top + 81, 12, 2);
-        hits.push_back({24, top, 636, 82, id});
-    };
+    group({{PowerSettings, tr("电源与休眠"), "", values.auto_sleep_minutes
+                ? trf("{minutes} 分钟", {{"minutes", std::to_string(values.auto_sleep_minutes)}}) : std::string(tr("不自动休眠"))},
+           {LanguageTimezoneSettings, tr("语言与时区"), "",
+            std::string(i18n::language_name(settings.language)) + " · " + std::string(timezone->label)},
+           {StorageSettings, tr("存储"), "", measured ? trf("可用 {size}", {{"size", file_size(card_free)}}) : std::string(tr("可用空间未知"))}});
     const auto offer = update_offer();
-    const bool newer = offer == update::Offer::Newer || offer == update::Offer::NewerSchema;
     const auto status = !update_layout_supported ? std::string(tr("需要重装"))
         : update_check.stage != CheckStage::None ? std::string(tr("检查失败"))
         : !update_state.manifest ? std::string(tr("检查更新"))
         : offer == update::Offer::Skipped ? std::string(tr("已跳过"))
         : offer == update::Offer::Current ? std::string(tr("已是最新"))
         : offer == update::Offer::Development ? std::string(tr("开发构建")) : tr("新版本 ") + update_state.manifest->version;
-    minor(UpdateOpen, tr("固件更新"), status, newer && update_check.stage == CheckStage::None, y + 16);
-    minor(Help, tr("使用说明"), "", false, y + 98);
-    minor(About, tr("关于"), "", false, y + 180);
+    rows(y, {{UpdateOpen, tr("固件更新"), "", status}, {Help, tr("使用说明")}, {About, tr("关于")}});
     if (session.needs_save()) {
         footer_bar(tr("进度尚未保存 · 点此重试"));
-        hits.push_back({0, footer_zone, 684, 96, SaveRetry});
+        hits.insert(hits.begin(), {0, footer_zone, 684, 1216 - footer_zone, SaveRetry});
     } else footer_bar(cfg.diagnostics.empty() ? notice() : settings_file_problem(cfg.diagnostics) + tr("，请检查后重新打开。"));
 }
 
@@ -480,8 +405,6 @@ bool ReaderApp::Impl::save_language(const SettingsSnapshot& snapshot, i18n::Lang
 void ReaderApp::Impl::draw_language_timezone_settings() {
     view = View::LanguageTimezoneSettings;
     hits.clear(); canvas.clear(); header(tr("语言与时区"), Back, tr("设置"));
-    value_row(LanguageSettings, tr("界面语言"), "", i18n::language_name(settings.language), 104);
-
     const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
     const auto now = statistics_now().unix_seconds.value_or(0);
     const auto city = tr(timezone->city_key.data());
@@ -489,14 +412,15 @@ void ReaderApp::Impl::draw_language_timezone_settings() {
         ? trf("{city} · 现在 {time}", {{"city", city}, {"time", clock_panel::local_date(now, timezone->offset_minutes) + " " +
             reading_footer::clock(now, timezone->offset_minutes)}})
         : trf("{city} · 时间尚未校准", {{"city", city}});
-    value_row(TimezoneSettings, tr("时区"), description, std::string(timezone->label), 104 + settings_pitch);
+    rows(112, {{LanguageSettings, tr("界面语言"), tr("只更改界面，书籍保持原文"), i18n::language_name(settings.language)},
+               {TimezoneSettings, tr("时区"), description, std::string(timezone->label)}}, 124);
     footer_bar(notice());
 }
 
 void ReaderApp::Impl::draw_language_settings() {
     view = View::LanguageSettings;
     hits.clear(); canvas.clear();
-    header(tr("语言"), Back, tr("语言与时区"), 660, nullptr, nullptr, true);
+    header(tr("语言"), Back, tr("语言与时区"));
     draw_language_choices();
     footer_bar(notice());
 }
@@ -512,29 +436,22 @@ void ReaderApp::Impl::open_timezone_settings() {
 void ReaderApp::Impl::draw_timezone_settings() {
     view = View::TimezoneSettings;
     hits.clear(); canvas.clear();
+    header(tr("时区"), Back, tr("语言与时区"));
     const auto current = clock_time::timezone(settings.timezone_offset_minutes);
-    const auto header_status = trf("当前 {tz}", {{"tz", current->label}});
-    const int status_width = text_width(header_status, 24);
-    header(tr("时区"), Back, tr("语言与时区"), 648 - status_width - 16, nullptr, nullptr, true);
-    text(header_status, 648 - status_width, top_for_middle(ui, 24, 52), 24, status_width, 3);
-
     const auto now = statistics_now().unix_seconds.value_or(0);
     const bool calibrated = clock_time::valid(now);
+    constexpr int row_height = 124, time_width = 160;
     const auto start = timezone_screen * timezones_per_screen;
-    int y = 104;
-    for (std::size_t index = start; index < std::min(start + timezones_per_screen, clock_time::timezones.size()); ++index) {
+    const auto end = std::min(start + timezones_per_screen, clock_time::timezones.size());
+    int y = 120;
+    for (std::size_t index = start; index < end; ++index, y += row_height) {
         const auto& timezone = clock_time::timezones[index];
-        const bool selected = &timezone == current;
-        auto status = calibrated ? reading_footer::clock(now, timezone.offset_minutes) : std::string();
-        if (selected) status = calibrated ? tr("当前 · ") + status : tr("当前");
-        constexpr int row_height = 116, status_left = 444, status_right = 648, title_left = 102;
-        choice_mark(62, y + 48, selected);
-        text(std::string(timezone.label), title_left, y + 16, 28, status_left - title_left - 16, 1, true);
-        text(tr(timezone.city_key.data()), title_left, y + 65, 24, status_left - title_left - 16, 3);
-        const int width = std::min(text_width(status, 24), status_right - status_left);
-        if (width) text(status, status_right - width, top_for_middle(ui, 24, y + row_height / 2), 24, width, 3);
-        hits.push_back({24, y, 636, row_height, TimezoneChoiceBase + static_cast<int>(index)});
-        y += row_height;
+        if (calibrated)
+            label_right(reading_footer::clock(now, timezone.offset_minutes), page_right, y + row_height / 2 - 16, 24, time_width, muted);
+        radio(TimezoneChoiceBase + static_cast<int>(index), std::string(timezone.label), page_left, y,
+              page_width - time_width, row_height, &timezone == current, tr(timezone.city_key.data()));
+        hits.back().w = 684 - hits.back().x;
+        if (index + 1 < end) rule(y + row_height - 2);
     }
     footer_bar(notice(), timezone_screen, timezone_screens);
 }
@@ -555,54 +472,147 @@ void ReaderApp::Impl::save_timezone(int offset_minutes) {
     overlay();
 }
 
-void ReaderApp::Impl::draw_help_demo() {
-    const bool full = help_page == 3;
-    if (full) {
-        hits.clear();
-        hits.push_back({0, 1016, 205, 112, Prev});
-        hits.push_back({205, 1016, 274, 112, FullRefresh});
-        hits.push_back({479, 1016, 205, 112, Next});
-        help_regions(0, 0, 684, 1216);
-        const std::array<const char*, 3> names{{tr("上一页"), tr("打开工具"), tr("下一页")}};
-        for (int i = 0; i < 3; ++i) {
-            const int x = i == 0 ? 0 : i == 1 ? 205 : 479, w = i == 1 ? 274 : 205;
-            const auto ink = help_zone == HelpPrevious + i ? 15 : 1;
-            center(names[i], x, 370, w, 28, ink, true);
-            center(i == 1 ? tr("K2 全刷") : i == 0 ? tr("K1 上一屏") : tr("K3 下一屏"), x, 1024, w, 22, ink);
+void ReaderApp::Impl::draw_input_settings() {
+    if (!bookmark_io_ready()) return;
+    view = View::InputSettings;
+    hits.clear(); canvas.clear(); header(tr("书库"), Back, tr("设置"));
+    const auto values = store.load_settings().settings;
+    label(tr("默认视图"), page_left, 140, 24, page_width, muted);
+    constexpr int preview_top = 188, preview_height = 212;
+    const auto view_choice = [&](int id, const char* name, int x, bool selected) {
+        outline(x, preview_top, column_width, preview_height);
+        if (id == LibraryViewList)
+            for (int row = 0; row < 4; ++row) {
+                const int y = preview_top + 24 + row * 44;
+                outline(x + 24, y, 24, 32);
+                canvas.fill_rect(x + 66, y + 8, 134 - row * 14, 4, 7);
+                canvas.fill_rect(x + 66, y + 22, 64 + row * 8, 4, 7);
+            }
+        else
+            for (int cell = 0; cell < 6; ++cell)
+                outline(x + 24 + cell % 3 * 88, preview_top + 24 + cell / 3 * 88, 64, 72);
+        const int width = text_width(name, 28), left = x + (column_width - width - 48) / 2;
+        radio_mark(left, 444, selected);
+        label(name, left + 48, 426, 28, width);
+        hits.push_back({x == page_left ? 0 : 342, preview_top - 12, 342, 300, id});
+    };
+    view_choice(LibraryViewList, tr("列表"), page_left, values.library_view != "grid");
+    view_choice(LibraryViewGrid, tr("卡片"), second_column, values.library_view == "grid");
+    label(tr("文件夹 · 最近阅读排序时生效"), page_left, 532, 24, page_width, muted);
+    choices(564, {{LibraryFoldersFirst, tr("置顶"), "", values.library_folders == "first"},
+                  {LibraryFoldersRecent, tr("跟随最近"), "", values.library_folders != "first"}}, 88);
+    footer_bar(notice());
+}
+
+void ReaderApp::Impl::help_regions(int x, int y, int width, int height) {
+    const int left = width * 205 / 684, right = width * 479 / 684, foot = height * footer_top / 1216;
+    const int device = width * reading_footer::device_left / 684;
+    const std::array<Hit, 5> zones{{{x, y, left, foot, HelpPrevious},
+        {x + left, y, right - left, foot, HelpTools}, {x + right, y, width - right, foot, HelpNext},
+        {x, y + foot, device, height - foot, HelpPosition}, {x + device, y + foot, width - device, height - foot, HelpDevice}}};
+    draw_turn_regions(x, y, width, foot, help_zone, 9);
+    for (const auto& zone : zones) {
+        const bool hidden = help_page == 3 && ((zone.id == HelpPosition && help_position == 4) ||
+            (zone.id == HelpDevice && help_device == 2));
+        if (zone.id >= HelpPosition)
+            canvas.fill_rect(zone.x, zone.y, zone.w, zone.h, zone.id == help_zone && !hidden ? 1 : 15);
+        hits.push_back(zone);
+    }
+    canvas.fill_rect(x, y + foot, width, 2, 9);
+    canvas.fill_rect(x + device, y + foot, 2, height - foot, 9);
+    if (width < 684) outline(x, y, width, height);
+}
+
+void ReaderApp::Impl::draw_help() {
+    view = View::Help;
+    hits.clear(); canvas.clear();
+    if (help_page == 3) { draw_help_demo(); return; }
+    if (help_page == help_contents) {
+        header(tr("使用说明"), Back, help_from_settings ? tr("设置") : tr("书库"));
+        int y = 112;
+        for (std::size_t index = 0; index < kHelpPages.size(); ++index, y += help_row_height) {
+            label(std::to_string(index + 1), page_left, y + 22, 24, 52, muted);
+            label(tr(kHelpPages[index].title), page_left + 56, y + 20, 28, page_width - 92);
+            chevron(page_right - 12, y + help_row_height / 2);
+            if (index + 1 < kHelpPages.size()) rule(y + help_row_height - 2);
+            hits.push_back({0, y, 684, help_row_height, HelpPageBase + static_cast<int>(index)});
         }
-        canvas.fill_rect(24, 620, 636, 196, 15); outline(24, 620, 636, 196);
-        center(tr("点按示例 · 不改变阅读位置"), 36, 646, 612, 26, 1, true);
-        center(tr("点任一区域，查看对应操作"), 36, 700, 612, 24);
-        center(tr("按 K1 / K3 或左右轻扫离开"), 36, 754, 612, 24);
-        const char* positions[] = {tr("第 12 / 340 页"), "3.53%", tr("第 2 / 10 章"), tr("第一章 从一页开始"), ""};
-        text(positions[help_position], 36, 1154, 24, 476, help_zone == HelpPosition ? 15 : 1);
-        const char* devices[] = {"84%", "12:00", ""};
-        center(devices[help_device], 540, 1154, 144, 24, help_zone == HelpDevice ? 15 : 1);
+        footer_bar(notice());
         return;
     }
-    help_regions(36, 276, 274, 486);
-    const char* labels[] = {tr("左侧：上一页"), tr("中部：打开工具"), tr("右侧：下一页"), tr("页脚左：切换位置"), tr("页脚右：切换状态")};
+    const auto& content = kHelpPages[help_page];
+    header(tr(content.title), Back, tr("使用说明"));
+    if (help_page == 2) { draw_help_demo(); return; }
+    const int bottom = help_page == 0 ? 1030 : help_page == 1 ? 1086 : 1128;
+    const auto lay_out = [&](int size, int line, int gap, bool draw) {
+        int y = 136;
+        for (const auto& section : content.sections) {
+            if (draw) label(tr(section.title), page_left, y, 28, page_width, 1, true);
+            y += 44;
+            y += wrapped(tr(section.body), page_left, y, page_width, size, draw, 1, line) + gap;
+        }
+        return y - gap;
+    };
+    constexpr struct { int size, line, gap; } densities[] = {{28, 44, 32}, {28, 40, 24}, {24, 38, 24}, {24, 34, 16}};
+    for (const auto& density : densities)
+        if (lay_out(density.size, density.line, density.gap, false) <= bottom || &density == &densities[3]) {
+            lay_out(density.size, density.line, density.gap, true);
+            break;
+        }
+    if (help_page == 0) rows(1044, {{OnboardingReplay, tr("重新观看开机引导")}});
+    if (help_page == 1) note(tr("下一屏可直接点按试一试"), 1094);
+    footer_bar("", help_page, kHelpPages.size());
+}
+
+void ReaderApp::Impl::draw_help_demo() {
+    if (help_page == 3) {
+        help_regions(0, 0, 684, 1216);
+        const char* names[] = {tr("上一页"), tr("打开工具"), tr("下一页")};
+        const char* keys[] = {"K1", tr("K2 全刷"), "K3"};
+        for (int i = 0; i < 3; ++i) {
+            const int x = i == 0 ? 0 : i == 1 ? 205 : 479, width = i == 1 ? 274 : 205;
+            const bool selected = help_zone == HelpPrevious + i;
+            label_center(names[i], x, 362, width, 28, selected ? 15 : 1);
+            label_center(keys[i], x, 408, width, 24, selected ? 15 : muted);
+        }
+        constexpr int card_top = 600, card_height = 188;
+        canvas.fill_rect(page_left, card_top, page_width, card_height, 15);
+        outline(page_left, card_top, page_width, card_height);
+        label_center(tr("点按示例 · 不改变阅读位置"), page_left, card_top + 28, page_width, 28, 1, true);
+        label_center(tr("点任一区域，查看对应操作"), page_left, card_top + 80, page_width, 24, muted);
+        label_center(tr("按 K1 / K3 或左右轻扫离开"), page_left, card_top + 120, page_width, 24, muted);
+        const char* positions[] = {tr("第 12 / 340 页"), "3.53%", tr("第 2 / 10 章"), tr("第一章 从一页开始"), ""};
+        label(positions[help_position], page_left, 1156, 24, 476, help_zone == HelpPosition ? 15 : 1);
+        const char* devices[] = {"84%", "12:00", ""};
+        label_center(devices[help_device], 540, 1156, 144, 24, help_zone == HelpDevice ? 15 : 1);
+        return;
+    }
+    help_regions(page_left, 140, 274, 486);
+    const char* zones[] = {tr("左侧：上一页"), tr("中部：打开工具"), tr("右侧：下一页"), tr("页脚左：切换位置"), tr("页脚右：切换状态")};
+    constexpr int zone_left = second_column, zone_width = column_width, zone_height = 97;
     for (int i = 0; i < 5; ++i) {
-        const int id = HelpPrevious + i, y = 290 + i * 88;
-        if (help_zone == id) canvas.fill_rect(330, y, 330, 72, 1);
-        text(labels[i], 342, y + 22, 24, 306, help_zone == id ? 15 : 1);
-        hits.push_back({330, y, 330, 88, id});
+        const int id = HelpPrevious + i, y = 140 + i * zone_height;
+        const bool selected = help_zone == id;
+        if (selected) current_mark(y + zone_height / 2, zone_left - 24);
+        label(zones[i], zone_left, y + zone_height / 2 - 16, 24, zone_width, 1, selected);
+        if (i < 4) rule(y + zone_height - 2, hairline, zone_left, zone_width);
+        hits.push_back({zone_left - 34, y, 684 - zone_left + 34, zone_height, id});
     }
-    text(tr("点示意图或说明，查看对应区域"), 36, 786, 24, 612, 3);
+    note(tr("点示意图或说明，查看对应区域"), 646);
+    constexpr int keys_top = 716, keys_height = 84, key_pitch = 96;
+    rule(keys_top + keys_height - 2);
     for (int i = 0; i < 3; ++i) {
-        const int x = 24 + i * 212;
+        const auto name = "K" + std::to_string(i + 1);
+        const int x = page_left + i * key_pitch, width = text_width(name, 28);
         const bool selected = help_key == HelpKey1 + i;
-        if (selected) canvas.fill_rect(x, 842, 212, 88, 1);
-        center("K" + std::to_string(i + 1), x, 869, 212, 28, selected ? 15 : 1, selected);
-        hits.push_back({x, 842, 212, 88, HelpKey1 + i});
+        label(name, x, keys_top + 23, 28, width + 4, 1, selected);
+        if (selected) rule(keys_top + keys_height - 2, 1, x, width);
+        hits.push_back({i ? x - 24 : 0, keys_top, i ? key_pitch : page_left + key_pitch - 24, keys_height, HelpKey1 + i});
     }
-    outline(24, 842, 636, 88);
-    canvas.fill_rect(236, 842, 2, 88, 1);
-    canvas.fill_rect(448, 842, 2, 88, 1);
     const char* description = help_key == HelpKey2 ? tr("所有可交互页面：立即全刷。") :
         help_key == HelpKey1 ? tr("正文：上一页。书库、目录、书签、说明：上一屏。") : tr("正文：下一页。书库、目录、书签、说明：下一屏。");
-    wrapped(description, 36, 942, 612, 24);
-    title_lines(help_key == HelpKey2 ? tr("休眠准备时忽略 K2，不全刷。") : tr("工具、排版和键盘中不翻动正文。"), 36, 1030, 612, 24, false, 2, 3);
+    const int bottom = 824 + paragraph(description, 824);
+    note(help_key == HelpKey2 ? tr("休眠准备时忽略 K2，不全刷。") : tr("工具、排版和键盘中不翻动正文。"), bottom + 8);
     footer_bar("", help_page, kHelpPages.size());
 }
 
@@ -632,22 +642,16 @@ void ReaderApp::Impl::draw_storage() {
     hits.clear(); canvas.clear(); header(tr("存储"), Back, tr("设置"));
     const auto& roots = storage_usage.roots;
     const auto size = [this](const std::optional<std::uint64_t> &bytes) { return bytes ? file_size(*bytes) : std::string(tr("未知")); };
-    text(tr("TF 卡"), 36, 128, 22, 612, 3);
-    value_row(0, tr("书籍原文件"), "", size(storage_usage.books), 164, 70);
-    value_row(0, tr("缓存（可重建）"), "", size(storage_usage.cache), 234, 70);
-    value_row(0, tr("可用空间"), "", size(storage_usage.available), 304, 70, true);
-    text(tr("文件位置"), 36, 402, 22, 612, 3);
-    value_row(0, tr("书籍与文章"), "", roots.size() == 1 ? roots.front() + "/" : tr("多个目录（见设置文件）"), 438, 70);
-    value_row(0, tr("自行添加的字体"), "", "Fonts/", 508, 70);
-    value_row(0, tr("设备设置"), "", "PicoPage/settings.toml", 578, 70);
-    value_row(0, tr("阅读进度"), "", tr("原书旁的 .picopage/"), 648, 70);
-    const std::string notes[] = {notice().empty() ? tr("文章可放扫描目录下的 Articles/；保留 PicoPage/。") : message,
-        tr("保留书籍、设置和阅读进度。"), tr("清理后首次开书或查词可能较慢。")};
-    int notes_height = 0;
-    for (const auto& value : notes) notes_height += std::max(38, wrapped(value, 36, 0, 612, 24, false));
-    int note_top = std::min(950, 1064 - notes_height);
-    for (const auto& value : notes) note_top += std::max(38, wrapped(value, 36, note_top, 612, 24));
-    button(ClearCache, tr("清理全部缓存"), 24, 1080, 636, 96);
+    subject_quantity(tr("可用空间"), size(storage_usage.available));
+    rows(276, {{0, tr("书籍原文件"), "", size(storage_usage.books)}, {0, tr("缓存（可重建）"), "", size(storage_usage.cache)}});
+    label(tr("文件位置"), page_left, 500, 24, page_width, muted);
+    rows(532, {{0, tr("书籍与文章"), "", roots.size() == 1 ? roots.front() + "/" : tr("多个目录（见设置文件）")},
+               {0, tr("自行添加的字体"), "", "Fonts/"},
+               {0, tr("设备设置"), "", "PicoPage/settings.toml"},
+               {0, tr("阅读进度"), "", tr("原书旁的 .picopage/")}});
+    if (!notice().empty()) paragraph(message, 932, 24);
+    else note(tr("清理会保留书籍、设置和阅读进度。清理后首次开书或查词可能较慢。"), 932);
+    action({ClearCache, tr("清理全部缓存")});
 }
 
 }

@@ -81,8 +81,8 @@ static void update_record_retry(const fs::path& root) {
             assert(app.initialize() && app.view() == View::Update);
             app_test::Driver driver{app};
             driver.present();
-            const auto tap = [&](int x, int y) {
-                driver.tap(x, y);
+            const auto tap = [&](int control) {
+                driver.tap(control);
                 driver.present();
             };
             if (fail_rename) failed_publication = record.string() + ".tmp";
@@ -91,7 +91,7 @@ static void update_record_retry(const fs::path& root) {
                 directory_syncs = 0;
                 fail_from_sync = 1;
             }
-            tap(300, skip ? 1130 : 1020);
+            tap(skip ? app_detail::Control::UpdateSkip : app_detail::Control::UpdateDismiss);
             assert(app.view() == View::Update);
             if (fail_rename) assert(!fs::exists(record) && fs::exists(failed_publication));
             else assert(directory_syncs == 1 && fs::exists(record));
@@ -104,7 +104,7 @@ static void update_record_retry(const fs::path& root) {
                 const auto held = cache / "held";
                 if (fail_rename) std::ofstream(record) << "replacement";
                 else fs::rename(record, held);
-                tap(500, 1130);
+                tap(app_detail::Control::UpdateSkip);
                 assert(app.view() == View::Update && directory_syncs == 0);
                 if (fail_rename) {
                     assert(std::ifstream(record) >> bytes && bytes == "replacement");
@@ -114,7 +114,7 @@ static void update_record_retry(const fs::path& root) {
                     fs::rename(held, record);
                 }
             }
-            tap(500, 1130);
+            tap(skip ? app_detail::Control::UpdateSkip : app_detail::Control::UpdateDismiss);
             assert(app.view() == View::Library && directory_syncs == 1);
             failing_directory.clear();
             directory_syncs = 0;
@@ -144,41 +144,41 @@ static void update_after_cache_clear(const fs::path& root) {
         app.set_battery(80);
         assert(app.initialize() && app.view() == View::Library);
         app_test::Driver driver{app};
-        const auto tap = [&](int x, int y) {
-            driver.tap(x, y);
+        const auto tap = [&](int control) {
+            driver.tap(control);
             if (app.pending_frame()) driver.present();
         };
         const auto check = [&](const std::string& version) {
-            tap(300, 1130);
+            tap(app_detail::Control::UpdateCheck);
             const auto request = app.take_update_request();
             assert(request && request->kind == UpdateOperation::Kind::Check);
             app.complete_update(request->id, UpdateFailure::None, 200, manifest(version), "");
             driver.present();
         };
         driver.present();
-        tap(600, 50);
-        tap(300, 856);
+        tap(app_detail::Control::Settings);
+        tap(app_detail::Control::UpdateOpen);
         const bool fresh = fault == Fault::Fresh || fault == Fault::FreshReplace;
         const bool replaced = fault == Fault::Replace || fault == Fault::FreshReplace;
         check(fresh ? "0.1.0" : "0.2.0");
         assert(fs::exists(record));
-        if (fresh) tap(60, 50);
+        if (fresh) tap(app_detail::Control::Back);
         else {
-            tap(300, 1040);
+            tap(app_detail::Control::UpdateStart);
             const auto download = app.take_update_request();
             assert(download && download->kind == UpdateOperation::Kind::Download);
             app.complete_update(download->id, UpdateFailure::None, 0, "", "");
             driver.present();
-            tap(300, 1130);
+            tap(app_detail::Control::UpdateLater);
         }
         assert(app.view() == View::Settings);
-        tap(300, 760);
+        tap(app_detail::Control::StorageSettings);
         driver.complete_content();
         const bool kept = fault == Fault::BeforeRemoval || fault == Fault::Delete;
         if (kept) blocked_removal = record;
         else interrupt_after_removal = record;
         pause_removal = fault == Fault::Cancel;
-        tap(300, 1120);
+        tap(app_detail::Control::ClearCache);
         if (fault == Fault::Cancel) {
             app.poll_background();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -186,10 +186,10 @@ static void update_after_cache_clear(const fs::path& root) {
                 assert(std::chrono::steady_clock::now() < deadline);
                 std::this_thread::yield();
             }
-            tap(550, 1160);
+            tap(app_detail::Control::Dismiss);
             assert(app.view() == View::StorageSettings && app.status() == "已取消清理，部分缓存可能已删除");
-            tap(60, 50);
-            tap(300, 856);
+            tap(app_detail::Control::Back);
+            tap(app_detail::Control::UpdateOpen);
             assert(app.view() == View::Settings && !app.take_update_request());
             pause_removal = false;
         }
@@ -197,17 +197,17 @@ static void update_after_cache_clear(const fs::path& root) {
         assert(fs::exists(record) == kept);
         if (fault != Fault::Cancel) {
             assert(app.view() == View::StorageSettings && app.status() == "缓存未完全清理，请检查 TF 卡");
-            tap(60, 50);
+            tap(app_detail::Control::Back);
         }
         interrupt_after_removal.clear();
         blocked_removal.clear();
         if (replaced) std::ofstream(record) << "external";
         if (fault == Fault::Delete) assert(fs::remove(record));
-        tap(300, 856);
+        tap(app_detail::Control::UpdateOpen);
         const bool external = replaced || fault == Fault::Delete;
         if (fresh) check("0.2.0");
         else {
-            driver.tap(300, 1020);
+            driver.tap(app_detail::Control::UpdateRestart);
             const auto install = app.take_power_request();
             assert(install.install && app.prepare_power(install));
             driver.present();

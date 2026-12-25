@@ -45,33 +45,29 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
     const auto explanation = split == std::string::npos ? std::string() : detail.substr(split + mark);
     std::uint32_t visible_offset;
     const bool available = session.visible_record() && chapter.offset_for(session.visible_record()->anchor, visible_offset);
-    const bool retained = (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
+    const bool retained = error_origin == Origin::Reading && (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
                           body.valid() && restore_confirmed_position() && panel_background(752, false);
     view = View::Error;
     hits.clear();
     const bool unsaved = card_available && session.needs_save();
     const bool resumes = error_origin == Origin::Reading && has_book() && (session.visible_record() || session.saved_record());
+    const auto leave = return_label(error_origin);
+    const ActionButton leave_action{Back, leave};
+    const ActionButton recovery = unsaved ? ActionButton{SaveRetry, tr("重试保存")} : ActionButton{Retry, tr("重试")};
+    std::vector<std::string> body_text;
+    if (!explanation.empty()) body_text.push_back(explanation);
     if (retained) {
-        canvas.fill_rect(0, 752, 684, 464, 15);
-        canvas.line(0, 752, 683, 752, 1, 3);
-        const int title_height = title_lines(title, 36, 784, 612, 32, true, 2);
-        title_lines(explanation, 36, std::max(850, 784 + title_height + 16), 612, 26, false, 3);
-        note(error_origin == Origin::Reading ? tr("保留最后确认的位置。") :
-             error_onboarding_help ? tr("返回将回到使用说明。") : error_origin == Origin::Settings ? tr("返回将回到设置首页。") : tr("返回将回到书库。"), 1012);
+        sheet(title, body_text, tr("保留最后确认的位置。"));
     } else {
         canvas.clear();
         header(retry.empty() ? tr("暂时无法继续") : tr("无法打开"), unsaved || resumes ? 0 : Back,
                error_onboarding_help ? tr("使用说明") : error_origin == Origin::Settings ? tr("设置") : tr("书库"));
-        const int title_height = title_lines(title, 36, 160, 612, 40, true, 4);
-        int y = 160 + title_height + 28;
-        if (!explanation.empty()) y += wrapped(explanation, 36, y, 612, 28) + 28;
-        if (!retry.empty()) wrapped(retry, 36, y, 612, 24, true, 3);
+        int y = headline(title, 140) + 24;
+        for (const auto& value : body_text) y += paragraph(value, y) + 16;
+        if (!retry.empty()) note(retry, y);
     }
-    const auto leave = return_label(error_origin);
-    const bool second = unsaved || !retry_path.empty();
-    button(Back, leave, 24, 1080, second ? 306 : 636, 96, !second);
-    if (unsaved) button(SaveRetry, tr("重试保存"), 354, 1080, 306, 96, true);
-    else if (!retry_path.empty()) button(Retry, tr("重试"), 354, 1080, 306, 96, true);
+    if (unsaved || !retry_path.empty()) actions(leave_action, recovery);
+    else action(leave_action);
     drawing_error = false;
     if (!display.busy()) overlay();
 }
@@ -86,6 +82,7 @@ void ReaderApp::Impl::back() {
     if (view == View::NetworkClosing) return;
     if (network_worker_id && active_network) { wait_network(Back); return; }
     if (view == View::Typography && font_picker_open) { cancel_font_picker(); overlay(); return; }
+    if (organizer_back()) return;
     if (view == View::TextEntry) {
         const auto field = entry.field;
         entry = {};
@@ -135,6 +132,9 @@ void ReaderApp::Impl::back() {
         }
     }
     if (view == View::LockScreens || view == View::LockScreenPreview) { draw_power(); overlay(); return; }
+    if (view == View::Help && help_page != help_contents) {
+        help_page = help_contents; draw_help(); overlay(); return;
+    }
     if (view == View::PowerMenu) { close_power_menu(); return; }
     if (view == View::Portal) return;
     if (view == View::BookManagement) { management.reset(); draw_details(); overlay(); return; }
@@ -150,7 +150,7 @@ void ReaderApp::Impl::back() {
     }
     if (view == View::Help && !help_from_settings) { draw_library(); overlay(); return; }
     if (view == View::Help || view == View::About || view == View::WifiSettings || view == View::PowerSettings || view == View::StorageSettings || view == View::InputSettings || view == View::LanguageTimezoneSettings ||
-        view == View::SyncSettings || (view == View::Import && import_from_settings) ||
+        view == View::SyncSettings ||
         (view == View::Refresh && refresh_from_settings)) {
         draw_settings(); overlay(); return;
     }
@@ -183,7 +183,7 @@ void ReaderApp::Impl::back() {
     if (view == View::Tools || view == View::Contents || view == View::Typography ||
         view == View::Refresh) {
         reset_contents_jump();
-        show_page(offset);
+        show_current_page();
         return;
     }
     if (view == View::Error) {
@@ -495,7 +495,7 @@ void ReaderApp::Impl::contents_jump_control(int id) {
             contents_jump_input = std::to_string(std::clamp(stepped, preview.minimum, preview.maximum));
         }
     }
-    if (contents_jump_open) draw_contents_jump(contents_top + 100);
+    if (contents_jump_open) draw_contents_jump();
     else draw_contents();
     overlay();
 }
@@ -563,30 +563,31 @@ void ReaderApp::Impl::show_source_byte_jump(std::size_t start) {
 
 void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     if (counting_job && counting_job->request.statistics &&
-        (id == ManageConfirm || id == DetailDelete || id == DetailReset || id == Library || id == SaveRetry ||
+        (id == ManageConfirm || id == DetailDelete || id == DetailReset || id == OrganizeConfirm || view == View::OrganizeMove || id == Library || id == SaveRetry ||
          (view != View::Reading && (save_job || bookmark_job)))) {
         statistics_waiting_control = std::make_pair(view, id);
         return;
     }
     if (id == StatisticsOpen || id == StatisticsOpenBook) { open_statistics(id == StatisticsOpenBook); return; }
+    if (organizer_control(id)) return;
     if (id == DictionaryOpen) { open_dictionary_settings(); return; }
     if (view == View::Typography && font_picker_open && id != FullRefresh) {
         font_picker_control(id); return;
     }
     if (view == View::Update && update_control(id)) return;
     if (id == UpdateOpen) { update_open(); return; }
-    if (id == SleepCustom) { draft.sleep_screen = "custom"; draw_power(); overlay(); return; }
-    if (id == SleepOverlay) { draft.sleep_overlay = !draft.sleep_overlay; draw_power(); overlay(); return; }
     if (id == SleepPreview) { preview_lock_screen(); return; }
     if (id == SleepChoose || id == SleepRefresh) { list_lock_screens(); return; }
     if (id == SleepRotation) {
-        draft.sleep_image.clear(); draft.sleep_screen = "custom"; draw_lock_screens(); overlay(); return;
+        draft.sleep_image.clear();
+        if (save_power_settings()) { draw_lock_screens(); overlay(); }
+        return;
     }
     if (view == View::LockScreens && id >= LockScreenBase && id < LockScreenBase + 256) {
         const auto index = static_cast<std::size_t>(id - LockScreenBase);
         if (index < lock_screens.size()) {
-            draft.sleep_image = lock_screens[index]; draft.sleep_screen = "custom";
-            draw_lock_screens(); overlay();
+            draft.sleep_image = lock_screens[index];
+            if (save_power_settings()) { draw_lock_screens(); overlay(); }
         }
         return;
     }
@@ -612,7 +613,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     if (view == View::Contents && contents_jump_open && (id == Prev || id == Next)) return;
     if (id == WifiSettings || (id == WifiModeOpen && view == View::Sync)) {
         wifi_from_sync = view == View::Sync;
-        wifi_from_transfer = view == View::Import && !import_from_settings;
+        wifi_from_transfer = view == View::Import || view == View::Portal;
         if (!portal_live) cancel_sync();
         wifi_page = wifi_entry_page = id == WifiModeOpen ? WifiPage::Mode : WifiPage::Home;
         wifi_choice.clear();
@@ -627,7 +628,6 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         }
         return;
     }
-    if ((id == WifiUpload || id == UsbStart) && view == View::Library) import_from_settings = false;
     if (id == WifiUpload || id == WifiUploadStation) {
         if (!wifi_enabled()) {
             if (view == View::Library) { draw_import(); overlay(); return; }
@@ -652,14 +652,18 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         usb_action = UsbTransferAction::Exit;
         return;
     }
+    if (id >= HelpPageBase && id < HelpPageBase + static_cast<int>(kHelpPages.size())) {
+        help_page = static_cast<std::size_t>(id - HelpPageBase);
+        draw_help(); overlay(); return;
+    }
     if (id >= TimezoneChoiceBase &&
         id < TimezoneChoiceBase + static_cast<int>(clock_time::timezones.size())) {
         if (view == View::TimezoneSettings)
             save_timezone(clock_time::timezones[static_cast<std::size_t>(id - TimezoneChoiceBase)].offset_minutes);
         return;
     }
-    if (id >= WifiConnect) { wifi_control(id); return; }
-    if (id >= BookmarkBase) {
+    if (id >= WifiConnect && id < SleepCustom) { wifi_control(id); return; }
+    if (id >= BookmarkBase && id < WifiConnect) {
         const auto index = static_cast<std::size_t>(id - BookmarkBase);
         if (view != View::Contents || !bookmarks_usable() || index >= bookmarks.bookmarks.size()) return;
         reset_contents_jump();
@@ -671,7 +675,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         show_page(position);
         return;
     }
-    if (id >= DetailBase) {
+    if (id >= DetailBase && id < BookmarkBase) {
         const auto index = static_cast<std::size_t>(id - DetailBase);
         if (index < library_listing.entries.size() && !library_listing.entries[index].directory) {
             inspect_book(library_listing.entries[index].path); if (!display.busy()) overlay();
@@ -686,7 +690,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         }
         return;
     }
-    if (id >= LinkBase) {
+    if (id >= LinkBase && id < DetailBase) {
         const auto i = static_cast<std::size_t>(id - LinkBase);
         if (i >= chapter.links.size())
             return;
@@ -720,7 +724,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         show_page(target);
         return;
     }
-    if (id >= TocBase) {
+    if (id >= TocBase && id < TocToggleBase) {
         const auto index = static_cast<std::size_t>(id - TocBase);
         if (view != View::Contents || contents_jump_open || index >= contents_jump_toc_count()) return;
         const bool reversible = contents_jump_located == index && !at_toc_target(index);
@@ -728,7 +732,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         jump_to_toc(index, reversible);
         return;
     }
-    if (id >= EntryBase) {
+    if (id >= EntryBase && id < TocBase) {
         const auto i = static_cast<std::size_t>(id - EntryBase);
         if (i >= library_listing.entries.size())
             return;
@@ -758,7 +762,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         start_onboarding(true); break;
     case Help:
         help_from_settings = view == View::Settings;
-        message.clear(); help_page = 0; draw_help();
+        message.clear(); help_page = help_contents; draw_help();
         break;
     case About:
         message.clear(); draw_about();
@@ -796,7 +800,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         toggle_bookmark(); return;
     case ContentsToc:
     case ContentsBookmarks:
-        if (view != View::Contents) return;
+        if (view != View::Contents && (view != View::Tools || id != ContentsBookmarks)) return;
         reset_contents_jump();
         contents_bookmarks = id == ContentsBookmarks;
         if (contents_bookmarks) {
@@ -836,6 +840,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
+        if (library_resume() || library_listing.recent) library_page = 0;
         scan_library(LibraryScanMode::ReturnFromReading);
         draw_library();
         overlay(true);
@@ -889,15 +894,18 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         reset_contents_jump();
         draw_refresh();
         break;
-    case LibraryFolders: {
+    case LibraryFoldersFirst:
+    case LibraryFoldersRecent: {
         if (!bookmark_io_ready()) return;
         const auto snapshot = store.settings_snapshot();
         auto values = snapshot.config.settings;
-        values.library_folders = values.library_folders == "first" ? "recent" : "first";
+        const std::string folders = id == LibraryFoldersFirst ? "first" : "recent";
+        if (values.library_folders == folders) return;
+        values.library_folders = folders;
         std::string detail;
         if (store.apply_settings(snapshot, values, false, detail) == StoreStatus::Ok) {
             library_page = 0;
-            message = tr("文件夹排序已保存");
+            message.clear();
             scan_library(LibraryScanMode::ReuseEntries);
         } else message = tr("文件夹排序未保存，请检查 TF 卡或设置文件");
         draw_input_settings(); break;
@@ -911,7 +919,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (store.apply_settings(snapshot, values, false, detail) == StoreStatus::Ok) {
             library_sort = values.library_sort; settings.library_sort = library_sort;
             library_page = 0;
-            message = library_sort == "recent" ? tr("按最近阅读排序") : library_sort == "name" ? tr("按书名升序排列") : tr("按书名降序排列");
+            message.clear();
             scan_library(LibraryScanMode::ReuseEntries);
         } else message = tr("排序未保存，请检查 TF 卡或设置文件");
         draw_library(); break;
@@ -958,52 +966,39 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     case IntervalLessTen:
     case IntervalMoreTen: {
         auto &interval = draft.refresh_preset == "fast" ? draft.fast_full_refresh_pages : draft.balanced_full_refresh_pages;
-        if (id == IntervalLessTen || id == IntervalMoreTen) {
-            interval = std::clamp(interval + (id == IntervalMoreTen ? 10 : -10), 0, ReaderSettings::max_full_refresh_pages);
-        } else {
-            constexpr int interval_count = ReaderSettings::max_full_refresh_pages + 1;
-            const int step = id == IntervalMore ? 1 : -1;
-            interval = (interval + step + interval_count) % interval_count;
-        }
-        draw_interval();
-        break;
-    }
-    case IntervalSave:
-        save_refresh(draft);
+        const int step = id == IntervalMoreTen ? 10 : id == IntervalLessTen ? -10 : id == IntervalMore ? 1 : -1;
+        interval = std::clamp(interval + step, 0, ReaderSettings::max_full_refresh_pages);
+        save_interval();
         return;
+    }
     case PowerSettings:
         if (!begin_settings_edit(true)) return;
         draft = edit_snapshot.config.settings;
         draw_power();
         break;
     case SleepCover:
+    case SleepFramedCover:
     case SleepReading:
     case SleepSimple:
-        draft.sleep_screen = id == SleepCover ? "cover" : id == SleepReading ? "reading" : "simple";
+    case SleepCustom: {
+        const char* style = id == SleepCover ? "cover" : id == SleepFramedCover ? "framed_cover" : id == SleepReading ? "reading" : id == SleepSimple ? "simple" : "custom";
+        if (draft.sleep_screen == style) return;
+        draft.sleep_screen = style;
+        if (!save_power_settings()) return;
+        draw_power();
+        break;
+    }
+    case SleepOverlay:
+        draft.sleep_overlay = !draft.sleep_overlay;
+        if (!save_power_settings()) return;
         draw_power();
         break;
     case SleepLess:
     case SleepMore:
         draft.auto_sleep_minutes = std::clamp(draft.auto_sleep_minutes + (id == SleepMore ? 5 : -5), 0, 240);
+        if (!save_power_settings()) return;
         draw_power();
         break;
-    case PowerSave: {
-        if (!bookmark_io_ready()) return;
-        std::string detail;
-        if (store.apply_settings(edit_snapshot, draft, false, detail) != StoreStatus::Ok) {
-            error(trf("休眠设置未保存。{reason}。", {{"reason", reason(detail)}})); return;
-        }
-        settings.auto_sleep_minutes = draft.auto_sleep_minutes;
-        settings.sleep_screen = draft.sleep_screen;
-        settings.sleep_image = draft.sleep_image;
-        settings.sleep_overlay = draft.sleep_overlay;
-        custom_prepare_finished = custom_sleep_attempted = false; custom_prepare_attempts = 0;
-        custom_notice.clear(); custom_notice_pending = false;
-        custom_sleep_image.reset();
-        message = tr("休眠设置已保存");
-        draw_settings();
-        break;
-    }
     case LanguageTimezoneSettings:
         draw_language_timezone_settings();
         break;
@@ -1030,11 +1025,14 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         open_account();
         draw_sync_settings();
         break;
-    case LibraryView: {
+    case LibraryViewList:
+    case LibraryViewGrid: {
         if (!begin_settings_edit(true)) return;
         auto values = edit_snapshot.config.settings;
         const std::string previous = values.library_view == "grid" ? tr("卡片") : tr("列表");
-        values.library_view = values.library_view == "grid" ? "list" : "grid";
+        const std::string chosen = id == LibraryViewGrid ? "grid" : "list";
+        if (values.library_view == chosen) return;
+        values.library_view = chosen;
         if (!bookmark_io_ready()) return;
         std::string detail;
         if (store.apply_settings(edit_snapshot, values, false, detail) == StoreStatus::Ok) {
@@ -1071,7 +1069,6 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         break;
     case Import:
         if (chapter_session_in_library) release_chapter_session();
-        import_from_settings = view == View::Settings;
         draw_import();
         break;
     case Sync:
@@ -1150,6 +1147,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             else return;
             draw_timezone_settings();
         } else if (view == View::Help) {
+            if (help_page == help_contents) return;
             if (id == Prev && help_page) --help_page;
             else if (id == Next && help_page + 1 < kHelpPages.size()) ++help_page;
             else return;
@@ -1332,7 +1330,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
             const int id = hit.id;
             const bool require_inside = view == View::PowerMenu ||
                 (id >= ContentsJumpOpen && id <= ContentsJumpDigit9) ||
-                id == ManageConfirm || id == StatisticsConfirm || id == SyncConfirm ||
+                id == ManageConfirm || id == OrganizeConfirm || id == StatisticsConfirm || id == SyncConfirm ||
                 id == AccountRemoveConfirm || id == WifiForgetConfirm || id == UsbExitConfirm ||
                 id == UpdateStart || id == UpdateConfirm || id == UpdateRetry || id == UpdateRestart ||
                 id == UpdateSkip || id == UpdateDismiss;
@@ -1380,6 +1378,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
                  })))) {
             const auto& request = pending_content ? *pending_content : foreground_job->request;
             const auto kind = request.kind;
+            if (request.library_edit) { cancel_library_edit(); return; }
             if (request.management) {
                 if (!request.management->leave_checking(BookManagementWork::Phase::Cancelled)) return;
                 abandon_content();
@@ -1447,6 +1446,10 @@ void ReaderApp::Impl::input(const AppInput &input) {
     }
     if (input.touch) {
         if (view == View::Reading) {
+            if (!hits.empty() && input.y >= reading_touch_bottom() - toast_height && input.y < reading_touch_bottom()) {
+                if (const auto id = touched_control()) control(*id);
+                return;
+            }
             if (!settings.fullscreen_reading && input.y >= footer_top) {
                 const bool device = input.x >= reading_footer::device_left;
                 if (input.touch_bounds &&
@@ -1498,7 +1501,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
             int id = *action;
             if (queued_jump_key && (id < ContentsJumpClear || id > ContentsJumpDigit9)) return;
             if (input.long_press && view == View::Library && id == Tools) id = ResumeDetails;
-            if (input.long_press && view == View::Library && id >= EntryBase && id < TocBase &&
+            if (input.long_press && view == View::Library && !organizer.active && id >= EntryBase && id < TocBase &&
                 !library_listing.entries[static_cast<std::size_t>(id - EntryBase)].directory)
                 id += DetailBase - EntryBase;
             control(id);

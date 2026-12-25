@@ -131,7 +131,12 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
             const int box_height = bottom - box_top;
             const auto minimum_width = std::min(32, box_width);
             int width = box_width;
-            if (style.width_px >= 0) width = css_pixels(length(style.width_px, css::ComputedStyle::width_percent, box_width), 1, minimum_width, width);
+            if (!image_only && image->width && image->height) {
+                const float natural_width = image->width;
+                width = css_pixels(style.height_px <= 0 ? natural_width : natural_width * style.height_px / image->height,
+                                   scale, minimum_width, box_width);
+            }
+            if (style.width_px >= 0) width = css_pixels(length(style.width_px, css::ComputedStyle::width_percent, box_width), 1, minimum_width, box_width);
             if (style.max_width_px >= 0) width = css_pixels(length(style.max_width_px, css::ComputedStyle::max_width_percent, box_width), 1, minimum_width, width);
             const bool auto_left = style.margin_auto & (1U << 3), auto_right = style.margin_auto & (1U << 1);
             int x = box_left;
@@ -656,6 +661,10 @@ void ContentJob::run() {
         work.status = FileStore(request.root).manage_book(work.snapshot, work.delete_original,
             request.identity.book_id, request.content_revision, stop,
             [&] { return work.leave_checking(BookManagementWork::Phase::Committing); });
+        return;
+    }
+    if (request.kind == Kind::EditLibrary) {
+        request.library_edit->run(request.root, request.library_language, stop);
         return;
     }
     if (request.kind == Kind::LibraryScan) {
@@ -1394,7 +1403,10 @@ void read_library_labels(const FileStore& store, const std::string& root, const 
                          i18n::Language language, bool status, bool position, bool recently_opened,
                          LibraryItemDetails& item) {
     const auto recalled = store.recalled_position(path, language);
-    if (position && !recalled.second.empty()) item.position = recalled.first + " · " + recalled.second;
+    if (position) {
+        item.position = recalled.first;
+        item.percent = recalled.second;
+    }
     if (!status) return;
     item.status = recalled.second;
     if (!item.status.empty()) return;
@@ -1411,6 +1423,42 @@ void read_library_labels(const FileStore& store, const std::string& root, const 
     }
     item.status = i18n::text(language, unreadable ? "位置未知" : length && !std::strstr(record, "\"cleared\"") ?
                              "在读" : recently_opened ? "已打开" : "未读");
+}
+
+void read_book_names(const FileStore& store, const std::string& root, const std::string& path,
+                     LibraryItemDetails& item, const std::function<bool()>& stop) {
+    struct stat info{};
+    if (txt_name(path)) { read_txt_labels(path, item.title, item.author); return; }
+    if (!safe_existing(root, path, &info) || !S_ISREG(info.st_mode)) return;
+    constexpr std::size_t name_limit = 240;
+    const auto name = "labels/" + FileStore::position_cache_name(path).substr(std::strlen("positions/"));
+    const auto header = "PPLABEL1\n" + path + "\n" + std::to_string(info.st_size) + " " +
+        std::to_string(static_cast<long long>(info.st_mtime)) + "\n";
+    std::string bytes;
+    if (store.load_cache(name, header.size() + 2 * name_limit + 1, bytes) == StoreStatus::Ok &&
+        bytes.compare(0, header.size(), header) == 0) {
+        const auto split = bytes.find('\n', header.size());
+        if (split != std::string::npos) {
+            item.title = bytes.substr(header.size(), split - header.size());
+            item.author = bytes.substr(split + 1);
+            return;
+        }
+    }
+#ifdef ESP_PLATFORM
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 768U * 1024) return;
+#endif
+    std::string error;
+    ContentFailureKind failure = ContentFailureKind::None;
+    if (!EpubDocument::read_labels(root + "/" + path, item.title, item.author, error, stop, &failure) &&
+        !content_failure_is_permanent(failure)) return;
+    for (auto* label : {&item.title, &item.author}) {
+        for (auto& c : *label) if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+        if (label->size() <= name_limit) continue;
+        auto end = name_limit;
+        while (end && (static_cast<unsigned char>((*label)[end]) & 0xc0) == 0x80) --end;
+        label->resize(end);
+    }
+    store.save_cache(name, header, {}, item.title + "\n" + item.author);
 }
 
 std::string cover_failure_payload(const std::string& identity, ContentFailureKind kind) {
@@ -1565,7 +1613,7 @@ bool load_reading_content(const FileStore& store, EpubDocument& document, std::s
                           const std::function<bool()>& stop, ContentCacheEntry* cache, bool cache_checked, bool sequential) {
     const auto& spine = document.spine();
     while (!load_content(store, document, index, chapter, error, detail, part, stop, cache, cache_checked, sequential)) {
-        if (error != kEmptyChapter || navigation == ChapterNavigation::Exact) return false;
+        if (!chapter_shows_nothing(error) || navigation == ChapterNavigation::Exact) return false;
         do {
             if (stop && stop()) { error = kChapterCancelled; return false; }
             if (part == kLastChapterPart) {
@@ -1731,13 +1779,16 @@ void ContentJob::load_chapter() {
             }
             if (!document.load_chapter_at_byte(request.chapter, request.part, source_offset,
                                                result.chapter, position, result.error, detail, stop)) return;
-        } else if (request.fragment.empty()) {
-            if (!load_content(store, document, request.chapter, result.chapter, result.error, detail,
-                              0, stop, &result.content_cache, false, keep_original_stream)) return;
         } else {
             const auto match = [&](const Chapter& part) { return part.fragment_offset(request.fragment, position); };
-            if (!find_content(store, document, request.chapter, result.chapter, result.error, detail, match,
-                              stop, &result.content_cache, keep_original_stream)) return;
+            const bool found = request.fragment.empty()
+                ? load_content(store, document, request.chapter, result.chapter, result.error, detail,
+                               0, stop, &result.content_cache, false, keep_original_stream)
+                : find_content(store, document, request.chapter, result.chapter, result.error, detail, match,
+                               stop, &result.content_cache, keep_original_stream);
+            if (!found && (result.error != kEmptyChapter ||
+                !load_reading_content(store, document, result.chapter_index, result.chapter, result.error, detail,
+                                      0, ChapterNavigation::Open, stop, &result.content_cache, false, keep_original_stream))) return;
         }
         result.offset = position;
         if (request.target == Target::Fragment && result.offset >= result.chapter.text.size() && !result.chapter.last_part) {
@@ -1809,7 +1860,12 @@ void ContentJob::library_covers() {
         const auto& source = request.covers[index];
         auto& details = result.covers.emplace_back();
         struct stat before{};
-        if (!safe_existing(request.root, source.path, &before) || !S_ISREG(before.st_mode)) {
+        const bool exists = safe_existing(request.root, source.path, &before);
+        if (exists && S_ISDIR(before.st_mode)) {
+            details.status = app_detail::folder_summary(request.root, source.path, request.library_language, stop);
+            continue;
+        }
+        if (!exists || !S_ISREG(before.st_mode)) {
             if (source.status) details.status = i18n::text(request.library_language, "位置未知");
             record_failure(ContentFailureKind::IoError, "Cannot stat book for library");
             continue;
@@ -1817,6 +1873,7 @@ void ContentJob::library_covers() {
         if (source.status || source.position) {
             read_library_labels(store, request.root, source.path, request.library_language,
                                 source.status, source.position, source.recently_opened, details);
+            read_book_names(store, request.root, source.path, details, stop);
         }
         if (!source.cover || stop()) continue;
         auto cached = cover_entry(source.path, before, kLibraryCoverWidth, kLibraryCoverHeight, true);

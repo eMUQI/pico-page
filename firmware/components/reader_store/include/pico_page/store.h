@@ -18,7 +18,7 @@ namespace pico_page {
 enum class StoreStatus {
     Ok, Missing, Invalid, UnsupportedVersion, IdentityMismatch, IoError, UnsafePath, ExternalChange,
     Cleared, Cancelled, StatisticsCatalogFull, MirrorIncomplete, StatisticsBindingInvalid,
-    StatisticsCleanupIncomplete
+    StatisticsCleanupIncomplete, NameInUse, FolderNotEmpty
 };
 
 enum class FilePublication { Unchanged, Removed, Renamed };
@@ -101,6 +101,11 @@ struct RecentBook {
 /** A supported basename directly below LockScreens; hidden files and path components are refused. */
 bool valid_lock_screen_name(const std::string& name);
 
+constexpr std::size_t kMaxLibraryNameBytes = 240;
+/** A book or folder name that FAT stores unchanged and the library lists: no separators or reserved
+ * characters, no leading dot, no surrounding space or trailing dot. */
+bool valid_library_name(const std::string& name);
+
 /** StarDict metadata path relative to Dictionaries/, without traversal or hidden components. */
 bool valid_dictionary_id(const std::string& path);
 
@@ -135,7 +140,7 @@ struct ReaderSettings {
     bool onboarding_done = false;  // Global only; successful first-boot completion.
     bool wifi_enabled = true;  // Global only; applies to station and access-point sessions.
     int auto_sleep_minutes = 10;  // Global only; 0 disables idle sleep.
-    std::string sleep_screen = "cover";  // Global only: cover, reading, simple or custom.
+    std::string sleep_screen = "framed_cover";  // Global only: framed_cover, cover, reading, simple or custom.
     std::string sleep_image;  // Global only; empty selects alphabetical rotation.
     bool sleep_overlay = false;  // Global only; composite transparent PNGs over the pre-sleep frame.
 };
@@ -406,6 +411,19 @@ public:
     StoreStatus inspect_asset(const std::string& path, std::uint64_t& size,
                               std::uint32_t& crc32, std::string& error) const;
 
+    /**
+     * Moves or renames one book together with its .picopage companion, or one folder. Never replaces
+     * an existing item: NameInUse reports that the book or its companion name is taken. Last-opened
+     * paths and positions cached in language follow the item. PicoPage/data/library-move.txt names
+     * the pair until every part is in place. The caller first closes the book and its asynchronous work.
+     */
+    StoreStatus move_library_item(const std::string& from, const std::string& to, i18n::Language language) const;
+    /** Completes a move interrupted by power loss. Call after mounting, before reading last-opened paths. */
+    void finish_library_move() const;
+    StoreStatus create_library_folder(const std::string& path) const;
+    /** Deletes one original book, keeping its companion, or one empty folder; otherwise FolderNotEmpty. */
+    StoreStatus remove_library_item(const std::string& path) const;
+
     /** Reads at most the first 256 raw bytes of an inspect_asset-permitted resource.
      * Reports its observed total size without scanning or decoding the remainder.
      * The caller serializes card access as for inspect_asset. Unsafe paths, nonregular
@@ -532,6 +550,7 @@ private:
                                                              const ReadingRecord* required) const;
     int current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,
                                     std::uint64_t recorded_signature, std::string& bound_content) const;
+    void rename_opened_paths(const std::string& from, const std::string& to) const;
     std::uint64_t position_signature(const std::string& path, const ReadingRecord& record) const;
     std::string root_;
 };

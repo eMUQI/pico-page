@@ -27,6 +27,10 @@ void StatisticsWork::run(const FileStore& store, const std::function<bool()>& st
         if (!stop()) status = store.statistics_total_ms(*source, detail_total_ms, stop);
         if (stop()) status = StoreStatus::Cancelled;
         return;
+    case Kind::LibrarySummary:
+        status = store.query_statistics(query, report, stop);
+        if (stop()) status = StoreStatus::Cancelled;
+        return;
     case Kind::Clear:
         if (finish_cleanup) {
             status = store.finish_statistics_cleanup(book_id, stop);
@@ -94,6 +98,7 @@ void ReaderApp::Impl::adopt_timezone_offset(int offset_minutes) {
     now.utc_offset_minutes = offset_minutes;
     statistics_collector.sample(now);
     clear_library_labels();
+    reading_totals.reset();
     statistics_browse = {};
 }
 
@@ -237,7 +242,6 @@ void ReaderApp::Impl::save_statistics_options(StatisticsOptions options) {
     statistics_pending = std::make_shared<StatisticsWork>();
     statistics_pending->kind = StatisticsWork::Kind::Options;
     statistics_pending->options = options;
-    statistics_pending->previous_options = statistics_options;
     statistics_pending->mount = statistics_mount;
     statistics_pending->request = statistics_generation;
     statistics_loading = true;
@@ -276,6 +280,15 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         }
         return;
     }
+    if (work.kind == StatisticsWork::Kind::LibrarySummary) {
+        if (okay) adopt_reading_totals(work);
+        else if (work.status != StoreStatus::Cancelled) reading_totals_failed = true;
+        return;
+    }
+    if (work.kind != StatisticsWork::Kind::Query && work.kind != StatisticsWork::Kind::LoadOptions) {
+        reading_totals.reset();
+        reading_totals_failed = false;
+    }
     if (work.kind == StatisticsWork::Kind::Commit) {
         if (work.writer) statistics_writer = work.writer;
         statistics_save_failed = !okay || statistics_lost_on_handoff;
@@ -312,6 +325,13 @@ void ReaderApp::Impl::complete_statistics_work(StatisticsWork& work) {
         statistics_retry_ms = 0;
     }
     if (!current) return;
+    if (work.kind == StatisticsWork::Kind::Options && okay && statistics_page == StatisticsPage::Settings) {
+        statistics_status = StoreStatus::Ok;
+        statistics_loading = false;
+        if (std::exchange(statistics_leave_after_save, false)) statistics_back();
+        return;
+    }
+    statistics_leave_after_save = false;
     if (statistics_from_details && statistics_page == StatisticsPage::Book && statistics_book_path == detail_path) {
         if (work.kind == StatisticsWork::Kind::Query) {
             detail_statistics_ms = okay ? std::optional<std::uint64_t>{work.report.total_ms} : std::nullopt;
@@ -352,9 +372,14 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
         redraw_detail_statistics_row();
         return;
     }
+    if (reading_totals_redraw && view == View::Library) {
+        redraw_reading_totals();
+        return;
+    }
+    const bool totals_due = idle && !statistics_collector.pending_count() && reading_totals_due();
     const bool detail_due = detail_statistics_due && view == View::BookDetails && detail_error.empty() &&
                             !detail_metadata.book_id.empty() && !statistics_collector.pending_count();
-    if (!statistics_pending && !statistics_running && !statistics_collector.pending_count() && !detail_due) return;
+    if (!statistics_pending && !statistics_running && !statistics_collector.pending_count() && !detail_due && !totals_due) return;
     const auto now_ms = statistics_milliseconds();
     if (statistics_running && now_ms >= statistics_next_sample_ms) {
         statistics_collector.sample(statistics_now());
@@ -364,7 +389,7 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
     if (statistics_retry_ms && now_ms >= statistics_retry_ms) statistics_retry_ms = 0;
     const bool commit_due = statistics_flush_requested && statistics_collector.pending_count() && !statistics_retry_ms &&
         !save_failed && (statistics_pending || (idle && now_ms >= statistics_commit_after_ms));
-    if (!commit_due && !statistics_pending && !detail_due) return;
+    if (!commit_due && !statistics_pending && !detail_due && !totals_due) return;
     if (save_job || bookmark_job || foreground_job || pending_content || cover_job || counting_job || content_loading) return;
     if (session.needs_save() && !save_failed) {
         if (statistics_pending) schedule_save();
@@ -383,6 +408,13 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
         work->mount = statistics_mount;
         work->request = detail_generation;
     }
+    if (!work && totals_due) {
+        const auto now = statistics_now();
+        work = std::make_shared<StatisticsWork>();
+        work->kind = StatisticsWork::Kind::LibrarySummary;
+        work->query = reading_totals_query(static_cast<int>(*clock_time::local_day(*now.unix_seconds, now.utc_offset_minutes)));
+        work->mount = statistics_mount;
+    }
     if (!work) return;
     start_statistics_work(std::move(work));
 }
@@ -390,6 +422,7 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
 void ReaderApp::Impl::start_statistics_work(std::shared_ptr<StatisticsWork> work) {
     if (work->kind == StatisticsWork::Kind::Commit || work->kind == StatisticsWork::Kind::Options ||
         work->kind == StatisticsWork::Kind::Clear) statistics_browse = {};
+    if (work->kind == StatisticsWork::Kind::Options) work->previous_options = statistics_options;
     ContentJob::Request request;
     request.kind = ContentJob::Kind::ReadingStatistics;
     request.root = root;
@@ -424,6 +457,8 @@ bool ReaderApp::Impl::flush_statistics_for_handoff() {
 void ReaderApp::Impl::retire_statistics_mount() {
     ++statistics_mount;
     statistics_browse = {};
+    reading_totals.reset();
+    reading_totals_failed = reading_totals_redraw = false;
     statistics_report.reset();
     detail_statistics_ms.reset();
     detail_statistics_due = detail_statistics_redraw = false;

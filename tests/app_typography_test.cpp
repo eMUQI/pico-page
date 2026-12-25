@@ -13,6 +13,19 @@ static void content_font_test(const fs::path& root, const fs::path& fixtures, co
             for (int column = x; column < x + width; ++column) pixels.push_back(canvas.pixel(column, row));
         return pixels;
     };
+    const auto shows = [&](const graphics::Canvas& canvas, const std::vector<std::uint8_t>& text, int width) {
+        const int height = static_cast<int>(text.size()) / width;
+        const auto matches = [&](int left, int top) {
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    if (canvas.pixel(left + x, top + y) != text[static_cast<std::size_t>(y) * width + x]) return false;
+            return true;
+        };
+        for (int y = 104; y + height <= 1216; ++y)
+            for (int x = 0; x + width <= 684; ++x)
+                if (matches(x, y)) return true;
+        return false;
+    };
     for (const std::string mode : {"valid", "missing", "corrupt"}) {
         const auto card = root / mode;
         fs::create_directories(card / "Books" / folder); fs::create_directories(card / "Fonts");
@@ -40,14 +53,18 @@ static void content_font_test(const fs::path& root, const fs::path& fixtures, co
         graphics::Canvas expected;
         int above_baseline = 0, glyph_rows = 0;
         assert(expected_font.ink_rows(U'中', above_baseline, glyph_rows) && glyph_rows > 0);
-        const int row_middle = 202 + 110 / 2;
-        int x = 36;
+        int x = 117;
         for (const auto c : graphics::decode_utf8(folder)) {
-            assert(expected_font.draw(expected, c, x, row_middle + above_baseline - glyph_rows / 2));
+            assert(expected_font.draw(expected, c, x, 20 + above_baseline - glyph_rows / 2));
             x += expected_font.advance(c);
         }
-        const auto label = crop(expected, 36, 232, 300, 65);
-        assert(crop(app.canvas(), 36, 232, 300, 65) == label);
+        const auto label = crop(expected, 117, 0, 300, 42);
+        const auto folder_label = [&] {
+            const auto row = app.control_bounds_for_test(Control::EntryBase);
+            assert(row);
+            return crop(app.canvas(), 117, row->y + 10, 300, 42);
+        };
+        assert(folder_label() == label);
         const auto current_header = crop(app.canvas(), 0, 0, 684, 104);
         if (header.empty()) header = current_header;
         else assert(current_header == header);
@@ -56,37 +73,40 @@ static void content_font_test(const fs::path& root, const fs::path& fixtures, co
         assert(!app.cache_usage().library_glyph_bytes);
         const auto body = crop(app.canvas(), 0, 104, 684, 900);
         const auto saved = app.saved_record();
-        d.tap(342, 500); d.present(); d.tap(68, 1150); d.present();
+        d.tap(342, 500); d.present(); d.tap(Control::Contents); d.present();
         assert(app.view() == View::Contents);
         graphics::Font book_font; assert(book_font.open_fallback() && book_font.set_pixel_size(28));
         EpubDocument document; assert(document.open((card / book).string(), error));
-        expected.clear(1);
+        expected.clear();
+        const auto toc_row = app.control_bounds_for_test(Control::TocBase);
+        assert(toc_row);
         const auto metrics = book_font.metrics();
-        const int baseline = 538 + (97 - metrics.ascender - metrics.descender) / 2 + metrics.ascender;
+        const int row_middle = toc_row->y + toc_row->height / 2;
+        const int baseline = toc_row->y + (toc_row->height - metrics.ascender - metrics.descender) / 2 + metrics.ascender;
         x = 36;
         for (const auto c : graphics::decode_utf8(document.toc().front().label)) {
-            assert(book_font.draw(expected, c, x, baseline, 15, true)); x += book_font.advance(c);
+            assert(book_font.draw(expected, c, x, baseline, 1, true)); x += book_font.advance(c);
         }
-        assert(crop(app.canvas(), 36, 538, 300, 90) == crop(expected, 36, 538, 300, 90));
+        assert(crop(app.canvas(), 36, row_middle - 30, 300, 60) == crop(expected, 36, row_middle - 30, 300, 60));
         d.close(); d.present();
         assert(app.view() == View::Reading && crop(app.canvas(), 0, 104, 684, 900) == body);
         assert(app.saved_record() == saved);
-        d.tap(342, 500); d.present(); d.tap(50, 50); d.present();
+        d.tap(342, 500); d.present(); d.tap(Control::Library); d.present();
         assert(app.view() == View::Library);
-        assert(crop(app.canvas(), 36, 482, 300, 65) == label);
+        assert(folder_label() == label);
         assert((app.cache_usage().library_glyph_bytes > 0) == (mode == "valid"));
         assert(read(card / "PicoPage/settings.toml") == config);
         if (mode == "valid") {
             const auto check_sleep_chapter = [&](graphics::Font& chapter_font) {
                 assert(sleep_frame(app)); d.present();
-                assert(chapter_font.set_pixel_size(22));
-                expected.clear(1);
-                int chapter_x = 364;
+                assert(chapter_font.set_pixel_size(24));
+                expected.clear();
+                int chapter_width = 0;
                 for (const auto scalar : graphics::decode_utf8(document.toc().front().label)) {
-                    assert(chapter_font.draw(expected, scalar, chapter_x, 1064 + chapter_font.metrics().ascender, 15));
-                    chapter_x += chapter_font.advance(scalar);
+                    assert(chapter_font.draw(expected, scalar, chapter_width, chapter_font.metrics().ascender, 1));
+                    chapter_width += chapter_font.advance(scalar);
                 }
-                assert(crop(app.canvas(), 364, 1064, 284, 40) == crop(expected, 364, 1064, 284, 40));
+                assert(shows(app.canvas(), crop(expected, 0, 0, chapter_width, 32), chapter_width));
                 app.wake(); d.present(); d.complete_content();
             };
             opened(app, book); d.present();
@@ -94,9 +114,9 @@ static void content_font_test(const fs::path& root, const fs::path& fixtures, co
             opened(app, "Books/" + folder + "/global.epub"); d.present();
             assert(!app.cache_usage().library_glyph_bytes);
             check_sleep_chapter(expected_font);
-            d.tap(342, 500); d.present(); d.tap(50, 50); d.present();
+            d.tap(342, 500); d.present(); d.tap(Control::Library); d.present();
             assert(sleep_frame(app)); d.present(); app.wake(); d.present();
-            assert(app.view() == View::Library && crop(app.canvas(), 36, 482, 300, 65) == label);
+            assert(app.view() == View::Library && folder_label() == label);
         }
         assert(app.prepare_usb_transfer());
         const auto released = app.cache_usage();
@@ -143,6 +163,13 @@ static void original_layout_test(const fs::path& fixtures, const fs::path& font)
     const auto fullscreen = plan_content(body, chapter, 0, spec, true);
     assert(fullscreen.images.size() == 2 && fullscreen.images.front().y == 0 && fullscreen.images.front().height == 342);
     assert(fullscreen.images.back().y == photo.y - spec.top);
+    auto small_photo = chapter;
+    small_photo.images.back().width = 40; small_photo.images.back().height = 20;
+    const auto natural_photo = plan_content(body, small_photo, 0, spec, true).images.back();
+    assert(natural_photo.width == 40 * spec.font_px / 16 && natural_photo.height == natural_photo.width / 2);
+    for (auto& style : small_photo.author_styles) style.height_px = 16;
+    const auto one_em = plan_content(body, small_photo, 0, spec, true).images.back();
+    assert(one_em.height == spec.font_px && one_em.width == 2 * spec.font_px);
     Chapter long_text;
     assert(document.load_chapter(1, long_text, error, ChapterLoad::Reading));
     graphics::LayoutSpec reading;
@@ -183,7 +210,7 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
         assert(cached.from_disk && restored.text == chapter.text && restored.author_styles == chapter.author_styles);
         assert(restored.author_fonts.size() == chapter.author_fonts.size() &&
                restored.author_fonts.front().crc32 == chapter.author_fonts.front().crc32);
-        const std::string current_revision = "content-original-v5", old_revision = "content-original-v4";
+        const std::string current_revision = "content-original-v6", old_revision = "content-original-v5";
         assert(original_entry.name.find(current_revision) != std::string::npos);
         auto old_name = original_entry.name;
         old_name.replace(old_name.find(current_revision), current_revision.size(), old_revision);
@@ -288,25 +315,22 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     opened(app, book); driver.present(); driver.complete_content();
     const auto saved = app.saved_record();
     assert(saved && !store.load_settings(book).settings.original_epub);
-    constexpr int original_segment_x = 180, unified_segment_x = 504;
-    constexpr int unified_panel_style_y = 672, original_panel_style_y = 728;
-    const auto preview = [&](int segment_x) {
+    const auto preview = [&](int style) {
         driver.tap(342, 500); driver.present();
         assert(app.view() == View::Tools);
-        driver.tap(205, 1140); driver.present(); driver.complete_content();
+        driver.tap(Control::Typography); driver.present(); driver.complete_content();
         assert(app.view() == View::Typography);
         const auto before = app.canvas().pixels();
-        const int style_y = segment_x == original_segment_x ? unified_panel_style_y : original_panel_style_y;
-        driver.tap(segment_x == original_segment_x ? unified_segment_x : original_segment_x, style_y);
+        driver.tap(style == Control::EpubLayoutOriginal ? Control::EpubLayoutUnified : Control::EpubLayoutOriginal);
         assert(!app.pending_frame() && app.canvas().pixels() == before);
-        driver.tap(segment_x, style_y); driver.present(); driver.complete_content();
+        driver.tap(style); driver.present(); driver.complete_content();
         assert(app.view() == View::Typography);
     };
-    preview(original_segment_x);
+    preview(Control::EpubLayoutOriginal);
     driver.close(); driver.present();
     assert(app.saved_record() == saved && !store.load_settings(book).settings.original_epub);
-    preview(original_segment_x);
-    driver.tap(500, 1140); driver.present(); driver.complete_content();
+    preview(Control::EpubLayoutOriginal);
+    driver.tap(Control::Apply); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_settings(book).settings.original_epub);
     assert(!store.load_settings().settings.original_epub && app.saved_record()->anchor == saved->anchor);
     const auto count_idle = [&] {
@@ -330,9 +354,9 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     const auto pages = root / "PicoPage/cache/pages-original";
     const auto cache = fs::directory_iterator(pages)->path();
     auto old_pages = read(cache);
-    const std::string current_revision = ":original-pagination-v7\n";
+    const std::string current_revision = ":original-pagination-v8\n";
     assert(old_pages.find(current_revision) != std::string::npos);
-    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v6\n");
+    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v7\n");
     old_pages.resize(old_pages.size() - 32);
     old_pages += md5_hex(old_pages);
     write(cache, old_pages);
@@ -345,8 +369,8 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     assert(app.saved_record()->anchor == saved->anchor);
     count_idle();
     assert(app.book_pages() && app.book_pages()->total == total);
-    preview(unified_segment_x);
-    driver.tap(500, 1140); driver.present();
+    preview(Control::EpubLayoutUnified);
+    driver.tap(Control::Apply); driver.present();
     assert(!store.load_settings(book).settings.original_epub && app.saved_record()->anchor == saved->anchor);
 
     const auto defaults = store.load_settings().settings;
@@ -356,9 +380,9 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
           "\nreader.line_height = 1.6\nreader.indent_chars = 0\nreader.fullscreen_reading = true\n");
     opened(app, book); driver.present(); driver.complete_content();
     driver.tap(342, 500); driver.present();
-    driver.tap(205, 1140); driver.present(); driver.complete_content();
+    driver.tap(Control::Typography); driver.present(); driver.complete_content();
     assert(app.view() == View::Typography);
-    driver.tap(180, 1164); driver.present(); driver.complete_content();
+    driver.tap(Control::Scope); driver.present(); driver.complete_content();
     const auto updated = store.load_settings().settings;
     assert(updated.font_size_px == default_size && updated.fullscreen_reading && updated.original_epub);
     assert(updated.line_height == defaults.line_height && updated.indent_chars == defaults.indent_chars);
@@ -379,7 +403,7 @@ static void typography_overrides_test(const fs::path& root, const fs::path& fixt
     Driver driver{app};
     assert(app.initialize()); driver.present();
     const auto apply = [&] {
-        driver.tap(500, 1164); driver.present(); driver.complete_content();
+        driver.tap(Control::Apply); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading);
     };
     const auto body = [&] {
@@ -390,7 +414,7 @@ static void typography_overrides_test(const fs::path& root, const fs::path& fixt
     const auto anchor = app.saved_record()->anchor;
     const auto author = body();
     driver.typography();
-    driver.tap(304, 1024); driver.present(); driver.complete_content();
+    driver.tap(Control::OriginalWeightMore); driver.present(); driver.complete_content();
     assert(body() != author && store.load_settings(epub).settings.original_weight_adjustment == 0);
     apply();
     const auto heavier = body();
@@ -398,31 +422,31 @@ static void typography_overrides_test(const fs::path& root, const fs::path& fixt
     assert(store.load_settings(epub).settings.original_weight_adjustment == 1);
 
     driver.typography();
-    driver.tap(504, 728); driver.present(); driver.complete_content();
-    driver.tap(594, 1068); driver.present(); driver.complete_content();
+    driver.tap(Control::EpubLayoutUnified); driver.present(); driver.complete_content();
+    driver.tap(Control::AlignmentToggle); driver.present(); driver.complete_content();
     apply();
     auto settings = store.load_settings(epub).settings;
     assert(!settings.original_epub && settings.justify && settings.original_weight_adjustment == 1);
     driver.typography();
-    driver.tap(180, 1164); driver.present(); driver.complete_content();
+    driver.tap(Control::Scope); driver.present(); driver.complete_content();
     auto defaults = store.load_settings().settings;
     assert(!defaults.original_epub && defaults.justify && defaults.original_weight_adjustment == 0);
 
     opened(app, epub); driver.present(); driver.complete_content();
     driver.typography();
-    driver.tap(180, 672); driver.present(); driver.complete_content();
+    driver.tap(Control::EpubLayoutOriginal); driver.present(); driver.complete_content();
     apply();
     assert(body() == heavier && app.saved_record()->anchor == anchor);
     assert(store.load_settings(epub).settings.justify);
     driver.typography();
-    driver.tap(180, 1164); driver.present(); driver.complete_content();
+    driver.tap(Control::Scope); driver.present(); driver.complete_content();
     defaults = store.load_settings().settings;
     assert(defaults.original_epub && defaults.justify && defaults.original_weight_adjustment == 1);
 
     opened(app, txt); driver.present(); driver.complete_content();
     const auto justified = body();
     driver.typography();
-    driver.tap(594, 1068); driver.present(); driver.complete_content();
+    driver.tap(Control::AlignmentToggle); driver.present(); driver.complete_content();
     apply();
     const auto left = body();
     assert(left != justified && !store.load_settings(txt).settings.justify);
@@ -456,12 +480,12 @@ static void fullscreen_reading_test(const fs::path& root, const fs::path& font) 
         position = app.saved_record()->anchor;
         const auto ordinary = app.canvas().pixels();
         assert(!contains_ink(app, 24, 64) && !contains_ink(app, 1128, 1156));
-        driver.typography(); driver.tap(504, 1068); driver.present();
+        driver.typography(); driver.tap(Control::FullscreenToggle); driver.present();
         driver.close(); driver.present();
         assert(app.canvas().pixels() == ordinary && app.saved_record()->anchor == position);
         assert(!store.load_settings(book).settings.fullscreen_reading);
-        driver.typography(); driver.tap(504, 1068); driver.present();
-        driver.tap(500, 1140); driver.present(); driver.complete_content();
+        driver.typography(); driver.tap(Control::FullscreenToggle); driver.present();
+        driver.tap(Control::Apply); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor == position);
         assert(store.load_settings(book).settings.fullscreen_reading && !store.load_settings().settings.fullscreen_reading);
         assert(contains_ink(app, 24, 64) && contains_ink(app, 1128, 1156));
@@ -484,8 +508,8 @@ static void fullscreen_reading_test(const fs::path& root, const fs::path& font) 
         assert(app.initialize()); driver.present();
         opened(app, book); driver.present(); driver.complete_content();
         assert(app.saved_record()->anchor == position && contains_ink(app, 1128, 1156));
-        driver.typography(); driver.tap(504, 1068); driver.present();
-        driver.tap(500, 1140); driver.present(); driver.complete_content();
+        driver.typography(); driver.tap(Control::FullscreenToggle); driver.present();
+        driver.tap(Control::Apply); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor == position);
         assert(!store.load_settings(book).settings.fullscreen_reading);
         assert(!contains_ink(app, 24, 64) && !contains_ink(app, 1128, 1156));
@@ -514,29 +538,29 @@ static void reading_defaults_test(const fs::path& root, const fs::path& fixtures
     const auto marker_shown = [&] { return app.canvas().pixel(634, 4) < 15; };
     assert(app.view() == View::Reading && !marker_shown());
     driver.tap(342, 500); driver.present(); driver.refresh();
-    driver.tap(634, 50); driver.present();
+    driver.tap(Control::BookmarkToggle); driver.present();
     driver.close(); driver.present();
     assert(app.view() == View::Reading && marker_shown());
     driver.tap(342, 500); driver.present(); driver.refresh();
-    driver.tap(634, 50); driver.present();
+    driver.tap(Control::BookmarkToggle); driver.present();
     driver.close(); driver.present();
     assert(app.view() == View::Reading && !marker_shown());
 
     const int size = store.load_settings().settings.font_size_px;
-    driver.typography(); driver.tap(628, 768); driver.present();
-    driver.tap(180, 1164); driver.present(); driver.complete_content();
+    driver.typography(); driver.tap(Control::FontSizeMore); driver.present();
+    driver.tap(Control::Scope); driver.present(); driver.complete_content();
     const auto defaults = store.load_settings().settings;
     assert(defaults.font_size_px > size && defaults.original_epub && defaults.fullscreen_reading);
     assert(read(root / "PicoPage/settings.toml").find("original_epub = false") == std::string::npos);
 
     fs::copy_file(fixtures / "image-flow.epub", root / "Books/image.epub");
     opened(app, "Books/image.epub"); driver.present(); driver.complete_content();
-    const auto image_ink = [&] { return app.canvas().pixel(100, 300) < 15; };
+    const auto image_ink = [&] { return app.canvas().pixel(44, 88) < 15; };
     assert(app.view() == View::Reading && image_ink());
     driver.tap(342, 500); driver.present();
-    driver.tap(205, 1140); driver.present();
+    driver.tap(Control::Typography); driver.present();
     assert(app.view() == View::Typography && image_ink() && !app.content_busy() && !app.pending_frame());
-    driver.tap(628, 824); driver.present(); driver.complete_content();
+    driver.tap(Control::FontSizeMore); driver.present(); driver.complete_content();
     if (app.pending_frame()) driver.present();
     assert(app.view() == View::Typography && image_ink());
     driver.close(); driver.present();
@@ -546,7 +570,7 @@ static void reading_defaults_test(const fs::path& root, const fs::path& fixtures
     if (app.pending_frame()) driver.present();
     assert(app.view() == View::Reading && !marker_shown());
     driver.tap(342, 500); driver.present(); driver.refresh();
-    driver.tap(634, 50); driver.present();
+    driver.tap(Control::BookmarkToggle); driver.present();
     driver.close(); driver.present(); driver.complete_content();
     if (app.pending_frame()) driver.present();
     assert(app.view() == View::Reading && marker_shown());
@@ -583,53 +607,53 @@ static void font_picker_test(const fs::path& root, const fs::path& fixtures, con
     const auto config = read(root / "PicoPage/settings.toml");
     const auto original_size = store.load_settings("Books/book.epub").settings.font_size_px;
     d.typography();
-    d.tap(628, 824); d.present();
+    d.tap(Control::FontSizeMore); d.present();
     const auto typography = app.canvas().pixels();
-    d.tap(180, 824); d.present();
-    assert(app.view() == View::Typography && app.canvas().pixel(624, 849) == 1);
+    d.tap(Control::FontChoice); d.present();
+    assert(app.view() == View::Typography && choice_marked(app, Control::FontEntryBase + 14));
     const auto initial = app.canvas().pixels();
     d.refresh();
-    d.tap(540, 1040); d.present();
-    assert(std::equal(initial.begin(), initial.begin() + 500 * 342, app.canvas().pixels().begin()));
-    d.tap(540, 1040); assert(!app.pending_frame());
-    d.tap(300, 760); assert(!app.pending_frame());
-    d.tap(300, 660); d.present();
-    d.tap(500, 1140); assert(!app.pending_frame());
+    d.tap(Control::Prev); d.present();
+    assert(std::equal(initial.begin(), initial.begin() + 400 * 342, app.canvas().pixels().begin()));
+    d.tap(Control::Next); d.present();
+    assert(app.canvas().pixels() == initial && !app.control_bounds_for_test(Control::Next));
+    d.tap(Control::FontEntryBase + 16); d.present();
+    assert(!app.control_bounds_for_test(Control::FontAccept));
     assert(read(root / "PicoPage/settings.toml") == config);
-    d.tap(150, 1140); d.present();
+    d.tap(Control::FontCancel); d.present();
     assert(app.canvas().pixels() == typography);
-    d.tap(180, 824); d.present();
+    d.tap(Control::FontChoice); d.present();
     assert(app.canvas().pixels() == initial);
-    d.tap(300, 660); d.present();
-    assert(app.canvas().pixel(624, 669) == 1 && app.canvas().pixel(624, 849) == 15);
-    d.tap(140, 1040); d.present();
+    d.tap(Control::FontEntryBase + 12); d.present();
+    assert(choice_marked(app, Control::FontEntryBase + 12) && !choice_marked(app, Control::FontEntryBase + 14));
+    d.tap(Control::Prev); d.present();
     d.refresh();
-    d.tap(540, 1040); d.present();
-    assert(app.canvas().pixel(624, 669) == 1);
-    d.tap(150, 1140); d.present();
+    d.tap(Control::Next); d.present();
+    assert(choice_marked(app, Control::FontEntryBase + 12));
+    d.tap(Control::FontCancel); d.present();
     assert(app.canvas().pixels() == typography);
-    d.tap(180, 824); d.present();
-    d.tap(300, 660); d.present();
-    d.tap(140, 1040); d.present();
-    d.tap(500, 1140); d.present();
+    d.tap(Control::FontChoice); d.present();
+    d.tap(Control::FontEntryBase + 12); d.present();
+    d.tap(Control::Prev); d.present();
+    d.tap(Control::FontAccept); d.present();
     assert(store.load_settings("Books/book.epub").settings.font == "Fonts/LXGWWenKai-Regular.ttf");
     assert(read(root / "PicoPage/settings.toml") == config);
     const auto confirmed = app.canvas().pixels();
-    d.tap(180, 824); d.present();
-    assert(app.canvas().pixel(624, 669) == 1);
-    for (int i = 0; i < 3; ++i) { d.tap(140, 1040); d.present(); }
-    d.tap(140, 1040); assert(!app.pending_frame());
-    d.tap(300, 660); d.present();
-    d.tap(150, 1140); d.present();
+    d.tap(Control::FontChoice); d.present();
+    assert(choice_marked(app, Control::FontEntryBase + 12));
+    for (int i = 0; i < 2; ++i) { d.tap(Control::Prev); d.present(); }
+    assert(!app.control_bounds_for_test(Control::Prev));
+    d.tap(Control::FontEntryBase); d.present();
+    d.tap(Control::FontCancel); d.present();
     assert(app.canvas().pixels() == confirmed);
     assert(app.saved_record() == saved && read(root / "Books/book.epub.picopage/progress.json") == progress);
-    d.tap(500, 1130); d.present(); d.complete_content();
+    d.tap(Control::Apply); d.present(); d.complete_content();
     const auto settings = store.load_settings("Books/book.epub").settings;
     assert(settings.font == "Fonts/12.ttf" && settings.font_weight == "regular" && settings.font_size_px == original_size + 2);
     assert(app.saved_record()->anchor == saved->anchor);
     assert(read(root / "PicoPage/settings.toml") == config);
-    d.typography(); d.tap(180, 824); d.present();
-    d.tap(150, 1140); d.present();
+    d.typography(); d.tap(Control::FontChoice); d.present();
+    d.tap(Control::FontCancel); d.present();
     d.close(); d.present();
     assert(app.view() == View::Reading);
 }
@@ -648,53 +672,53 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
     const auto saved = app.saved_record();
     const auto progress = read(root / "Books/book.epub.picopage/progress.json");
     d.tap(342, 500); d.present();
-    d.tap(205, 1140); d.present(); d.complete_content();
+    d.tap(Control::Typography); d.present(); d.complete_content();
     assert(app.view() == View::Typography);
-    d.tap(180, 768); d.present(); d.complete_content();
+    d.tap(Control::FontChoice); d.present(); d.complete_content();
     assert(app.view() == View::Typography && !app.content_busy());
     const auto pixels = app.canvas().pixels();
     const auto decodes = graphics::image_decode_count();
-    auto browse = [&](int x) {
-        d.tap(x, 1040);
+    auto browse = [&](int control) {
+        d.tap(control);
         assert(app.view() == View::Typography && !app.content_busy());
         assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Overlay);
         d.present();
         assert(graphics::image_decode_count() == decodes);
-        assert(std::equal(pixels.begin(), pixels.begin() + 500 * app.canvas().stride(), app.canvas().pixels().begin()));
+        assert(std::equal(pixels.begin(), pixels.begin() + 400 * app.canvas().stride(), app.canvas().pixels().begin()));
         assert(app.saved_record() == saved && read(root / "Books/book.epub.picopage/progress.json") == progress);
     };
-    browse(540); d.refresh(); browse(140); browse(540);
-    d.tap(300, 660);
+    browse(Control::Next); d.refresh(); browse(Control::Prev); browse(Control::Next);
+    d.tap(Control::FontEntryBase + 6);
     assert(app.view() == View::Loading && app.content_busy());
     d.present(); d.complete_content();
     const auto selected = app.canvas().pixels();
     const auto selected_decodes = graphics::image_decode_count();
-    d.tap(140, 1040);
+    d.tap(Control::Prev);
     assert(app.view() == View::Typography && !app.content_busy());
     d.present();
     assert(graphics::image_decode_count() == selected_decodes);
-    assert(std::equal(selected.begin(), selected.begin() + 500 * app.canvas().stride(), app.canvas().pixels().begin()));
-    d.tap(150, 1140); d.present(); d.complete_content();
+    assert(std::equal(selected.begin(), selected.begin() + 400 * app.canvas().stride(), app.canvas().pixels().begin()));
+    d.tap(Control::FontCancel); d.present(); d.complete_content();
     assert(app.view() == View::Typography);
-    d.tap(628, 768); d.present(); d.complete_content();
-    d.tap(304, 868); d.present(); d.complete_content();
+    d.tap(Control::FontSizeMore); d.present(); d.complete_content();
+    d.tap(Control::FontWeightMore); d.present(); d.complete_content();
     const auto draft_pixels = app.canvas().pixels();
     auto assert_draft = [&] {
         assert(app.view() == View::Typography);
-        assert(std::equal(draft_pixels.begin() + 605 * app.canvas().stride(), draft_pixels.end(),
-                          app.canvas().pixels().begin() + 605 * app.canvas().stride()));
+        assert(std::equal(draft_pixels.begin() + 400 * app.canvas().stride(), draft_pixels.end(),
+                          app.canvas().pixels().begin() + 400 * app.canvas().stride()));
         assert(app.saved_record() == saved);
         assert(read(root / "Books/book.epub.picopage/progress.json") == progress);
         assert(read(root / "PicoPage/settings.toml") == global_before);
     };
     for (int mode = 0; mode < 4; ++mode) {
-        d.tap(180, 768); d.present(); d.complete_content();
+        d.tap(Control::FontChoice); d.present(); d.complete_content();
         if (mode == 1) ContentJob::delay_starts_for_test(ContentJob::Kind::Image, std::chrono::seconds(30));
         if (mode == 3) ContentJob::fail_starts_for_test(ContentJob::Kind::Image, 1, ContentJob::StartFailure::InternalMemory);
-        d.tap(300, 760); d.present();
+        d.tap(Control::FontEntryBase + 1); d.present();
         if (mode == 1) app.poll_background();
         if (mode >= 2) d.complete_content();
-        d.tap(mode == 1 ? 300 : 150, mode == 1 ? 400 : 1140); d.present();
+        d.tap(app.control_bounds_for_test(Control::FontCancel) ? Control::FontCancel : Control::Dismiss); d.present();
         assert_draft();
         d.complete_content();
         assert_draft();
@@ -720,20 +744,20 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
     use_unified_footer_layout(root);
     ReaderApp app(root.string(), "layout-review", true, async); Driver driver{app};
     assert(app.initialize()); driver.present();
-    assert(app.can_long_press_at(300, 220));
-    driver.tap(300, 480); driver.present(); driver.complete_content();
+    assert(can_hold(app, Control::EntryBase));
+    driver.tap(Control::EntryBase); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && store.load_last_book(detail) == std::optional<std::string>("Books/b.epub"));
     const auto saved = app.saved_record();
     const auto progress = read(root / "Books/b.epub.picopage/progress.json");
     driver.typography();
     const auto regular = app.canvas().pixels();
-    driver.tap(240, 868); assert(!app.pending_frame());
-    driver.tap(304, 868); driver.present(); assert(app.canvas().pixels() != regular);
+    assert(!app.control_bounds_for_test(Control::FontWeightLess));
+    driver.tap(Control::FontWeightMore); driver.present(); assert(app.canvas().pixels() != regular);
     driver.refresh(); driver.close(); driver.present();
     assert(app.saved_record() == saved && read(root / "Books/b.epub.picopage/progress.json") == progress);
     assert(store.load_settings("Books/b.epub").settings.font_weight == "regular");
-    driver.typography(); driver.tap(304, 868); driver.present();
-    driver.tap(500, 1130); driver.present(); driver.complete_content();
+    driver.typography(); driver.tap(Control::FontWeightMore); driver.present();
+    driver.tap(Control::Apply); driver.present(); driver.complete_content();
     assert(store.load_settings("Books/b.epub").settings.font_weight == "medium" && app.saved_record()->anchor == saved->anchor);
     if (async) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -748,12 +772,12 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
             native_cache = native_cache || read(item.path()).find("Fonts/LXGWWenKai-Medium.ttf") != std::string::npos;
         assert(native_cache);
     }
-    driver.tap(342, 500); driver.present(); driver.tap(60, 50); driver.present();
-    driver.tap(380, 384); driver.present();
+    driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+    driver.tap(Control::LibrarySort); driver.present();
     assert(store.load_settings().settings.library_sort == "name");
-    driver.tap(380, 384); driver.present(); assert(store.load_settings().settings.library_sort == "name_desc");
+    driver.tap(Control::LibrarySort); driver.present(); assert(store.load_settings().settings.library_sort == "name_desc");
     write(root / "PicoPage/settings.toml", "schema_version=9\n");
-    driver.tap(380, 384); driver.present();
+    driver.tap(Control::LibrarySort); driver.present();
     assert(app.status() == "排序未保存，请检查 TF 卡或设置文件" && read(root / "PicoPage/settings.toml") == "schema_version=9\n");
     write(root / "PicoPage/settings.toml", "schema_version=1\n[library]\nsort='recent'\n");
     const auto library_root = root / "LibraryReview";
@@ -767,13 +791,13 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
         use_unified_footer_layout(library_root);
         ReaderApp library(library_root.string(), "library-review", true, async); Driver d{library};
         assert(library.initialize()); d.present();
-        assert(!library.can_long_press_at(300, 480));
-        d.tap(600, 50); d.present(); d.tap(300, 560); d.present();
+        assert(!can_hold(library, Control::EntryBase));
+        d.tap(Control::Settings); d.present(); d.tap(Control::InputSettings); d.present();
         assert(library.view() == View::InputSettings);
-        d.tap(300, 260); d.present();
+        d.tap(Control::LibraryFoldersRecent); d.present();
         assert(library_store.load_settings().settings.library_folders == "recent");
-        d.tap(60, 50); d.present(); d.tap(60, 50); d.present();
-        assert(library.view() == View::Library && library.can_long_press_at(300, 480));
+        d.tap(Control::Back); d.present(); d.tap(Control::Back); d.present();
+        assert(library.view() == View::Library && can_hold(library, Control::EntryBase));
     }
     write(library_root / "PicoPage/data/recent-books.txt", "invalid");
     write(library_root / "PicoPage/data/recent-books.txt.bak", "invalid");
@@ -782,12 +806,12 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
         use_unified_footer_layout(library_root);
         ReaderApp library(library_root.string(), "library-review", true, async); Driver d{library};
         assert(library.initialize()); d.present();
-        assert(!library.can_long_press_at(300, 480));
-        d.tap(600, 50); d.present(); d.tap(300, 560); d.present();
-        d.tap(300, 260); d.present();
+        assert(!can_hold(library, Control::EntryBase));
+        d.tap(Control::Settings); d.present(); d.tap(Control::InputSettings); d.present();
+        d.tap(Control::LibraryFoldersFirst); d.present();
         assert(library.status() == "最近阅读记录无法读取，暂按书名排序");
-        d.tap(60, 50); d.present(); d.tap(60, 50); d.present();
-        d.tap(300, 610); d.present(); d.complete_content();
+        d.tap(Control::Back); d.present(); d.tap(Control::Back); d.present();
+        d.tap(Control::EntryBase + 1); d.present(); d.complete_content();
         assert(library_store.load_last_book(detail) == std::optional<std::string>("Books/a.epub"));
         const auto last = library_root / "PicoPage/data/last-book.txt";
         const auto stamp = fs::file_time_type::clock::now() - std::chrono::hours(24);
@@ -834,8 +858,8 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
         for (const auto& item : fs::directory_iterator(library_root / "PicoPage/cache/pages"))
             bold_cache = bold_cache || read(item.path()).find("Fonts/Legacy-Bold.ttf") != std::string::npos;
         assert(bold_cache);
-        d.typography(); d.tap(304, 868); d.present();
-        d.tap(500, 1130); d.present(); d.complete_content();
+        d.typography(); d.tap(Control::FontWeightMore); d.present();
+        d.tap(Control::Apply); d.present(); d.complete_content();
         const auto medium_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (legacy.background_due()) {
             legacy.poll_background(); legacy.background_step();
@@ -886,11 +910,45 @@ static void layout_review_test(const fs::path& root, const fs::path& fixtures, c
 }
 
 
+
+static void apply_after_cancelled_open_test(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
+    fs::create_directories(root / "Books"); fs::create_directories(root / "Fonts");
+    fs::copy_file(font, root / "Fonts/LXGWWenKai-Regular.ttf");
+    fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+    fs::copy_file(fixtures / "multi-part.epub", root / "Books/other.epub");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "apply-cancelled", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/book.epub"); driver.present(); driver.complete_content();
+    const auto shown = *app.saved_record();
+    const auto leave_page_unloaded = [&] {
+        app.open_book("Books/other.epub"); app.complete_frame(true);
+        assert(app.view() == View::Loading);
+        driver.tap(Control::Dismiss); driver.present(); driver.complete_content();
+        assert(app.view() == View::Library);
+        driver.tap(Control::Settings); driver.present();
+        driver.tap(Control::Refresh); driver.present();
+        driver.tap(Control::Typography); driver.present(); driver.complete_content();
+        assert(app.view() == View::Typography);
+    };
+    leave_page_unloaded();
+    for (const int tab : {Control::Sync, Control::Refresh, Control::Contents, Control::Back}) {
+        driver.tap(tab); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor == shown.anchor);
+        leave_page_unloaded();
+    }
+    const int size = app.font_size_px();
+    driver.tap(Control::FontSizeMore); driver.present(); driver.complete_content();
+    driver.tap(Control::Apply); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.font_size_px() != size);
+    assert(app.saved_record()->anchor.resource == shown.anchor.resource);
+}
 }
 
 void run_app_typography_suite(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
+    apply_after_cancelled_open_test(card / "ApplyAfterCancelledOpen", fixtures, ctx.font);
     layout_review_test(card / "LayoutSync", fixtures, ctx.font, false);
     layout_review_test(card / "LayoutAsync", fixtures, ctx.font, true);
     content_font_test(card / "ContentFontSync", fixtures, ctx.font, false);

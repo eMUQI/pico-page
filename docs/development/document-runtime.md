@@ -6,6 +6,8 @@
 
 `EpubDocument::open()` 计算完整 SHA-256 与 KOReader 规则的部分 MD5，读取 container、OPF、spine，以及 EPUB 3 导航或 EPUB 2 NCX；书名、作者和语言来自 OPF，缺少书名时用文件名。目录依次尝试 nav、NCX 和按 spine 生成的目录，前一来源损坏、超出预算或没有有效条目时用下一来源，不截断目录。开书不建立完整 XML 树，OPF 解析不依赖 manifest 与 spine 的先后顺序。
 
+开书的整本扫描（摘要，以及 TXT 的编码、分段和章节标题）每次读取 32 KiB。缓冲取自可 DMA 的内部内存，扫描结束即释放；取用后可用的内部内存会少于 32 KiB 时，改用栈上的 8 KiB 缓冲，结果相同。取消检查的间隔为一次读取。
+
 `load_chapter()` 只解压指定 spine 的 XHTML，失败时清空输出并返回错误，不把截断内容当作成功；未选章节的 XML 错误不影响当前章。正文是 `std::u32string`，段落、文本映射、链接和片段目标的偏移都是 Unicode 标量索引。`links` 提供本书链接的资源与片段，`fragment_offset()` 解析 `id` 的位置；外部链接只标记 `external`，不联网。脚注保留在原文顺序中，弹出与返回历史由上层实现。
 
 ## HTML 正文兼容与 TXT 编码
@@ -20,7 +22,7 @@ TXT 目录在同一次身份与编码扫描中识别独占短行的「第 N 章�
 
 TXT「重排段落」只在同一分段内相邻的英文散文行之间选择换行，缩进、空行、标题和短诗行保留；排版把选中的换行视为一个词间空格，原文、偏移和标题索引仍按源文件读取。
 
-内容修订与缓存版本：UTF-8／GB18030 TXT 与 `epub-native-v1` 的进度修订保持兼容，UTF-16 使用 `txt-utf16le-v1`／`txt-utf16be-v1`；章节缓存为 `content-reading-v6`、`content-original-v5`，页索引为 `pagination-v7`（统一排版）、`original-pagination-v7`（原书排版）和 `txt-pagination-v8`。版本变化时旧派生缓存按未命中重建。
+内容修订与缓存版本：UTF-8／GB18030 TXT 与 `epub-native-v1` 的进度修订保持兼容，UTF-16 使用 `txt-utf16le-v1`／`txt-utf16be-v1`；章节缓存为 `content-reading-v6`、`content-original-v6`，页索引为 `pagination-v8`（统一排版）、`original-pagination-v8`（原书排版）和 `txt-pagination-v9`。版本变化时旧派生缓存按未命中重建。
 
 ## 读取级别与分段
 
