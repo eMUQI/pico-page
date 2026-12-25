@@ -76,6 +76,7 @@ enum Control {
     LanguageTimezoneSettings, LanguageSettings, TimezoneSettings,
     LanguageSimplified, LanguageTraditional, LanguageEnglish, LanguageVietnamese,
     SleepCover,
+    SleepFramedCover,
     SleepReading,
     SleepSimple,
     SleepLess,

@@ -977,10 +977,11 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         draw_power();
         break;
     case SleepCover:
+    case SleepFramedCover:
     case SleepReading:
     case SleepSimple:
     case SleepCustom: {
-        const char* style = id == SleepCover ? "cover" : id == SleepReading ? "reading" : id == SleepSimple ? "simple" : "custom";
+        const char* style = id == SleepCover ? "cover" : id == SleepFramedCover ? "framed_cover" : id == SleepReading ? "reading" : id == SleepSimple ? "simple" : "custom";
         if (draft.sleep_screen == style) return;
         draft.sleep_screen = style;
         if (!save_power_settings()) return;

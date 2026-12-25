@@ -752,7 +752,8 @@ void ReaderApp::Impl::poll_counting_job() {
 #ifdef ESP_PLATFORM
         if (!result.error.empty()) ESP_LOGW("reader_app", "Sleep cover: %s", result.error.c_str());
 #endif
-        if (sleep_cover_deadline && settings.sleep_screen == "cover" && request.path == root + "/" + book_path)
+        if (sleep_cover_deadline && sleep_uses_cover() && request.layout.width == sleep_cover_layout().width &&
+            request.path == root + "/" + book_path)
             sleep_cover_image = std::move(job->result.image);
         return;
     }

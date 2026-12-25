@@ -926,7 +926,7 @@ bool ReaderApp::prepare_sleep() {
         }
     }
     const bool show_book = impl_->sleep_screen_shows_book();
-    if (!cover_attempted && impl_->async_content && impl_->settings.sleep_screen == "cover" &&
+    if (!cover_attempted && impl_->async_content && impl_->sleep_uses_cover() &&
         show_book && !txt_name(impl_->book_path)) {
         impl_->release_cover_images(); impl_->make_room_for_cold_image();
         impl_->prepare_sleep_cover();

@@ -297,7 +297,7 @@ void ReaderApp::Impl::draw_statistics_overview() {
         draw_statistics_status_footer();
         return;
     }
-    constexpr int axis_y = 468, column_step = 94, bar_width = 48, label_width = 88, tallest_bar = 168;
+    constexpr int axis_y = 468, column_step = 93, bar_width = 54, label_width = 88, tallest_bar = 168;
     std::uint64_t peak = 1;
     for (int i = 0; i < 7; ++i) peak = std::max(peak, day_duration(report, first, statistics_today - i));
     for (int i = 0; i < 7; ++i) {

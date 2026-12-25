@@ -5,9 +5,12 @@ namespace pico_page::app_test {
 namespace {
 
 bool shows_sleep_cover(const ReaderApp& app) {
-    return app.canvas().pixel(150, 300) == 0 && app.canvas().pixel(150, 600) == 5;
+    return app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5;
 }
 
+bool shows_framed_sleep_cover(const ReaderApp& app) {
+    return app.canvas().pixel(150, 300) == 0 && app.canvas().pixel(150, 600) == 5 && app.canvas().pixel(50, 100) == 15;
+}
 
 void run_sleep_worker_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
@@ -206,7 +209,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         app.wake(); driver.present(); driver.complete_content();
         bool old_entry_written = false;
         for (const auto& entry : fs::directory_iterator(root / "PicoPage/cache/covers")) {
-            if (entry.path().filename().string().find("-480x640") == std::string::npos) continue;
+            if (entry.path().filename().string().find("-684x1040c") == std::string::npos) continue;
             auto bytes = read(entry.path());
             assert(bytes.rfind("PPCOVER4\n", 0) == 0);
             std::size_t header_end = 0;
@@ -267,6 +270,42 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(app.view() == View::Library);
         driver.tap(Control::Tools); driver.present();
         assert(app.view() == View::Reading && *app.saved_record() == saved);
+    }
+    {
+        const auto root = card / "SleepCoverStyles";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-cover-styles", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        const auto saved_style = [&] { return FileStore(root.string()).load_settings().settings.sleep_screen; };
+        const auto sleep_from_book = [&] {
+            opened(app, "Books/cover.epub"); driver.present(); driver.complete_content();
+            assert(sleep_frame(app)); driver.present();
+            assert(app.view() == View::Sleeping);
+        };
+        const auto choose_style = [&](int control) {
+            app.wake(); driver.present(); driver.complete_content();
+            driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present();
+            driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
+            driver.tap(control); driver.present();
+        };
+        sleep_from_book();
+        assert(shows_sleep_cover(app));
+        shot("sleep-cover-fill", app);
+        choose_style(Control::SleepFramedCover);
+        assert(saved_style() == "framed_cover");
+        constexpr int thumbnail_x = 102, thumbnail_y = 300;
+        driver.tap(thumbnail_x, thumbnail_y);
+        assert(!app.pending_frame() && saved_style() == "framed_cover");
+        shot("power-settings-framed-cover", app);
+        sleep_from_book();
+        assert(shows_framed_sleep_cover(app));
+        shot("sleep-cover-framed", app);
+        choose_style(Control::SleepCover);
+        assert(saved_style() == "cover");
+        sleep_from_book();
+        assert(shows_sleep_cover(app));
     }
     {
         const auto root = card / "SleepAdopt";

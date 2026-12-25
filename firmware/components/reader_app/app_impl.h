@@ -1077,7 +1077,14 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sleep_waiting_for_cover = false;
     std::unique_ptr<graphics::Canvas> sleep_cover_image;
     bool sleep_screen_shows_book() const {
-        return card_available && has_book() && (sleep_origin == Origin::Reading || settings.sleep_screen != "cover");
+        return card_available && has_book() && (sleep_origin == Origin::Reading || !sleep_uses_cover());
+    }
+    bool sleep_uses_cover() const {
+        return settings.sleep_screen == "cover" || settings.sleep_screen == "framed_cover";
+    }
+    struct SleepCoverLayout { int width, height; bool crop; };
+    SleepCoverLayout sleep_cover_layout() const {
+        return settings.sleep_screen == "cover" ? SleepCoverLayout{684, 1040, true} : SleepCoverLayout{480, 640, false};
     }
     bool confirmed_page_loaded() const {
         const auto record = session.visible_record() ? session.visible_record() : session.saved_record();
@@ -1091,11 +1098,12 @@ struct ReaderApp::Impl final : DisplayBackend {
         sleep_cover_image.reset();
         struct stat info{};
         if (stat((root + "/" + book_path).c_str(), &info) != 0) return;
-        const auto cover = cover_entry(book_path, info, sleep_cover_width, sleep_cover_height, false);
+        const auto layout = sleep_cover_layout();
+        const auto cover = cover_entry(book_path, info, layout.width, layout.height, layout.crop);
         ContentJob::Request request;
         request.kind = ContentJob::Kind::SleepCover; request.root = root; request.path = root + "/" + book_path;
-        request.cache_name = cover.name; request.cache_header = cover.header; request.cover_crop = false;
-        request.layout.width = sleep_cover_width; request.layout.height = sleep_cover_height; request.generation = counting_generation;
+        request.cache_name = cover.name; request.cache_header = cover.header; request.cover_crop = layout.crop;
+        request.layout.width = layout.width; request.layout.height = layout.height; request.generation = counting_generation;
         counting_job = std::make_unique<ContentJob>(std::move(request));
         if (!counting_job->start()) counting_job.reset();
     }
@@ -3011,7 +3019,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_sleep();
     int draw_title_plaque(const std::string& title, int middle);
     void draw_sleep_position(int y);
-    static constexpr int sleep_cover_width = 480, sleep_cover_height = 640;
+    int sleep_position_percent();
+    void draw_sleep_cover_strip(const std::string& hint, bool with_position);
     void draw_import();
     void upload_summary(int y);
     void transfer_icon(bool wifi, int x, int y);
