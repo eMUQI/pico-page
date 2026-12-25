@@ -6,7 +6,14 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/onboarding_font.h"
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/../reader_graphics/fonts/PicoPageWelcome.ttf")
 
-set(app_private_includes "${CMAKE_CURRENT_BINARY_DIR}")
+set(sleep_cover_asset "${CMAKE_CURRENT_LIST_DIR}/assets/default_sleep_cover.zlib")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sleep_cover_asset}")
+file(READ "${sleep_cover_asset}" sleep_cover_hex HEX)
+string(REGEX REPLACE "(..)" "0x\\1," sleep_cover_bytes "${sleep_cover_hex}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/default_sleep_cover.h"
+    "static constexpr unsigned char kDefaultSleepCover[] = {${sleep_cover_bytes}};\n")
+
+set(app_private_includes "${CMAKE_CURRENT_BINARY_DIR}" ../reader_document/third_party/miniz)
 
 set(app_sources
     app.cpp

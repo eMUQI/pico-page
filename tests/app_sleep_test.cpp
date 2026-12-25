@@ -5,11 +5,15 @@ namespace pico_page::app_test {
 namespace {
 
 bool shows_sleep_cover(const ReaderApp& app) {
-    return app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5;
+    return app.canvas().pixel(150, 300) == 0 && app.canvas().pixel(150, 600) == 5 && app.canvas().pixel(50, 100) == 15;
 }
 
-bool shows_framed_sleep_cover(const ReaderApp& app) {
-    return app.canvas().pixel(150, 300) == 0 && app.canvas().pixel(150, 600) == 5 && app.canvas().pixel(50, 100) == 15;
+bool shows_filled_sleep_cover(const ReaderApp& app) {
+    return app.canvas().pixel(50, 100) == 0 && app.canvas().pixel(50, 900) == 5 && app.canvas().pixel(20, 1100) == 1;
+}
+
+bool shows_library_illustration(const ReaderApp& app) {
+    return app.canvas().pixel(238, 365) == 2 && app.canvas().pixel(300, 700) == 15 && app.canvas().pixel(50, 100) == 15;
 }
 
 void run_sleep_worker_checks(const Context& ctx) {
@@ -209,7 +213,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         app.wake(); driver.present(); driver.complete_content();
         bool old_entry_written = false;
         for (const auto& entry : fs::directory_iterator(root / "PicoPage/cache/covers")) {
-            if (entry.path().filename().string().find("-684x1040c") == std::string::npos) continue;
+            if (entry.path().filename().string().find("-480x640") == std::string::npos) continue;
             auto bytes = read(entry.path());
             assert(bytes.rfind("PPCOVER4\n", 0) == 0);
             std::size_t header_end = 0;
@@ -290,20 +294,31 @@ void run_sleep_worker_checks(const Context& ctx) {
             driver.tap(Control::Settings); driver.present(); driver.tap(Control::PowerSettings); driver.present();
             driver.tap(control); driver.present();
         };
+        const auto sleep_from_settings = [&] {
+            assert(sleep_frame(app)); driver.present();
+            assert(app.view() == View::Sleeping && shows_library_illustration(app));
+            app.wake(); driver.present();
+        };
+        assert(sleep_frame(app)); driver.present();
+        assert(shows_library_illustration(app));
+        shot("sleep-no-book", app);
+        app.wake(); driver.present();
         sleep_from_book();
         assert(shows_sleep_cover(app));
-        shot("sleep-cover-fill", app);
-        choose_style(Control::SleepFramedCover);
-        assert(saved_style() == "framed_cover");
-        constexpr int thumbnail_x = 102, thumbnail_y = 300;
-        driver.tap(thumbnail_x, thumbnail_y);
-        assert(!app.pending_frame() && saved_style() == "framed_cover");
-        shot("power-settings-framed-cover", app);
-        sleep_from_book();
-        assert(shows_framed_sleep_cover(app));
         shot("sleep-cover-framed", app);
         choose_style(Control::SleepCover);
         assert(saved_style() == "cover");
+        constexpr int thumbnail_x = 102, thumbnail_y = 300;
+        driver.tap(thumbnail_x, thumbnail_y);
+        assert(!app.pending_frame() && saved_style() == "cover");
+        shot("power-settings-filled-cover", app);
+        sleep_from_settings();
+        sleep_from_book();
+        assert(shows_filled_sleep_cover(app));
+        shot("sleep-cover-fill", app);
+        choose_style(Control::SleepFramedCover);
+        assert(saved_style() == "framed_cover");
+        sleep_from_settings();
         sleep_from_book();
         assert(shows_sleep_cover(app));
     }

@@ -140,7 +140,7 @@ struct ReaderSettings {
     bool onboarding_done = false;  // Global only; successful first-boot completion.
     bool wifi_enabled = true;  // Global only; applies to station and access-point sessions.
     int auto_sleep_minutes = 10;  // Global only; 0 disables idle sleep.
-    std::string sleep_screen = "cover";  // Global only: cover, framed_cover, reading, simple or custom.
+    std::string sleep_screen = "framed_cover";  // Global only: framed_cover, cover, reading, simple or custom.
     std::string sleep_image;  // Global only; empty selects alphabetical rotation.
     bool sleep_overlay = false;  // Global only; composite transparent PNGs over the pre-sleep frame.
 };

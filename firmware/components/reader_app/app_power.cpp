@@ -1,9 +1,34 @@
 #include "app_impl.h"
+#include "default_sleep_cover.h"
+
+#include <memory>
+#include <new>
+
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include "miniz.h"
 
 namespace pico_page {
 namespace {
 
+constexpr int kSleepCoverWidth = 684, kSleepCoverHeight = 1040;
 constexpr int kSleepCoverLowBatteryPercent = 20;
+
+bool draw_default_sleep_cover(graphics::Canvas& canvas) {
+    if (canvas.width() != kSleepCoverWidth || canvas.height() < kSleepCoverHeight) return false;
+    std::unique_ptr<tinfl_decompressor> decoder(new (std::nothrow) tinfl_decompressor);
+    if (!decoder) return false;
+    tinfl_init(decoder.get());
+    const std::size_t cover_bytes = std::size_t(canvas.stride()) * kSleepCoverHeight;
+    std::size_t input_bytes = sizeof(kDefaultSleepCover);
+    std::size_t output_bytes = cover_bytes;
+    auto* pixels = canvas.data();
+    const auto status = tinfl_decompress(decoder.get(), kDefaultSleepCover, &input_bytes,
+        pixels, pixels, &output_bytes, TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    if (status == TINFL_STATUS_DONE && input_bytes == sizeof(kDefaultSleepCover) && output_bytes == cover_bytes)
+        return true;
+    canvas.clear();
+    return false;
+}
 
 }
 
@@ -245,10 +270,10 @@ void ReaderApp::Impl::draw_power(const std::string& preview_notice) {
     view = View::PowerSettings;
     hits.clear(); canvas.clear(); header(tr("电源与休眠"), Back, tr("设置"));
     label(tr("休眠画面"), page_left, 140, 24, page_width, muted);
-    const bool framed_cover_chosen = draft.sleep_screen == "framed_cover";
-    const bool cover_chosen = draft.sleep_screen == "cover" || framed_cover_chosen;
-    const int style_actions[] = {framed_cover_chosen ? SleepFramedCover : SleepCover, SleepReading, SleepSimple, SleepCustom};
-    const char* style_values[] = {framed_cover_chosen ? "framed_cover" : "cover", "reading", "simple", "custom"};
+    const bool filled_cover_chosen = draft.sleep_screen == "cover";
+    const bool cover_chosen = draft.sleep_screen == "framed_cover" || filled_cover_chosen;
+    const int style_actions[] = {filled_cover_chosen ? SleepCover : SleepFramedCover, SleepReading, SleepSimple, SleepCustom};
+    const char* style_values[] = {filled_cover_chosen ? "cover" : "framed_cover", "reading", "simple", "custom"};
     const char* style_labels[] = {tr("书籍封面"), tr("保留正文"), tr("简洁屏保"), tr("自定义图片")};
     constexpr int pitch = 160, thumbnail_top = 188, thumbnail_width = 132;
     for (int i = 0; i < 4; ++i) {
@@ -267,8 +292,8 @@ void ReaderApp::Impl::draw_power(const std::string& preview_notice) {
                        {SleepOverlay, tr("叠加当前画面"), "", "", draft.sleep_overlay ? Row::Trail::On : Row::Trail::Off},
                        {SleepPreview, tr("预览")}}) + 28;
     else if (cover_chosen) {
-        radio(SleepCover, tr("铺满屏幕"), page_left, 543, column_width, 88, !framed_cover_chosen);
-        radio(SleepFramedCover, tr("封面与进度"), second_column, 543, column_width, 88, framed_cover_chosen);
+        radio(SleepFramedCover, tr("封面与进度"), page_left, 543, column_width, 88, !filled_cover_chosen);
+        radio(SleepCover, tr("铺满屏幕"), second_column, 543, column_width, 88, filled_cover_chosen);
     } else note(draft.sleep_screen == "reading" ? tr("保留当前正文，并显示休眠提示。") : tr("显示书名、阅读位置与唤醒提示。"), 567);
     label(tr("自动休眠"), page_left, y, 24, page_width, muted);
     stepper(y + 32, tr("无操作后"), draft.auto_sleep_minutes
@@ -350,7 +375,7 @@ void ReaderApp::Impl::draw_sleep_position(int y) {
 }
 
 void ReaderApp::Impl::draw_sleep_cover_strip(const std::string& hint, bool with_position) {
-    constexpr int strip_top = 1040, first_row = strip_top + 44, second_row = strip_top + 98;
+    constexpr int strip_top = kSleepCoverHeight, first_row = strip_top + 44, second_row = strip_top + 98;
     canvas.fill_rect(0, strip_top, 684, 1216 - strip_top, 1);
     label(tr("已休眠"), page_left, first_row, 28, column_width, 15, true);
     label(hint, page_left, second_row, text_width(hint, 24) > column_width ? 20 : 24, column_width, 15);
@@ -390,10 +415,15 @@ void ReaderApp::Impl::draw_sleep() {
     }
     canvas.clear();
     if (sleep_uses_cover()) {
+        const auto layout = sleep_cover_layout();
+        const auto finish_filled_cover = [&](bool with_position) {
+            draw_sleep_cover_strip(low_battery ? tr("电量低，请充电") : tr("按电源键唤醒"), with_position);
+            view = View::Sleeping;
+        };
         if (!show_book) {
-            draw_title_plaque("Pico Page", 460);
+            if (!draw_default_sleep_cover(canvas)) draw_title_plaque("Pico Page", 460);
+            else if (layout.crop) { finish_filled_cover(false); return; }
         } else {
-            const auto layout = sleep_cover_layout();
             constexpr int framed_width = 480, framed_height = 640, cover_left = (684 - framed_width) / 2, cover_top = 132;
             const auto draw_cover = [&](const std::vector<std::uint8_t>& pixels) {
                 if (layout.crop) blit(pixels, 0, 0, layout.width, layout.height);
@@ -408,11 +438,7 @@ void ReaderApp::Impl::draw_sleep() {
                 covered = !cover.empty();
                 if (covered) draw_cover(cover);
             }
-            if (covered && layout.crop) {
-                draw_sleep_cover_strip(low_battery ? tr("电量低，请充电") : tr("按电源键唤醒"), show_page);
-                view = View::Sleeping;
-                return;
-            }
+            if (covered && layout.crop) { finish_filled_cover(show_page); return; }
             constexpr int details_top = 820;
             int position_top = 960;
             if (covered) {

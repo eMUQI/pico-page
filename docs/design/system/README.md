@@ -119,7 +119,7 @@ Pico Page 运行在 Read Pico 墨水屏阅读器上：684 × 1216 竖屏、16 �
 ## 图像
 
 - `web/public/assets/screens/` 是使用合成数据的 host 渲染截图，只作布局参考。
-- 书籍封面和正文图片转换为面板灰阶。休眠封面的显示条件见[电源与休眠](../../development/ui-implementation.md#电源与休眠)。
+- 书籍封面和正文图片转换为面板灰阶。休眠封面使用书籍封面、文字封面或内置书库插画，显示条件见[电源与休眠](../../development/ui-implementation.md#电源与休眠)。
 - 产品名以文字「Pico Page」呈现，没有标志图形文件。
 
 ## 官网

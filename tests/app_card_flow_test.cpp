@@ -984,7 +984,7 @@ void card_refresh_and_parts(const Context& ctx) {
         assert(read(card / "Books/book.epub") == book_before && *app.saved_record() == saved);
         driver.close(); driver.present(); driver.tap(Control::PowerSettings); driver.present();
         write(card / "PicoPage/settings.toml", global_before + "# external edit\n");
-        driver.tap(Control::SleepCover); driver.present();
+        driver.tap(Control::SleepFramedCover); driver.present();
         assert(app.view() == View::Error && app.auto_sleep_minutes() == 15);
         assert(read(card / "PicoPage/settings.toml") == global_before + "# external edit\n");
     }

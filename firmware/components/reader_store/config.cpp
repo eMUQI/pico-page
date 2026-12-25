@@ -261,7 +261,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
     value = toml_seek(table, "power.sleep_screen");
     if (value.type != TOML_UNKNOWN) {
         diagnostic.field = "power.sleep_screen";
-        diagnostic.detail = "expected cover, framed_cover, reading, simple or custom";
+        diagnostic.detail = "expected framed_cover, cover, reading, simple or custom";
         if (!string_value(value, settings.sleep_screen) ||
             (settings.sleep_screen != "cover" && settings.sleep_screen != "framed_cover" && settings.sleep_screen != "reading" && settings.sleep_screen != "simple" && settings.sleep_screen != "custom")) return false;
     }
