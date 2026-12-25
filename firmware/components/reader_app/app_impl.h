@@ -334,8 +334,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool power_save_failed = false;
     bool power_progress_saved = false, power_reading = false;
     void draw_power_menu();
-    void restore_power_canvas();
+    void power_icon(int id, float center_x, float center_y, float scale);
+    void power_button(int id, const std::string& title, int x, int y);
     void close_power_menu();
+    void draw_power_state(int icon, const std::string& state, const std::string& detail, const std::string& more = {});
     void draw_power_off(bool manual = false);
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
@@ -2754,12 +2756,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     bool update_control(int id);
     void draw_installing() {
-        view = View::PowerOff;
-        hits.clear(); canvas.clear();
-        label(tr("正在安装"), page_left, 440, 24, page_width, muted);
-        const int bottom = headline(update_to, 476);
-        const int instruction = bottom + paragraph(tr("请勿断电"), bottom + 24) + 40;
-        paragraph(tr("重启后，请在「设置 → 固件更新」核对当前版本。TF 卡上没有安装记录时，设备不会显示更新结果。"), instruction);
+        draw_power_state(UpdateRestart, std::string(tr("正在安装")) + " " + update_to, tr("请勿断电"));
+        title_lines(tr("重启后，请在「设置 → 固件更新」核对当前版本。TF 卡上没有安装记录时，设备不会显示更新结果。"),
+                    page_left, 1040, page_width, 24, false, 4, muted, true, true);
     }
     void draw_settings();
     void draw_language_timezone_settings();
@@ -3031,7 +3030,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_detail_statistics_row();
     void redraw_detail_statistics_row();
     void draw_sleep();
-    int draw_title_plaque(graphics::Font& font, const std::string& title, int middle);
+    int draw_title_plaque(const std::string& title, int middle);
     void draw_sleep_position(int y);
     static constexpr int sleep_cover_width = 480, sleep_cover_height = 640;
     void draw_import();
