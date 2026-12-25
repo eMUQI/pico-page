@@ -1120,6 +1120,16 @@ void empty_and_error(const fs::path& root, const fs::path& font, const fs::path&
     StatisticsOptions saved;
     assert(FileStore(root.string()).load_statistics_options(saved) == StoreStatus::Ok);
     assert(saved.minimum_seconds == 6);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(200));
+    for (int step = 0; step < 2; ++step) {
+        device.press_control(Control::StatisticsMinUp);
+        assert(device.app.pending_frame() && device.app.prepare_frame());
+        device.app.complete_frame(true);
+        device.app.background_step();
+    }
+    ContentJob::delay_starts_for_test(ContentJob::Kind::ReadingStatistics, std::chrono::milliseconds(0));
+    device.settle();
+    assert(FileStore(root.string()).load_statistics_options(saved) == StoreStatus::Ok && saved.minimum_seconds == 8);
     device.tap(Control::Back);
     assert(device.app.canvas().pixels() == error);
     assert(fs::remove(damaged));

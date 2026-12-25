@@ -69,6 +69,10 @@ static void library_file_tests(const fs::path& root) {
     put(root / "Books/b.txt.picopage/progress.json", "own");
     assert(store.move_library_item("Books/b.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
     assert(get(root / "Books/c.txt.picopage/progress.json") == "kept" && !fs::exists(record));
+    put(root / "Books/unopened.txt", "never opened");
+    assert(store.move_library_item("Books/unopened.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
+    assert(fs::exists(root / "Books/unopened.txt") && !fs::exists(root / "Books/c.txt") && !fs::exists(record));
+    fs::remove(root / "Books/unopened.txt");
     assert(store.move_library_item("Books/b.txt", "Books/b.pdf", language) == StoreStatus::UnsafePath);
     assert(store.move_library_item("Books/b.txt", "Books/没有/b.txt", language) == StoreStatus::Missing);
 

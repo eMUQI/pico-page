@@ -242,7 +242,6 @@ void ReaderApp::Impl::save_statistics_options(StatisticsOptions options) {
     statistics_pending = std::make_shared<StatisticsWork>();
     statistics_pending->kind = StatisticsWork::Kind::Options;
     statistics_pending->options = options;
-    statistics_pending->previous_options = statistics_options;
     statistics_pending->mount = statistics_mount;
     statistics_pending->request = statistics_generation;
     statistics_loading = true;
@@ -423,6 +422,7 @@ void ReaderApp::Impl::run_statistics(bool allow_start, bool idle) {
 void ReaderApp::Impl::start_statistics_work(std::shared_ptr<StatisticsWork> work) {
     if (work->kind == StatisticsWork::Kind::Commit || work->kind == StatisticsWork::Kind::Options ||
         work->kind == StatisticsWork::Kind::Clear) statistics_browse = {};
+    if (work->kind == StatisticsWork::Kind::Options) work->previous_options = statistics_options;
     ContentJob::Request request;
     request.kind = ContentJob::Kind::ReadingStatistics;
     request.root = root;

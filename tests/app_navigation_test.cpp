@@ -721,7 +721,7 @@ static void library_scan_failure_test(const fs::path& base) {
             d.refresh();
             assert(app.canvas().pixels() == failed && library_read_entries == scanned);
             library_read_failure_after = -1; library_stat_failure = 0;
-            d.tap(300, 570); d.present();
+            d.tap(Control::LibraryRetry); d.present();
             assert(app.view() == View::Library && app.status().empty());
             assert(app.canvas().pixels() != failed);
         } else if (mode < 3) {

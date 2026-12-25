@@ -39,7 +39,6 @@ void organize_test(const fs::path& root, const fs::path& fixtures, bool async) {
     driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); settle();
     assert(app.view() == View::Library);
 
-    // Entries: empty, full, a.txt, b.txt, c.epub, taken.epub.
     constexpr int a = Control::EntryBase + 2, b = Control::EntryBase + 3;
     driver.tap(Control::OrganizeOpen); driver.present(); settle();
     shot("organize", app);
@@ -58,6 +57,12 @@ void organize_test(const fs::path& root, const fs::path& fixtures, bool async) {
     driver.tap(Control::Back); driver.present();
     assert(app.view() == View::Library && fs::exists(books / "a.txt") && app.control_bounds_for_test(Control::OrganizeMove));
     driver.tap(Control::OrganizeMove); driver.present(); settle();
+    driver.tap(Control::OrganizeNewFolder); driver.present();
+    type(app, driver, "full");
+    driver.type_key("\n"); settle();
+    assert(app.view() == View::TextEntry && fs::exists(books / "a.txt"));
+    driver.tap(Control::Back); driver.present();
+    assert(app.view() == View::OrganizeMove && folder_row(app, 1) && folder_row(app, 2));
     driver.tap(folder_row(app, 1)); settle();
     assert(app.view() == View::Library && app.status() == "已移动 2 项到「empty」");
     assert(!fs::exists(books / "a.txt") && !fs::exists(books / "a.txt.picopage"));
@@ -68,9 +73,9 @@ void organize_test(const fs::path& root, const fs::path& fixtures, bool async) {
     assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == record->anchor);
     driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); settle();
 
-    // Entries are now: empty, full, c.epub, taken.epub.
+    constexpr int c_after_move = Control::EntryBase + 2;
     driver.tap(Control::OrganizeOpen); driver.present(); settle();
-    driver.tap(Control::EntryBase + 2); driver.present();
+    driver.tap(c_after_move); driver.present();
     driver.tap(Control::OrganizeRename); driver.present();
     assert(app.view() == View::TextEntry);
     shot("organize-rename", app);

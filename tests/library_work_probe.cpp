@@ -132,6 +132,7 @@ void settle(ReaderApp& app) {
     const auto deadline = Clock::now() + std::chrono::seconds(30);
     while (app.background_due() || app.content_busy() || app.pending_frame()) {
         app.poll_background();
+        app.background_step();
         if (app.pending_frame()) present(app);
         assert(Clock::now() < deadline);
         std::this_thread::sleep_for(std::chrono::microseconds(100));

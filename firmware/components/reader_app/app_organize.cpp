@@ -299,8 +299,8 @@ void ReaderApp::Impl::cancel_library_edit() {
 }
 
 void ReaderApp::Impl::finish_library_edit(const std::shared_ptr<LibraryEditWork>& work) {
-    organizer.work = work;
     if (work->action == LibraryEditWork::Action::ListFolders) {
+        organizer.work = work;
         organizer.folder_page = 0;
         draw_move_targets(); overlay();
         return;
@@ -314,6 +314,7 @@ void ReaderApp::Impl::finish_library_edit(const std::shared_ptr<LibraryEditWork>
         draw_entry(); overlay();
         return;
     }
+    organizer.work = work;
     entry = {};
     std::string relocated = detail_path;
     std::size_t failed = 0;

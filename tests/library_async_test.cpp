@@ -120,18 +120,18 @@ void rapid_pages(const fs::path& root) {
         reference.press(Input::K3);
         expected = reference.app.canvas().pixels();
     }
-    const auto progress = root / "Books/book15.txt.picopage/progress.json";
+    const auto progress = root / "Books/book19.txt.picopage/progress.json";
     fs::rename(progress, progress.string() + ".bak");
     FileStore store(root.string());
-    const auto old_position = store.encode_cached_position("Books/book15.txt", {}, "First", "77%", i18n::Language::SimplifiedChinese);
-    assert(store.save_cache(FileStore::position_cache_name("Books/book15.txt"), old_position) == StoreStatus::Ok);
+    const auto old_position = store.encode_cached_position("Books/book19.txt", {}, "First", "77%", i18n::Language::SimplifiedChinese);
+    assert(store.save_cache(FileStore::position_cache_name("Books/book19.txt"), old_position) == StoreStatus::Ok);
     Library library(root, true);
-    card.block(root / "Books/book07.txt.picopage/progress.json");
+    card.block(root / "Books/book10.txt.picopage/progress.json");
     library.press(Input::K3);
     library.poll_until([] { return card.waiting.load(); });
     library.press(Input::K3);
     assert(library.app.can_long_press_at(300, 250));
-    assert(!library.app.can_long_press_at(300, 580));
+    assert(!library.app.can_long_press_at(300, 650));
     card.release();
     library.settle();
     const auto stride = library.app.canvas().stride();
@@ -202,7 +202,7 @@ void failed_scan(const fs::path& root) {
 
 void replaced_book(const fs::path& root) {
     write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='list'\n");
-    for (int i = 0; i < 8; ++i) write(root / "Books" / ("text" + std::to_string(i) + ".txt"), "");
+    for (int i = 0; i < 9; ++i) write(root / "Books" / ("text" + std::to_string(i) + ".txt"), "");
     const auto replace = [&](const std::string& contents, char shade) {
         const std::string path = "Books/first.epub";
         write(root / path, contents);
@@ -285,11 +285,11 @@ int main() {
     write(root / "PicoPage/settings.toml",
           "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\nview='list'\n[system]\nlanguage='en'\n");
     write(root / "Books/Pending/only.txt", "Child book.\n");
-    for (int i = 0; i < 17; ++i) {
+    for (int i = 0; i < 21; ++i) {
         const auto path = "Books/book" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".txt";
         write(root / path, "First page.\n");
     }
-    write(root / "Books/book15.txt.picopage/progress.json", "{\"revision\":1}");
+    write(root / "Books/book19.txt.picopage/progress.json", "{\"revision\":1}");
     rapid_pages(root);
     change_directory(root);
     power_menu_during_scan(root);

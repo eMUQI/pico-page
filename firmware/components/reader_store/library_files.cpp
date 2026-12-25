@@ -130,7 +130,7 @@ StoreStatus FileStore::move_library_item(const std::string& from, const std::str
     status = store_internal::safe_path(root_, to);
     if (!same_name && status == StoreStatus::Ok) return StoreStatus::NameInUse;
     if (status != StoreStatus::Ok && status != StoreStatus::Missing) return status;
-    if (!same_name && move_companion && present(root_, target_companion)) return StoreStatus::NameInUse;
+    if (!same_name && !directory && present(root_, target_companion)) return StoreStatus::NameInUse;
 
     std::vector<std::string> opened;
     if (directory) {
