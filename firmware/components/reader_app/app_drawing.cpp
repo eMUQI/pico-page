@@ -34,6 +34,64 @@ void ReaderApp::Impl::text(graphics::Font& font, const std::string& value, int x
     }
 }
 
+int ReaderApp::Impl::wrapped(graphics::Font& font, const std::string &value, int x, int top, int width, int size,
+                             bool draw, std::uint8_t gray, int line_height, bool break_at_pauses) {
+    const FontSizeRestore restore(font, &font == &body);
+    if (!font.set_pixel_size(size)) return 0;
+    const auto metrics = font.metrics();
+    const int natural = metrics.ascender + metrics.descender;
+    const int line = line_height ? line_height : natural + 2;
+    const int ascender = metrics.ascender + (line_height ? (line - natural) / 2 : 0);
+    const auto scalars = decode_utf8(value);
+    const std::size_t count = scalars.size();
+    if (!count) return line;
+    std::vector<int> advances(count);
+    for (std::size_t i = 0; i < count; ++i) advances[i] = font.advance(scalars[i]);
+    const auto one_of = [](std::u32string_view set, char32_t scalar) { return set.find(scalar) != std::u32string_view::npos; };
+    const auto hangs = [&](std::size_t i) { return one_of(U"，。、；：！？）」』”’》", scalars[i]); };
+    const auto breakable = [&](std::size_t end) {
+        return end == count || (!hangs(end) && !one_of(U"（「『《“‘", scalars[end - 1]) &&
+                                !(word_scalar(scalars[end - 1]) && word_scalar(scalars[end])));
+    };
+    const auto pause_after = [&](std::size_t end) {
+        if (!break_at_pauses) return 0;
+        const char32_t last = scalars[end - 1], spaced = last == U' ' && end > 1 ? scalars[end - 2] : U' ';
+        if (one_of(U"。！？", last) || one_of(U".!?", spaced)) return 3;
+        return one_of(U"，；：", last) || one_of(U",;:", spaced) ? 2 : 0;
+    };
+
+    struct Tail { int rows, evenness; std::size_t next; };
+    std::vector<Tail> tails(count + 1, Tail{0, 0, count});
+    for (std::size_t begin = count; begin-- > 0;) {
+        Tail chosen{0, 0, count};
+        int used = 0;
+        std::size_t end = begin;
+        while (end < count) {
+            const int advance = begin && !used && scalars[end] == U' ' ? 0 : advances[end];
+            if (used && used + advance > width && !hangs(end)) break;
+            used += advance;
+            if (!breakable(++end)) continue;
+            const bool stub = end == count ? begin && used < 4 * size : used < width / 4;
+            const Tail option{tails[end].rows + 1,
+                              tails[end].evenness + (end < count ? pause_after(end) : 0) - (stub ? 3 : 0), end};
+            if (!chosen.rows || option.rows < chosen.rows || (option.rows == chosen.rows && option.evenness >= chosen.evenness))
+                chosen = option;
+        }
+        tails[begin] = chosen.rows ? chosen : Tail{tails[end].rows + 1, tails[end].evenness, end};
+    }
+
+    if (draw)
+        for (std::size_t begin = 0, row = 0; begin < count; begin = tails[begin].next, ++row) {
+            int used = 0;
+            for (std::size_t i = begin; i < tails[begin].next; ++i) {
+                if (row && !used && scalars[i] == U' ') continue;
+                font.draw(canvas, scalars[i], x + used, top + static_cast<int>(row) * line + ascender, gray);
+                used += advances[i];
+            }
+        }
+    return tails[0].rows * line;
+}
+
 int ReaderApp::Impl::title_lines(const std::string &value, int x, int y, int width, int size, bool bold, int max_rows,
                 std::uint8_t gray, bool draw, bool centered) {
     return title_lines(ui, value, x, y, width, size, bold, max_rows, gray, draw, centered);
@@ -191,7 +249,7 @@ void ReaderApp::Impl::current_mark(int middle, int x) {
 
 void ReaderApp::Impl::folder_icon(int x, int y, int width, int height, std::uint8_t gray) {
     const float left = x + 2.f, right = x + width - 2.f, top = y + 2.f, bottom = y + height - 2.f;
-    const float tab = left + (right - left) * .36f, shoulder = tab + 5.f, step = top + 5.f;
+    const float tab = left + (right - left) * .36f, rise = height > 100 ? 14.f : 5.f, shoulder = tab + rise, step = top + rise;
     stroke({{left, top}, {tab, top}, {shoulder, step}, {right, step}, {right, bottom}, {left, bottom}, {left, top}}, 2.5f, gray);
 }
 
@@ -206,39 +264,21 @@ static std::string main_title(const std::string& name) {
     return title;
 }
 
-void ReaderApp::Impl::title_slip(const std::string& name, int x, int y, int width, int height, int size) {
+void ReaderApp::Impl::title_cover(const std::string& name, const std::string& author, int x, int y, int width, int height) {
     const auto title = main_title(name);
     auto& font = library_text_font();
     canvas.fill_rect(x, y, width, height, 15);
     outline(x, y, width, height);
-    const FontSizeRestore restore(font, &font == &body);
-    if (!font.set_pixel_size(size)) return;
-    auto scalars = decode_utf8(title);
-    const int inset = std::max(5, width / 10);
-    const bool latin = !scalars.empty() && scalars.front() < 0x2e80;
-    if (latin) {
-        canvas.fill_rect(x + inset, y + inset, 2, height * 2 / 5, 1);
-        title_lines(font, title, x + inset + width / 20 + 4, y + inset - 2, width - 2 * inset - width / 20 - 4, size, false,
-                    std::max(1, height * 2 / 5 / (size + 8)));
+    if (width <= kRowCoverWidth) {
+        std::size_t initial_bytes = title.empty() ? 0 : 1;
+        while (initial_bytes < title.size() && (static_cast<unsigned char>(title[initial_bytes]) & 0xc0) == 0x80) ++initial_bytes;
+        label_center(font, title.substr(0, initial_bytes), x, y + (height - 40) / 2, width, 32);
         return;
     }
-    const int pad = std::max(3, size * 2 / 5), pitch = size + std::max(1, size / 7);
-    const int column = size + 2 * pad * 4 / 5;
-    const std::size_t per_column = std::max(1, (height - 2 * inset - 2 * pad) / pitch);
-    const std::size_t columns = std::min<std::size_t>(2, (scalars.size() + per_column - 1) / per_column);
-    const std::size_t shown = std::min(scalars.size(), per_column * columns);
-    if (!shown) return;
-    if (shown < scalars.size()) scalars[shown - 1] = U'…';
-    const std::size_t rows_shown = std::min(shown, per_column);
-    const int box_width = column + static_cast<int>(columns - 1) * pitch;
-    outline(x + inset, y + inset, box_width, static_cast<int>(rows_shown) * pitch + 2 * pad);
-    for (std::size_t i = 0; i < shown; ++i) {
-        const int left = x + inset + box_width - column + (column - size) / 2 - static_cast<int>(i / per_column) * pitch;
-        const int advance = font.advance(scalars[i]);
-        const int middle = y + inset + pad + static_cast<int>(i % per_column) * pitch + pitch / 2;
-        const int baseline = top_for_middle(font, size, middle) + font.metrics().ascender;
-        font.draw(canvas, scalars[i], left + (size - advance) / 2, baseline, 1, size >= 20);
-    }
+    const bool full_screen = width > kCardCoverWidth;
+    const int inset = width / 10, title_size = full_screen ? 60 : 28, author_size = full_screen ? 28 : 20;
+    title_lines(font, title, x + inset, y + inset, width - 2 * inset, title_size, true, 4);
+    label(font, author, x + inset, y + height - inset - author_size - 6, author_size, width - 2 * inset, muted);
 }
 
 int ReaderApp::Impl::headline(const std::string& value, int y, graphics::Font* font, bool draw, int max_rows) {
@@ -254,10 +294,44 @@ int ReaderApp::Impl::headline(const std::string& value, int y, graphics::Font* f
     return y + line + (lines - 1) * pitch;
 }
 
+int ReaderApp::Impl::quantity(const std::string& value, int x, int y, int size, int width, bool bold, bool draw) {
+    const auto figure = [](char c) { return (c >= '0' && c <= '9') || c == '.' || c == ':'; };
+    const int unit_size = size == figure_size ? 28 : 20;
+    struct Run { std::string text; int size, gap; };
+    std::vector<Run> runs;
+    int used = 0;
+    for (std::size_t begin = 0, end; begin < value.size(); begin = end) {
+        const bool digits = figure(value[begin]);
+        end = begin + 1;
+        while (end < value.size() && figure(value[end]) == digits) ++end;
+        const int gap = !begin ? 0 : digits ? size / 5 : value[begin] == ' ' ? 0 : size / 15;
+        runs.push_back({value.substr(begin, end - begin), digits ? size : unit_size, gap});
+        used += gap + text_width(runs.back().text, runs.back().size);
+    }
+    if (value.empty() || !figure(value.front()) || used > width) {
+        const int plain_size = size == figure_size && text_width(value, 44) <= width ? 44 : 28;
+        if (draw) label(value, x, y + (size - plain_size) / 2, plain_size, width, 1, bold);
+        return std::min(text_width(value, plain_size), width);
+    }
+    if (!draw || !ui.set_pixel_size(size)) return used;
+    const int baseline = top_for_middle(ui, size, y + (size + 8) / 2, bold) + ui.metrics().ascender;
+    for (const auto& run : runs) {
+        if (!ui.set_pixel_size(run.size)) return used;
+        text(run.text, x + run.gap, baseline - ui.metrics().ascender, run.size, width, 1, bold && run.size == size);
+        x += run.gap + text_width(run.text, run.size);
+    }
+    return used;
+}
+
 int ReaderApp::Impl::subject(const std::string& context, const std::string& value) {
     label(context, page_left, 140, 24, page_width, muted);
     label(value, page_left, 176, text_width(value, 44) > page_width ? 32 : 44, page_width, 1, true);
     return 228;
+}
+
+void ReaderApp::Impl::subject_quantity(const std::string& context, const std::string& value) {
+    label(context, page_left, 140, 24, page_width, muted);
+    quantity(value, page_left, 172, figure_size, page_width);
 }
 
 void ReaderApp::Impl::header(const std::string &title, int back, const std::string &parent, int right_edge,

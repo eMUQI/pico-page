@@ -191,8 +191,8 @@ void ReaderApp::Impl::sleep_thumbnail(int style, int x, int y) {
     };
     if (style == SleepCover) {
         outline(x + 26, y + 32, 80, 107);
-        outline(x + 34, y + 40, 18, 56);
-        line(42, 46, 2, 44, 7);
+        line(36, 44, 40, 4, 1);
+        line(36, 124, 20, 3, 9);
         line(46, 156, 40, 4, 1);
         line(52, 170, 28, 3, 9);
     } else if (style == SleepReading) {
@@ -374,21 +374,22 @@ void ReaderApp::Impl::draw_sleep() {
                 covered = !cover.empty();
                 if (covered) framed_cover(cover, cover_left, cover_top, sleep_cover_width, sleep_cover_height);
             }
-            const auto author = metadata.author.empty() ? std::string(tr("作者未知")) : metadata.author;
             constexpr int details_top = 820;
+            int position_top = 960;
             if (covered) {
+                const auto author = metadata.author.empty() ? std::string(tr("作者未知")) : metadata.author;
                 auto& font = library_text_font();
                 const int size = text_width(font, metadata.title, 44) > page_width ? 32 : 44;
                 label_center(font, metadata.title, page_left, details_top, page_width, size, 1, true);
                 label_center(font, author, page_left, details_top + 60, page_width, 24, muted);
             } else {
-                title_slip(metadata.title, cover_left, cover_top, sleep_cover_width, sleep_cover_height, 52);
-                label_center(library_text_font(), author, page_left, details_top + 8, page_width, 28, muted);
+                title_cover(metadata.title, metadata.author, cover_left, cover_top, sleep_cover_width, sleep_cover_height);
+                position_top = details_top + 12;
             }
             if (show_page) {
                 const auto end = session.visible_record() ? confirmed_page_end : loaded_part(offset);
-                progress_bar(222, 960, 240, book_percent_value(chapter_index, end, offset));
-                draw_sleep_position(984);
+                progress_bar(222, position_top, 240, book_percent_value(chapter_index, end, offset));
+                draw_sleep_position(position_top + 24);
             }
         }
     } else {

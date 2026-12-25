@@ -21,13 +21,13 @@ inline std::string local_date(std::int64_t utc, int offset_minutes) {
     return std::strftime(value, sizeof(value), "%m-%d", &date) ? std::string(value) : std::string();
 }
 
-inline LastCalibration last_calibration(std::int64_t now, std::int64_t last, bool saved_network,
-                                        i18n::Language language, const clock_time::FixedTimezone& timezone) {
+inline LastCalibration last_calibration(std::int64_t now, std::int64_t last, i18n::Language language,
+                                        const clock_time::FixedTimezone& timezone) {
     const auto tr = [&](const char* key) { return i18n::text(language, key); };
     const auto trf = [&](const char* key, const char* name, const std::string& value) {
         return i18n::format(language, key, {{name, value}});
     };
-    if (!clock_time::valid(last)) return {tr("无记录"), saved_network ? tr("联网校时后记录") : tr("添加网络后可校准")};
+    if (!clock_time::valid(last)) return {tr("无记录"), ""};
 
     const auto time = reading_footer::clock(last, timezone.offset_minutes);
     const auto date_time = local_date(last, timezone.offset_minutes) + " " + time;

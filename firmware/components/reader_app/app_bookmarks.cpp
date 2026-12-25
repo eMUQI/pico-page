@@ -174,7 +174,7 @@ void ReaderApp::Impl::draw_contents_jump() {
     const auto count = contents_jump_toc_count();
     panel_title(tr("目录"), tr("快速跳转"), count ? trf("共 {count} 项", {{"count", std::to_string(count)}}) : "", ContentsJumpBack);
 
-    constexpr int mode_top = 492, mode_height = 72, second = 366, half = 282;
+    constexpr int mode_top = 492, mode_height = 72, second = second_column, half = column_width;
     if (count) {
         radio(ContentsJumpChapter, tr("按目录序号"), page_left, mode_top, half, mode_height, !contents_jump_percent);
         radio(ContentsJumpPercent, tr("按百分比"), second, mode_top, half, mode_height, contents_jump_percent);

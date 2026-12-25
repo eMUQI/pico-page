@@ -280,12 +280,12 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
                           clock.pixels().begin() + network_row->y * clock.stride()));
         const auto timezone = "UTC+12:45";
         const auto now = std::time(nullptr);
-        expect_clock_text(app, clock_panel::local_date(now, 765) + " · " + timezone, 628 + above_baseline - glyph_rows / 2);
-        const auto calibration = clock_panel::last_calibration(now, FileStore(root.string()).last_clock_sync(), true,
-                                                               app.language(), *clock_time::timezone(765));
+        expect_clock_text(app, clock_panel::local_date(now, 765) + " · " + timezone, 634 + above_baseline - glyph_rows / 2);
+        const auto calibration = clock_panel::last_calibration(now, FileStore(root.string()).last_clock_sync(), app.language(),
+                                                               *clock_time::timezone(765));
         assert((calibration.detail.find("mismatch") != std::string::npos) == (language == "en"));
         expect_clock_text(app, std::string(i18n::text(app.language(), "上次校准")) + " " + calibration.value + " · " + calibration.detail,
-                          666 + above_baseline - glyph_rows / 2);
+                          671 + above_baseline - glyph_rows / 2);
         shot(("sync-clock-" + language).c_str(), app);
         driver.tap(Control::WifiSettings); driver.present(); assert(app.view() == View::WifiSettings);
         const auto last = FileStore(root.string()).last_clock_sync();
@@ -316,10 +316,10 @@ static void sync_panel_localization_test(const fs::path& root, const fs::path& f
 static void sync_clock_format_test() {
     constexpr std::int64_t last = 1704074400;
     const auto summary = [](std::int64_t now, std::int64_t recorded, int offset_minutes = clock_time::default_offset_minutes) {
-        return clock_panel::last_calibration(now, recorded, true, i18n::Language::SimplifiedChinese,
+        return clock_panel::last_calibration(now, recorded, i18n::Language::SimplifiedChinese,
                                              *clock_time::timezone(offset_minutes));
     };
-    assert(summary(last, 0).value == "无记录");
+    assert(summary(last, 0).value == "无记录" && summary(last, 0).detail.empty());
     assert(summary(0, last).value == "01-01 10:00" && summary(0, last).detail == "断电后需重新校准");
     assert(summary(last - 1, last, -570).value == "12-31 16:30" && summary(last - 1, last, -570).detail == "时间异常");
     assert(summary(last + 119, last).value == "刚刚" && summary(last + 119, last).detail == "今天 10:00");

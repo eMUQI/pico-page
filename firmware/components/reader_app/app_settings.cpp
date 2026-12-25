@@ -223,7 +223,7 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
     text_action(Defaults, tr("恢复默认"));
     label(changed ? tr("预览 · 尚未应用") : tr("当前排版 · 此书"), page_left, status_top, 24, right - page_left, muted);
 
-    constexpr int half = 282, second = 366, style_top = 478, style_height = 64;
+    constexpr int half = column_width, second = second_column, style_top = 478, style_height = 64;
     if (txt) {
         radio(TxtKeepLineBreaks, tr("保留换行"), page_left, style_top, half, style_height, !draft.txt_reflow);
         radio(TxtReflowParagraphs, tr("重排段落"), second, style_top, half, style_height, draft.txt_reflow);
@@ -245,8 +245,9 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
         step_glyph(false, x + 12, middle, can_less);
         step_glyph(true, x + half - 12, middle, can_more);
         label_center(value, x + 36, middle - 18, half - 72, 28);
-        if (can_less) hits.push_back({x == page_left ? 0 : x - 12, y, x == page_left ? 177 : 153, cell_height, less_id});
-        if (can_more) hits.push_back({x + half / 2, y, x == page_left ? 153 : 177, cell_height, more_id});
+        const int split = x + half / 2, hit_left = x == page_left ? 0 : x - 12, hit_right = x == page_left ? second - 12 : 684;
+        if (can_less) hits.push_back({hit_left, y, split - hit_left, cell_height, less_id});
+        if (can_more) hits.push_back({split, y, hit_right - split, cell_height, more_id});
     };
     const auto open_cell = [&](int x, int row, int width, int id, const std::string& name, const std::string& value,
                                bool ruled = true) {
@@ -281,7 +282,7 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
                   draft.paragraph_gap_lines > 0.00001, draft.paragraph_gap_lines < 0.99999);
         step_cell(page_left, 3, tr("首行缩进"), std::to_string(draft.indent_chars) + tr(" 字"), IndentLess, IndentMore,
                   draft.indent_chars > 0, draft.indent_chars < 2, false);
-        constexpr int narrow = 117, third = 531;
+        constexpr int narrow = 126, third = page_right - narrow;
         open_cell(second, 3, narrow, FullscreenToggle, tr("全屏"), fullscreen, false);
         open_cell(third, 3, narrow, AlignmentToggle, tr("对齐"), draft.justify ? tr("两端") : tr("左"), false);
     }
@@ -477,7 +478,7 @@ void ReaderApp::Impl::draw_input_settings() {
     hits.clear(); canvas.clear(); header(tr("书库"), Back, tr("设置"));
     const auto values = store.load_settings().settings;
     label(tr("默认视图"), page_left, 140, 24, page_width, muted);
-    constexpr int preview_top = 188, preview_height = 212, column_step = 318;
+    constexpr int preview_top = 188, preview_height = 212;
     const auto view_choice = [&](int id, const char* name, int x, bool selected) {
         outline(x, preview_top, column_width, preview_height);
         if (id == LibraryViewList)
@@ -489,14 +490,14 @@ void ReaderApp::Impl::draw_input_settings() {
             }
         else
             for (int cell = 0; cell < 6; ++cell)
-                outline(x + 27 + cell % 3 * 88, preview_top + 24 + cell / 3 * 88, 64, 72);
+                outline(x + 24 + cell % 3 * 88, preview_top + 24 + cell / 3 * 88, 64, 72);
         const int width = text_width(name, 28), left = x + (column_width - width - 48) / 2;
         radio_mark(left, 444, selected);
         label(name, left + 48, 426, 28, width);
         hits.push_back({x == page_left ? 0 : 342, preview_top - 12, 342, 300, id});
     };
     view_choice(LibraryViewList, tr("列表"), page_left, values.library_view != "grid");
-    view_choice(LibraryViewGrid, tr("卡片"), page_left + column_step, values.library_view == "grid");
+    view_choice(LibraryViewGrid, tr("卡片"), second_column, values.library_view == "grid");
     label(tr("文件夹 · 最近阅读排序时生效"), page_left, 532, 24, page_width, muted);
     choices(564, {{LibraryFoldersFirst, tr("置顶"), "", values.library_folders == "first"},
                   {LibraryFoldersRecent, tr("跟随最近"), "", values.library_folders != "first"}}, 88);
@@ -588,11 +589,11 @@ void ReaderApp::Impl::draw_help_demo() {
     }
     help_regions(page_left, 140, 274, 486);
     const char* zones[] = {tr("左侧：上一页"), tr("中部：打开工具"), tr("右侧：下一页"), tr("页脚左：切换位置"), tr("页脚右：切换状态")};
-    constexpr int zone_left = 354, zone_width = 294, zone_height = 97;
+    constexpr int zone_left = second_column, zone_width = column_width, zone_height = 97;
     for (int i = 0; i < 5; ++i) {
         const int id = HelpPrevious + i, y = 140 + i * zone_height;
         const bool selected = help_zone == id;
-        if (selected) current_mark(y + zone_height / 2, 330);
+        if (selected) current_mark(y + zone_height / 2, zone_left - 24);
         label(zones[i], zone_left, y + zone_height / 2 - 16, 24, zone_width, 1, selected);
         if (i < 4) rule(y + zone_height - 2, hairline, zone_left, zone_width);
         hits.push_back({zone_left - 34, y, 684 - zone_left + 34, zone_height, id});
@@ -641,7 +642,7 @@ void ReaderApp::Impl::draw_storage() {
     hits.clear(); canvas.clear(); header(tr("存储"), Back, tr("设置"));
     const auto& roots = storage_usage.roots;
     const auto size = [this](const std::optional<std::uint64_t> &bytes) { return bytes ? file_size(*bytes) : std::string(tr("未知")); };
-    subject(tr("可用空间"), size(storage_usage.available));
+    subject_quantity(tr("可用空间"), size(storage_usage.available));
     rows(276, {{0, tr("书籍原文件"), "", size(storage_usage.books)}, {0, tr("缓存（可重建）"), "", size(storage_usage.cache)}});
     label(tr("文件位置"), page_left, 500, 24, page_width, muted);
     rows(532, {{0, tr("书籍与文章"), "", roots.size() == 1 ? roots.front() + "/" : tr("多个目录（见设置文件）")},

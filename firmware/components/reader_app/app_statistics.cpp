@@ -288,7 +288,7 @@ void ReaderApp::Impl::draw_statistics_overview() {
         month_start = first_day_of_month(date.year, date.month);
         first = std::max(0, std::min(statistics_today - 6, month_start));
     }
-    subject(tr("今日阅读"), has_today ? statistics_duration(day_duration(report, first, statistics_today)) : "—");
+    subject_quantity(tr("今日阅读"), has_today ? statistics_duration(day_duration(report, first, statistics_today)) : "—");
     if (!has_today || !report.total_ms) {
         int y = note(!has_today ? tr("时间未校准，暂无法按日汇总。") : tr("尚无有效阅读记录。读书时会自动计时。"), 252) + 34;
         if (report.total_ms) y = rows(y, {{0, tr("累计时长"), "", statistics_duration(report.total_ms)},
@@ -325,7 +325,7 @@ void ReaderApp::Impl::draw_statistics_overview() {
         {tr("读过的书"), trf("{count} 本", {{"count", std::to_string(report.book_count)}})}};
     for (int i = 0; i < 4; ++i) {
         const int x = i % 2 ? second_column : page_left, y = 556 + i / 2 * 100;
-        label(metrics[i].second, x, y, 28, column_width);
+        quantity(metrics[i].second, x, y - 2, 32, column_width, false);
         label(metrics[i].first, x, y + 38, 20, column_width, muted);
     }
     constexpr int rows_top = 766;
@@ -359,10 +359,10 @@ void ReaderApp::Impl::draw_statistics_calendar() {
         if (day_ms) ++active_days;
     }
     const auto active = trf("有效阅读 {days} 天", {{"days", std::to_string(active_days)}});
-    subject(annual ? heading + " · " + active : active, statistics_duration(duration_ms));
+    subject_quantity(annual ? heading + " · " + active : active, statistics_duration(duration_ms));
     const auto is_future = [&](int day_number) { return statistics_today >= 0 && day_number > statistics_today; };
     if (annual) {
-        constexpr int month_width = 180, month_step = 216, month_height = 196, grid_top = 272;
+        constexpr int month_width = 176, month_step = 218, month_height = 196, grid_top = 272;
         const auto today = statistics_today >= 0 ? calendar_date(statistics_today) : CalendarDate{};
         for (int month = 1; month <= 12; ++month) {
             const int x = page_left + (month - 1) % 3 * month_step, y = grid_top + (month - 1) / 3 * month_height;
@@ -431,11 +431,11 @@ void ReaderApp::Impl::draw_statistics_book() {
     constexpr int cover_top = 140, text_left = 216, text_width_limit = 432;
     const bool covered = statistics_from_details && detail_cover;
     if (covered) framed_cover(detail_cover->pixels(), page_left, cover_top, detail_cover_width, detail_cover_height);
-    else title_slip(statistics_book_title, page_left, cover_top, detail_cover_width, detail_cover_height, 20);
+    else title_cover(statistics_book_title, "", page_left, cover_top, detail_cover_width, detail_cover_height);
     const auto total = statistics_duration(report.total_ms);
     label(tr("累计"), text_left, 138, 20, text_width_limit, muted);
-    label(total, text_left, 172, text_width(total, 44) > text_width_limit ? 32 : 44, text_width_limit, 1, true);
-    title_lines(book_font, statistics_book_title, text_left, 230, text_width_limit, 24, false, 2, muted);
+    quantity(total, text_left, 162, figure_size, text_width_limit);
+    title_lines(book_font, statistics_book_title, text_left, 236, text_width_limit, 24, false, 2, muted);
 
     const auto* record = report.books.empty() ? nullptr : &report.books.front();
     int progress = record ? record->progress_percent : -1;
@@ -470,7 +470,7 @@ void ReaderApp::Impl::draw_statistics_books() {
     const auto total_ms = !daily ? report.total_ms : statistics_day < 0 ? report.unknown_ms
         : day_duration(report, statistics_day, statistics_day);
     const auto count = trf("{count} 本书", {{"count", std::to_string(report.matching_books)}});
-    subject(std::string(daily ? tr("有效阅读") : tr("累计")) + " · " + count, statistics_duration(total_ms));
+    subject_quantity(std::string(daily ? tr("有效阅读") : tr("累计")) + " · " + count, statistics_duration(total_ms));
     if (!statistics_list_row(0)) { note(tr("暂无有效阅读记录"), 252); return; }
     std::vector<Row> items;
     for (unsigned i = 0; const auto* row = statistics_list_row(i); ++i) {

@@ -1200,34 +1200,12 @@ struct ReaderApp::Impl final : DisplayBackend {
         for (; index < scalars.size() && word_scalar(scalars[index]); ++index) width += font.advance(scalars[index]);
         return width;
     }
-    int wrapped(const std::string &value, int x, int top, int width, int size = 26,
-                bool draw = true, std::uint8_t gray = 1, int line_height = 0) {
-        return wrapped(ui, value, x, top, width, size, draw, gray, line_height);
+    int wrapped(const std::string &value, int x, int top, int width, int size = 26, bool draw = true,
+                std::uint8_t gray = 1, int line_height = 0, bool break_at_pauses = false) {
+        return wrapped(ui, value, x, top, width, size, draw, gray, line_height, break_at_pauses);
     }
     int wrapped(graphics::Font& font, const std::string &value, int x, int top, int width, int size = 26,
-                bool draw = true, std::uint8_t gray = 1, int line_height = 0) {
-        const FontSizeRestore restore(font, &font == &body);
-        if (!font.set_pixel_size(size)) return 0;
-        const auto metrics = font.metrics();
-        const int natural = metrics.ascender + metrics.descender;
-        const int line = line_height ? line_height : natural + 2;
-        const int ascender = metrics.ascender + (line_height ? (line - natural) / 2 : 0);
-        const auto scalars = decode_utf8(value);
-        int used = 0, rows = 1;
-        for (std::size_t i = 0; i < scalars.size(); ++i) {
-            const int advance = font.advance(scalars[i]), run = run_width(font, scalars, i);
-            const bool closing = std::u32string_view(U"，。、；：！？）」』”’》").find(scalars[i]) != std::u32string_view::npos;
-            if (used && !closing && (used + advance > width || (run <= width && used + run > width))) {
-                used = 0;
-                ++rows;
-            }
-            if (!used && rows > 1 && scalars[i] == U' ') continue;
-            if (draw)
-                font.draw(canvas, scalars[i], x + used, top + (rows - 1) * line + ascender, gray);
-            used += advance;
-        }
-        return rows * line;
-    }
+                bool draw = true, std::uint8_t gray = 1, int line_height = 0, bool break_at_pauses = false);
     int text_width(const std::string &value, int size) { return text_width(ui, value, size); }
     int text_width(graphics::Font& font, const std::string &value, int size) {
         const FontSizeRestore restore(font, &font == &body);
@@ -1249,7 +1227,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         text(value, x + std::max(0, (w - text_width(value, size)) / 2), top, size, w, gray, bold);
     }
     static constexpr int page_left = 36, page_right = 648, page_width = 612;
-    static constexpr int column_width = 294, second_column = 354;
+    static constexpr int column_width = 288, second_column = 360;
     static constexpr int action_top = 1092, paged_action_top = 1020, action_height = 88, panel_action_top = 968;
     static constexpr int panel_top = 400, toolbar_height = 136;
     static constexpr std::uint8_t muted = 4, unavailable = 7, hairline = 12;
@@ -1263,7 +1241,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void toggle_mark(int x, int middle, bool on);
     void current_mark(int middle, int x = 14);
     void folder_icon(int x, int y, int width, int height, std::uint8_t gray = 1);
-    void title_slip(const std::string& name, int x, int y, int width, int height, int size);
+    void title_cover(const std::string& name, const std::string& author, int x, int y, int width, int height);
     void rule(int y, std::uint8_t gray = hairline, int x = page_left, int width = page_width) {
         canvas.fill_rect(x, y, width, 2, gray);
     }
@@ -1296,13 +1274,16 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     int paragraph(const std::string& value, int y, int size = 28, std::uint8_t gray = 1, int x = page_left,
                   int width = page_width, bool draw = true) {
-        return wrapped(value, x, y, width, size, draw, gray, size >= 28 ? size + 16 : size + 14);
+        return wrapped(value, x, y, width, size, draw, gray, size >= 28 ? size + 16 : size + 14, true);
     }
     int note(const std::string& value, int y, int x = page_left, int width = page_width) {
         return y + paragraph(value, y, 24, muted, x, width);
     }
     int headline(const std::string& value, int y, graphics::Font* font = nullptr, bool draw = true, int max_rows = 3);
     int subject(const std::string& context, const std::string& value);
+    static constexpr int figure_size = 60;
+    int quantity(const std::string& value, int x, int y, int size, int width, bool bold = true, bool draw = true);
+    void subject_quantity(const std::string& context, const std::string& value);
     int rows(int y, const std::vector<Row>& items, int height = 88);
     int choices(int y, const std::vector<Choice>& items, int height);
     void radio(int id, const std::string& title, int x, int y, int width, int height, bool selected,
@@ -1356,6 +1337,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void header(const std::string &title, int back = Back, const std::string &parent = {}, int right_edge = page_right,
                 graphics::Font* title_font = nullptr, graphics::Font* parent_font = nullptr);
     void disabled_button(const std::string &label, int x, int y, int w, int h = 88, int size = 28) {
+        outline(x, y, w, h, 2, hairline);
         button_label(label, x, y, w, h, size, unavailable);
     }
     const std::string &current_notice() const {
@@ -1614,7 +1596,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                !statistics_serial_transfer && !sleep_destination_captured;
     }
     bool poll_library_scan(bool input_pending);
-    static constexpr int library_row_pitch = 96, library_card_pitch = 288;
+    static constexpr int library_row_pitch = 96, library_card_pitch = 292;
     static constexpr std::size_t library_home_entries = 6, library_page_entries = 9, library_organizer_entries = 8;
     bool library_resume() const { return (folder.empty() || folder_root) && (has_book() || !last_book.empty()); }
     bool library_shows_resume() const { return card_available && !organizer.active && library_page == 0 && library_resume(); }
@@ -1711,7 +1693,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             }
     }
     static constexpr int kRowCoverWidth = 57, kRowCoverHeight = 76;
-    static constexpr int kCardCoverWidth = 168, kCardCoverHeight = 224;
+    static constexpr int kCardCoverWidth = 180, kCardCoverHeight = 240;
     void framed_cover(const std::vector<std::uint8_t>& pixels, int x, int y, int width, int height) {
         blit(pixels, x, y, width, height);
         outline(x, y, width, height, 2);
@@ -2409,8 +2391,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         label_center("+10", 684 - edge - cell_width, middle - 18, cell_width, 28, can_more ? 1 : unavailable);
         const auto value = refresh_interval_label(draft);
         const int value_left = edge + 2 * cell_width, value_width = 684 - 2 * value_left;
-        const int size = text_width(value, 44) > value_width ? 28 : 44;
-        label_center(value, value_left, middle - (size + 8) / 2, value_width, size, 1, true);
+        const int used = quantity(value, 0, 0, figure_size, value_width, true, false);
+        quantity(value, value_left + (value_width - used) / 2, middle - (figure_size + 8) / 2, figure_size, value_width);
         if (can_less) {
             hits.push_back({0, y, edge + cell_width, cell_height, IntervalLessTen});
             hits.push_back({edge + cell_width, y, cell_width, cell_height, IntervalLess});
@@ -2772,10 +2754,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         hits.clear(); canvas.clear(); header(tr("关于"), Back, tr("设置"));
         subject(tr("Read Pico 墨水屏阅读固件"), "Pico Page");
         rows(276, {{0, tr("版本"), "", firmware_version()}, {0, tr("硬件"), "", hardware_name()}, {0, tr("作者"), "", "wulu"}});
-        constexpr int code_top = 596, code_size = 200, text_left = 284, text_right_width = 364;
+        constexpr int code_top = 600, code_size = 180, text_left = 252, text_right_width = page_right - text_left;
         graphics::draw_qr(canvas, std::string("https://") + kProjectHome, page_left, code_top, code_size);
-        label(tr("扫码打开项目主页"), text_left, code_top, 28, text_right_width);
-        const int address_bottom = note(kProjectHome, code_top + 48, text_left, text_right_width);
+        label(tr("扫码打开项目主页"), text_left, code_top - 5, 28, text_right_width);
+        const int address_bottom = note(kProjectHome, code_top + 40, text_left, text_right_width);
         note(tr("查看介绍和字体下载。"), address_bottom, text_left, text_right_width);
         label(tr("第三方组件"), page_left, 868, 24, page_width, muted);
         rows(900, {{0, tr("epdiy 显示驱动"), "", "LGPL-3.0-or-later"}, {0, tr("内置正文字体"), "", "OFL 1.1"}});

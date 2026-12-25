@@ -34,9 +34,10 @@ void ReaderApp::Impl::draw_wifi() {
     case WifiPage::Home: {
         header("Wi-Fi", Back, wifi_from_sync ? tr("同步") : wifi_from_transfer ? tr("传书") : tr("设置"));
         const bool enabled = wifi_enabled(), online = wifi_online();
-        subject(!enabled ? std::string(tr("同步和经已保存网络传书不会联网"))
-                : !pinned_wifi_ssid.empty() ? trf("只连「{network}」", {{"network", pinned_wifi_ssid}})
-                : online ? std::string(tr("自动 · 信号最强")) : std::string(tr("自动连接信号最强的已保存网络")), wifi_summary());
+        if (online && (!portal_live || portal_station)) subject(tr("已连接"), wifi_status.ssid);
+        else subject(!enabled ? std::string(tr("同步和经已保存网络传书不会联网"))
+                     : !pinned_wifi_ssid.empty() ? trf("只连「{network}」", {{"network", pinned_wifi_ssid}})
+                     : std::string(tr("自动连接信号最强的已保存网络")), wifi_summary());
         std::vector<Row> items{{WifiToggle, "Wi-Fi", "", "", enabled ? Row::Trail::On : Row::Trail::Off}};
         if (enabled) {
             items.push_back({WifiModeOpen, tr("连接方式"), "", pinned_wifi_ssid.empty() ? tr("自动") : tr("指定")});

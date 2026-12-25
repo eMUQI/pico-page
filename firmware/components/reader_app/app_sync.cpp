@@ -69,10 +69,10 @@ void ReaderApp::Impl::draw_sync_positions(const SyncPosition& remote) {
                             const std::string& detail) {
         label(name, x, 518, 24, column_width, muted);
         const bool number = !percent.empty() && percent.back() == '%' && percent.front() >= '0' && percent.front() <= '9';
-        if (number) label(percent, x, 552, 44, column_width, 1, true);
+        if (number) quantity(percent, x, 546, figure_size, column_width);
         else label(percent, x, 558, text_width(percent, 32) > column_width ? 24 : 32, column_width);
-        if (!place.empty()) label(body, place, x, 612, 24, column_width);
-        if (!detail.empty()) label(detail, x, 648, 20, column_width, muted);
+        if (!place.empty()) label(body, place, x, 618, 24, column_width);
+        if (!detail.empty()) label(detail, x, 654, 20, column_width, muted);
     };
     const bool local_further = remote.detail.empty() ? false : further() < 0;
     column(page_left, tr("本机"), book_percent(), chapter_label(), std::string(tr("这台设备")) + " · " +
@@ -144,13 +144,13 @@ void ReaderApp::Impl::draw_sync_clock(const Row& network, std::time_t now, bool 
     const bool clock_valid = clock_time::valid(now);
     const auto& timezone = *clock_time::timezone(settings.timezone_offset_minutes);
     label(tr("当前时间"), page_left, 518, 24, page_width, muted);
-    label(clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准"), page_left, 552, 44, page_width, 1, true);
+    quantity(clock_valid ? reading_footer::clock(now, timezone.offset_minutes) : tr("尚未校准"), page_left, 546, figure_size, page_width);
     auto detail = clock_valid ? clock_panel::local_date(now, timezone.offset_minutes) + " · " + std::string(timezone.label)
                               : std::string(timezone.label);
-    const auto last = clock_panel::last_calibration(now, last_clock_sync_at, saved_network, settings.language, timezone);
-    const auto calibration = std::string(tr("上次校准")) + " " + last.value + " · " + last.detail;
-    label(detail, page_left, 612, 24, page_width, muted);
-    label(calibration, page_left, 650, 24, page_width, muted);
+    const auto last = clock_panel::last_calibration(now, last_clock_sync_at, settings.language, timezone);
+    const auto calibration = std::string(tr("上次校准")) + " " + last.value + (last.detail.empty() ? "" : " · " + last.detail);
+    label(detail, page_left, 618, 24, page_width, muted);
+    label(calibration, page_left, 655, 24, page_width, muted);
 
     const ActionButton settings_action{WifiSettings, tr("Wi-Fi 设置")}, settings_disabled{0, settings_action.label, false};
     const auto hint = [&](const std::string& usual) { return clock_notice.empty() ? usual : clock_notice; };

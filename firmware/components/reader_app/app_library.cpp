@@ -4,7 +4,7 @@
 
 namespace pico_page {
 namespace {
-constexpr RefreshRegion book_details_statistics_region{0, 516, 684, 80};
+constexpr RefreshRegion book_details_statistics_region{0, 492, 684, 88};
 constexpr RefreshRegion reading_totals_region{0, 376, 684, 80};
 }
 
@@ -314,8 +314,7 @@ void ReaderApp::Impl::draw_reading_totals() {
     constexpr int lefts[] = {page_left, 216, 432}, widths[] = {164, 200, 216};
     for (int i = 0; i < 3; ++i) {
         const auto value = totals[i].second ? statistics_duration(*totals[i].second) : std::string("—");
-        const int size = text_width(value, 28) <= widths[i] ? 28 : 24;
-        label(value, lefts[i], 384 + (28 - size) / 2, size, widths[i]);
+        quantity(value, lefts[i], 382, 32, widths[i], false);
         label(totals[i].first, lefts[i], 420, 20, widths[i], muted);
     }
 }
@@ -361,7 +360,7 @@ void ReaderApp::Impl::draw_library_resume(bool decode, bool& undecoded) {
     if (title.empty() || title == basename(path)) title = book_file_title(path);
     const auto cover = draw_cover(Entry{path, basename(path), false}, page_left, top, decode, detail_cover_width, detail_cover_height);
     undecoded = undecoded || cover == Cover::Undecoded;
-    if (cover == Cover::None) title_slip(title, page_left, top, detail_cover_width, detail_cover_height, 20);
+    if (cover == Cover::None) title_cover(title, author, page_left, top, detail_cover_width, detail_cover_height);
     else outline(page_left, top, detail_cover_width, detail_cover_height);
 
     const auto date = recent_date(library_listing.resume_opened_at);
@@ -410,19 +409,22 @@ void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded
         const auto title = entry_title(entry);
         const int slot = static_cast<int>(i - begin), id = EntryBase + static_cast<int>(i);
         if (library_grid && !organizer.active) {
-            constexpr int column_step = 222;
+            constexpr int column_step = 216, caption_offset = kCardCoverHeight + 5;
             const int x = page_left + slot % 3 * column_step, y = top + slot / 3 * library_card_pitch;
-            if (entry.directory) folder_icon(x, y + 40, kCardCoverWidth, 144);
-            else {
-                const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
-                undecoded = undecoded || cover == Cover::Undecoded;
-                if (cover == Cover::None) title_slip(title, x, y, kCardCoverWidth, kCardCoverHeight, 22);
-                else outline(x, y, kCardCoverWidth, kCardCoverHeight);
+            hits.push_back({x - 18, y - 6, column_step, library_card_pitch - 8, id});
+            if (entry.directory) {
+                folder_icon(x, y, kCardCoverWidth, kCardCoverHeight);
+                title_lines(font, title, x + 18, y + 36, kCardCoverWidth - 36, 28, false, 4);
+                label(entry.status, x, y + caption_offset, 20, kCardCoverWidth, muted);
+                continue;
             }
-            const int status_width = entry.directory || entry.status == tr("未读") ? 0 : std::min(text_width(entry.status, 20), 88);
-            label(font, title, x, y + 234, 20, kCardCoverWidth - (status_width ? status_width + 12 : 0));
-            if (status_width) label_right(entry.status, x + kCardCoverWidth, y + 234, 20, status_width, muted);
-            hits.push_back({x - 18, y - 6, column_step - 6, library_card_pitch - 8, id});
+            const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
+            undecoded = undecoded || cover == Cover::Undecoded;
+            if (cover == Cover::None) title_cover(title, entry.author, x, y, kCardCoverWidth, kCardCoverHeight);
+            else outline(x, y, kCardCoverWidth, kCardCoverHeight);
+            const int status_width = entry.status == tr("未读") ? 0 : std::min(text_width(entry.status, 20), 88);
+            label(font, title, x, y + caption_offset, 20, kCardCoverWidth - (status_width ? status_width + 12 : 0));
+            if (status_width) label_right(entry.status, x + kCardCoverWidth, y + caption_offset, 20, status_width, muted);
             continue;
         }
         constexpr int text_left = 117;
@@ -442,7 +444,7 @@ void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded
         } else {
             const auto cover = draw_cover(entry, page_left, y, decode, kRowCoverWidth, kRowCoverHeight);
             undecoded = undecoded || cover == Cover::Undecoded;
-            if (cover == Cover::None) title_slip(title, page_left, y, kRowCoverWidth, kRowCoverHeight, 16);
+            if (cover == Cover::None) title_cover(title, entry.author, page_left, y, kRowCoverWidth, kRowCoverHeight);
             else outline(page_left, y, kRowCoverWidth, kRowCoverHeight);
             if (!organizer.active) right -= label_right(entry.status, page_right, y + (date.empty() ? 20 : 2), 24, 160) + 24;
         }
@@ -599,7 +601,7 @@ void ReaderApp::Impl::draw_details() {
     if (async_content) { if (detail_cover) cover = detail_cover->pixels(); }
     else if (detail_error.empty() && stat((root + "/" + detail_path).c_str(), &info) == 0)
         cover = cover_pixels(detail_path, info, detail_cover_width, detail_cover_height, false);
-    if (cover.empty()) title_slip(title, page_left, cover_top, detail_cover_width, detail_cover_height, 20);
+    if (cover.empty()) title_cover(title, detail_metadata.author, page_left, cover_top, detail_cover_width, detail_cover_height);
     else framed_cover(cover, page_left, cover_top, detail_cover_width, detail_cover_height);
 
     const bool never_read = detail_progress.status == StoreStatus::Missing || detail_progress.status == StoreStatus::Cleared;
@@ -627,19 +629,19 @@ void ReaderApp::Impl::draw_details() {
     const auto file_label = folder_label(folder_path) +
         (detail_size ? " · " + file_size(*detail_size) : std::string());
     if (detail_error.empty()) {
-        action({DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍")}, 396);
+        action({DetailOpen, detail_progress.record ? tr("继续阅读") : tr("打开书籍")}, 380);
         draw_detail_statistics_row();
         const auto sync = txt_name(detail_path) ? tr("仅本地") :
             detail_path == book_path && detail_metadata.book_id == document.metadata().book_id ? sync_badge() : tr("打开书籍后检查");
-        rows(596, {{0, tr("同步"), "", sync}, {0, tr("文件"), "", file_label}}, 80);
+        rows(580, {{0, tr("同步"), "", sync}, {0, tr("文件"), "", file_label}});
     } else {
-        paragraph(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 396);
-        rows(676, {{0, tr("文件"), "", file_label}}, 80);
+        paragraph(trf("无法打开：{reason}。", {{"reason", reason(detail_error, tr("无法解析文件内容"))}}), 380);
+        rows(668, {{0, tr("文件"), "", file_label}});
     }
     std::vector<Row> commands{{DetailMove, tr("移动到其他文件夹")}, {DetailRename, tr("重命名")}};
     if (detail_error.empty() && detail_progress.record) commands.push_back({DetailReset, tr("清除本地阅读进度")});
     commands.push_back({DetailDelete, tr("删除原书文件")});
-    rows(804, commands);
+    rows(792, commands);
     if (!notice().empty()) footer_bar(notice());
 }
 

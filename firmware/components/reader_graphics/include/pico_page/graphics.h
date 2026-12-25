@@ -318,9 +318,9 @@ bool composite_image_layer(Canvas& canvas, std::string_view layer, int first_row
 bool composite_image_rows(Canvas& canvas, std::string_view rows, int first_row, int row_count);
 
 /**
- * Draws text as a QR code centred in a size x size box at (x, y), black on white with a
- * four-module quiet zone and error correction level M. Returns false and leaves the canvas
- * unchanged when the text does not fit version 10 or a module would be under 3 pixels.
+ * Draws text as a QR code whose dark modules start at (x, y) and span at most size pixels, and clears
+ * a four-module quiet zone around them. Uses version 3 to 10 and error correction level M or better.
+ * Returns false and leaves the canvas unchanged when the text does not fit or a module would be under 3 pixels.
  */
 bool draw_qr(Canvas& canvas, std::string_view text, int x, int y, int size);
 

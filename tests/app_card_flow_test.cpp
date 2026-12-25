@@ -90,7 +90,7 @@ void card_reading_base(const Context& ctx) {
             driver.tap(Control::LibraryGrid); driver.present();
             return card_cover_pixel(app, 1, 40, y);
         };
-        assert(grid_pixel(56) == 15 && grid_pixel(223) == 1);
+        assert(grid_pixel(56) == 15 && grid_pixel(239) == 1);
         write(cached, "stale");
         assert(grid_pixel(56) == 0 && grid_pixel(168) == 5);
         assert(read(cached).size() > thumbnail_bytes);
@@ -1750,8 +1750,8 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
         driver.present();
         assert(app.canvas().pixels() != starting);
-        assert(app.canvas().pixel(66, 234) == 0 && app.canvas().pixel(41, 209) == 15);
-        assert(app.canvas().pixel(66, 578) == 0 && app.canvas().pixel(41, 553) == 15);
+        assert(app.canvas().pixel(40, 216) == 0 && app.canvas().pixel(30, 206) == 15);
+        assert(app.canvas().pixel(40, 597) == 0 && app.canvas().pixel(30, 587) == 15);
         driver.refresh();
         driver.key(Input::K1); driver.key(Input::K3); driver.tap(60, 50); driver.tap(342, 500);
         assert(!app.pending_frame() && app.view() == View::Portal);
@@ -1761,15 +1761,15 @@ void card_workers_and_power(const Context& ctx) {
         status.phase = PortalPhase::Receiving;
         driver.portal(status);
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
-        assert(app.pending_frame()->region && app.pending_frame()->region->y == 828 &&
-               app.pending_frame()->region->height == 244 && app.pending_frame()->region->width == 684);
+        assert(app.pending_frame()->region && app.pending_frame()->region->y == 898 &&
+               app.pending_frame()->region->height == 174 && app.pending_frame()->region->width == 684);
         driver.present();
         assert(app.auto_sleep_minutes() == 0);
         assert(!timer.due(app.auto_sleep_minutes(), interval_us, 0));
         const auto stride = app.canvas().stride();
-        assert(std::equal(idle.begin(), idle.begin() + 828 * stride, app.canvas().pixels().begin()));
+        assert(std::equal(idle.begin(), idle.begin() + 898 * stride, app.canvas().pixels().begin()));
         assert(std::equal(idle.begin() + 1072 * stride, idle.end(), app.canvas().pixels().begin() + 1072 * stride));
-        assert(!std::equal(idle.begin() + 828 * stride, idle.begin() + 1072 * stride, app.canvas().pixels().begin() + 828 * stride));
+        assert(!std::equal(idle.begin() + 898 * stride, idle.begin() + 1072 * stride, app.canvas().pixels().begin() + 898 * stride));
         driver.tap(Control::PortalStop);
         assert(app.take_portal_action() == PortalAction::Stop); driver.present();
         assert(app.auto_sleep_minutes() == 0);
@@ -1829,12 +1829,12 @@ void card_workers_and_power(const Context& ctx) {
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::FullClean);
         driver.present();
         assert(app.canvas().pixels() != connecting);
-        assert(app.canvas().pixel(206, 334) == 0 && app.canvas().pixel(200, 328) == 15);
+        assert(app.canvas().pixel(40, 298) == 0 && app.canvas().pixel(30, 288) == 15);
         const auto waiting = app.canvas().pixels();
         station.saved_books = 2; station.latest_book = "呼兰河传";
         driver.portal(station);
         assert(app.pending_frame() && app.pending_frame()->refresh == RefreshIntent::Content);
-        assert(app.pending_frame()->region && app.pending_frame()->region->y == 804 && app.pending_frame()->region->height == 268);
+        assert(app.pending_frame()->region && app.pending_frame()->region->y == 607 && app.pending_frame()->region->height == 465);
         driver.present();
         assert(app.canvas().pixels() != waiting && app.view() == View::Portal);
         driver.refresh();

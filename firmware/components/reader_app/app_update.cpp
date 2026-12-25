@@ -255,7 +255,7 @@ void ReaderApp::Impl::draw_update() {
         const auto total = manifest->size, bytes = std::min(update_bytes, total);
         const int percent = static_cast<int>(100ull * bytes / total);
         const bool verifying = bytes >= total;
-        subject(std::string(update_cancelling ? tr("正在取消") : verifying ? tr("正在校验") : tr("正在下载")) + " " + manifest->version,
+        subject_quantity(std::string(update_cancelling ? tr("正在取消") : verifying ? tr("正在校验") : tr("正在下载")) + " " + manifest->version,
                 std::to_string(percent) + "%");
         progress_bar(page_left, 260, page_width, percent);
         note(megabytes(bytes) + " / " + file_size(total), 284);

@@ -95,37 +95,38 @@ void ReaderApp::Impl::draw_portal() {
         hits.push_back({left - 24, 0, 684 - left + 24, 104, WifiSettings});
         right = left - 24;
     } else header(tr("Wi-Fi 传书"), 0, "", right);
+    constexpr int code_size = 261;
+    using Details = std::vector<std::pair<std::string, std::string>>;
+    const Details page_details{{tr("或在浏览器输入"), address}, {tr("可上传"), tr("书籍、字体、锁屏图片")}};
+    const auto code_beside_details = [&](int y, const std::string& code, const Details& details) {
+        graphics::draw_qr(canvas, code, page_left, y, code_size);
+        for (const auto& [name, value] : details) {
+            label(name, second_column, y - 5, 20, column_width, muted);
+            label(value, second_column, y + 25, 28, column_width);
+            y += 88;
+        }
+    };
     if (!ready) {
         const int bottom = headline(portal_closing ? tr("正在结束…") : portal_station ? tr("正在连接已保存的 Wi-Fi…") : tr("正在开启设备热点…"), 140);
         if (portal_closing && portal.saved_books > 0)
             paragraph(trf("已保存 {count} 个文件", {{"count", std::to_string(portal.saved_books)}}), bottom + 24);
     } else if (!portal.network.empty()) {
         const int bottom = headline(tr("用手机扫码打开传书页"), 140);
-        const int code_top = std::max(280, note(trf("手机或电脑需连着「{network}」。", {{"network", portal.network}}), bottom + 12) + 24);
-        constexpr int code_size = 380;
-        graphics::draw_qr(canvas, portal.url, (684 - code_size) / 2, code_top, code_size);
-        label_center(tr("或在浏览器输入"), page_left, code_top + code_size + 28, page_width, 20, muted);
-        label_center(address, page_left, code_top + code_size + 60, page_width, 32);
-        upload_summary(code_top + code_size + 140);
+        const int code_top = note(trf("手机或电脑需连着「{network}」。", {{"network", portal.network}}), bottom + 12) + 48;
+        code_beside_details(code_top, portal.url, page_details);
+        upload_summary(code_top + code_size + 48);
     } else {
-        constexpr int code_offset = 64, code_size = 232, detail_left = 316, detail_width = 332;
-        const auto step = [&](int y, const char* number, const std::string& title, const std::string& code,
-                              std::initializer_list<std::pair<std::string, std::string>> details) {
-            label(number, page_left, y + 2, 28, 24, muted);
-            label(title, page_left + 36, y + 2, 28, page_width - 36, 1, true);
-            graphics::draw_qr(canvas, code, page_left, y + code_offset, code_size);
-            int top = y + 60;
-            for (const auto& [name, value] : details) {
-                label(name, detail_left, top, 20, detail_width, muted);
-                if (!value.empty()) label(value, detail_left, top + 30, 28, detail_width);
-                top += 84;
-            }
+        const auto step_title = [&](int y, const char* number, const char* title) {
+            label(number, page_left, y, 28, 24, muted);
+            label(title, page_left + 36, y, 28, page_width - 36, 1, true);
         };
-        step(140, "1", tr("用手机连接设备热点"), provision::wifi_qr({portal.access_ssid, portal.access_password}),
-             {{tr("热点名称"), portal.access_ssid}, {tr("密码"), portal.access_password}, {tr("扫码可直接连接"), ""}});
-        step(484, "2", tr("连接后扫码打开传书页"), portal.url,
-             {{tr("或在浏览器输入"), address}, {tr("可上传"), tr("书籍、字体、锁屏图片")}});
-        upload_summary(824);
+        constexpr int code_offset = 72, second_step = 140 + code_offset + code_size + 48;
+        code_beside_details(140 + code_offset, provision::wifi_qr({portal.access_ssid, portal.access_password}),
+                            {{tr("热点名称"), portal.access_ssid}, {tr("密码"), portal.access_password}});
+        step_title(140, "1", tr("扫码连接设备热点"));
+        code_beside_details(second_step + code_offset, portal.url, page_details);
+        step_title(second_step, "2", tr("连接后扫码打开传书页"));
+        upload_summary(second_step + code_offset + code_size + 40);
     }
     if (!portal_closing) action({PortalStop, ready ? tr("结束传书") : tr("取消")});
 }
@@ -135,7 +136,7 @@ void ReaderApp::Impl::draw_usb() {
     hits.clear();
     canvas.clear();
     header(tr("USB 文件传输"), 0);
-    int y = headline(usb_active ? tr("USB 文件传输已开启") : tr("USB 文件传输未开启"), 140) + 24;
+    int y = headline(usb_active ? tr("传输已开启") : tr("传输未开启"), 140) + 24;
     if (usb_active) y += paragraph(tr("用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。"), y) + 16;
     y += paragraph(tr("完成后先在电脑上安全弹出，再退出并重启。"), y) + 24;
     if (!message.empty()) y += paragraph(message, y, 24) + 12;
