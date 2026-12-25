@@ -41,8 +41,8 @@ wifi_enabled = true
 [power]
 # Minutes without input before the device sleeps; 0 disables idle sleep. Range 0..240.
 auto_sleep_minutes = 10
-# Sleep screen: cover / reading / simple / custom.
-sleep_screen = "cover"
+# Sleep screen: framed_cover / cover / reading / simple / custom.
+sleep_screen = "framed_cover"
 # Custom image basename; empty selects rotation.
 sleep_image = ""
 # Transparent PNGs preserve the pre-sleep frame when enabled.

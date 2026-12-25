@@ -298,6 +298,20 @@ void ReaderApp::Impl::cancel_library_edit() {
     overlay();
 }
 
+static void relocate_path(std::string& path, const LibraryEditWork::Item& item) {
+    if (item.status == StoreStatus::Ok && !path.empty() && inside_folder(path, item.path))
+        path = item.moved_to.empty() ? "" : item.moved_to + path.substr(item.path.size());
+}
+
+void ReaderApp::Impl::relocate_edited_items(const LibraryEditWork& work) {
+    for (const auto& item : work.items) {
+        if (item.status != StoreStatus::Ok) continue;
+        relocate_path(last_book, item); relocate_path(last_recorded, item);
+        for (auto& source : statistics_sources) if (!item.moved_to.empty()) relocate_path(source.second.path, item);
+        covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return inside_folder(cover.path, item.path); }), covers.end());
+    }
+}
+
 void ReaderApp::Impl::finish_library_edit(const std::shared_ptr<LibraryEditWork>& work) {
     if (work->action == LibraryEditWork::Action::ListFolders) {
         organizer.work = work;
@@ -319,13 +333,8 @@ void ReaderApp::Impl::finish_library_edit(const std::shared_ptr<LibraryEditWork>
     std::string relocated = detail_path;
     std::size_t failed = 0;
     for (const auto& item : work->items) {
-        if (item.status != StoreStatus::Ok) { ++failed; continue; }
-        const auto relocate = [&](std::string& path) {
-            if (!path.empty() && inside_folder(path, item.path)) path = item.moved_to.empty() ? "" : item.moved_to + path.substr(item.path.size());
-        };
-        relocate(last_book); relocate(last_recorded); relocate(relocated);
-        for (auto& source : statistics_sources) if (!item.moved_to.empty()) relocate(source.second.path);
-        covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return inside_folder(cover.path, item.path); }), covers.end());
+        if (item.status != StoreStatus::Ok) ++failed;
+        relocate_path(relocated, item);
     }
     organizer.relocated_detail = relocated;
     if (failed) { draw_organizer_result(); overlay(); return; }

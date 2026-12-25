@@ -206,7 +206,7 @@ void ReaderApp::Impl::draw_sync_progress(const Row& network, bool enabled, bool 
         const Row upload_row{SyncUpload, tr("上传本机位置…")};
         auto detail = remote_device.empty() ? std::string(tr("其他设备")) : remote_device;
         if (further() > 0) detail += tr(" · 更靠后");
-        finish({remote_book_percent(), anchor_label(*remote_anchor), detail}, tr("点选要继续的位置。留在这里不会上传，下次检查仍会提示。"),
+        finish({remote_book_percent(), remote_chapter_label(), detail}, tr("点选要继续的位置。留在这里不会上传，下次检查仍会提示。"),
                {SyncStay, tr("留在这里")}, {SyncJump, tr("跳到这里")}, &upload_row);
         return;
     }
@@ -230,7 +230,7 @@ void ReaderApp::Impl::draw_sync_progress(const Row& network, bool enabled, bool 
         break;
     case SyncState::Unmapped:
         finish({remote_anchor ? remote_book_percent() : remote_fraction >= 0 ? percent_text(remote_fraction) : std::string(tr("位置未知")),
-                remote_anchor ? anchor_label(*remote_anchor) : std::string(), remote_device},
+                remote_anchor ? remote_chapter_label() : std::string(), remote_device},
                tr("找不到云端位置对应的段落，未跳转。两端的书可能是不同版本。"), upload_action, continue_action);
         break;
     case SyncState::Uploaded:

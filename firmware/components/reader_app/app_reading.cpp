@@ -62,10 +62,16 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
     reset_pages();
     load_bookmarks(loaded ? &loaded->bookmarks : nullptr);
     contents_bookmarks = false;
-    const auto restored =
-        loaded ? loaded->progress : store.load_progress(path, document.metadata().book_id, revision_for(path, document.metadata()));
+    const auto revision = revision_for(path, document.metadata());
+    auto restored = loaded ? loaded->progress : store.load_progress(path, document.metadata().book_id, revision);
+    bool progress_archived = loaded && loaded->foreign_progress_archived;
+    if (!loaded && restored.status == StoreStatus::IdentityMismatch &&
+        store.archive_foreign_progress(path, document.metadata().book_id, revision) == StoreStatus::Ok) {
+        restored = store.load_progress(path, document.metadata().book_id, revision);
+        progress_archived = true;
+    }
     open_statistics_book();
-    session.open(document.metadata().book_id, revision_for(path, document.metadata()), writer, restored.record);
+    session.open(document.metadata().book_id, revision, writer, restored.record);
     if (restored.status != StoreStatus::Ok && restored.status != StoreStatus::Missing && restored.status != StoreStatus::Cleared) {
         error(tr("原进度读取失败。为保护阅读记录，已停止打开本书。原书和进度文件都没有被修改。"), path);
         return false;
@@ -75,6 +81,8 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
     message.clear();
     if (!configuration.diagnostics.empty())
         message = trf("{problem}，本次使用默认值；原文件未修改", {{"problem", settings_file_problem(configuration.diagnostics)}});
+    else if (progress_archived)
+        message = tr("这本书的内容已更换，从头开始阅读；原来的进度文件已保留");
     else if (!bookmarks_usable())
         message = bookmarks.status == StoreStatus::IdentityMismatch ? tr("书签与当前原书不符，未使用；原文件已保留")
                                                                     : tr("书签文件无法读取，已保留原文件；阅读进度不受影响");

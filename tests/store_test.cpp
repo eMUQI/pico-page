@@ -69,6 +69,10 @@ static void library_file_tests(const fs::path& root) {
     put(root / "Books/b.txt.picopage/progress.json", "own");
     assert(store.move_library_item("Books/b.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
     assert(get(root / "Books/c.txt.picopage/progress.json") == "kept" && !fs::exists(record));
+    put(root / "Books/ 前导空格.txt", "imported");
+    assert(store.move_library_item("Books/ 前导空格.txt", "Books/读完/ 前导空格.txt", language) == StoreStatus::Ok);
+    assert(store.move_library_item("Books/读完/ 前导空格.txt", "Books/读完/ 改名.txt", language) == StoreStatus::UnsafePath);
+    fs::remove(root / "Books/读完/ 前导空格.txt");
     put(root / "Books/unopened.txt", "never opened");
     assert(store.move_library_item("Books/unopened.txt", "Books/c.txt", language) == StoreStatus::NameInUse);
     assert(fs::exists(root / "Books/unopened.txt") && !fs::exists(root / "Books/c.txt") && !fs::exists(record));
@@ -475,6 +479,17 @@ int main() {
     ReadingRecord other = second;
     other.book_id = "sha256:other";
     assert(!store.save_progress(book, other).record && get(progress) == first_bytes);
+    assert(store.archive_foreign_progress(book, first.book_id, first.content_revision) == StoreStatus::Ok && get(progress) == first_bytes);
+    put(progress.string() + ".bak", first_bytes);
+    assert(store.archive_foreign_progress(book, other.book_id, other.content_revision) == StoreStatus::Ok);
+    assert(!fs::exists(progress) && !fs::exists(progress.string() + ".bak"));
+    std::vector<fs::path> kept;
+    for (const auto& item : fs::directory_iterator(progress.parent_path()))
+        if (item.path().filename().string().rfind("progress.", 0) == 0 && get(item.path()) == first_bytes) kept.push_back(item.path());
+    assert(kept.size() == 2 && store.save_progress(book, other).record);
+    for (const auto& file : kept) fs::remove(file);
+    fs::remove(progress.string() + ".bak");
+    put(progress, first_bytes);
 
     fs::remove(progress.string() + ".tmp");
     fs::create_directory(progress.string() + ".tmp");
@@ -762,6 +777,12 @@ int main() {
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
     assert(store.load_settings().settings.sleep_screen == "reading" && store.load_settings().settings.auto_sleep_minutes == 15);
     assert(store.load_settings().settings.fast_full_refresh_pages == 3 && get(global).find("# idle") != std::string::npos);
+    const auto reading_sleep = get(global);
+    snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
+    preview.sleep_screen = ReaderSettings{}.sleep_screen;
+    assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
+    assert(store.load_settings().settings.sleep_screen == ReaderSettings{}.sleep_screen && get(global).find("sleep_screen") == std::string::npos);
+    put(global, reading_sleep);
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
     preview.library_view = "grid";
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);

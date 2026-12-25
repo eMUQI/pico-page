@@ -209,9 +209,17 @@ bool map_upload_position(EpubDocument& document, const Anchor& anchor, int dom_v
         if (error.empty()) error = "Saved position cannot be mapped";
         return false;
     }
+    const double within = source.part + (source.text.empty() ? 0. : static_cast<double>(offset) / source.text.size());
+    std::uint32_t parts = source.part + 1;
+    if (!source.last_part) {
+        source = {};
+        if (!document.load_chapter(index, source, error, ChapterLoad::Mapping, kLastChapterPart, stop)) {
+            xpointer.clear(); return false;
+        }
+        parts = source.part + 1;
+    }
     if (stop && stop()) { xpointer.clear(); error = kChapterCancelled; return false; }
-    progress_fraction = (static_cast<double>(index) +
-        (source.text.empty() ? 0. : static_cast<double>(offset) / source.text.size())) / document.spine().size();
+    progress_fraction = (static_cast<double>(index) + within / parts) / document.spine().size();
     return true;
 }
 

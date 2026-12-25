@@ -271,6 +271,8 @@ public:
         std::string lock_screen;
         Anchor mapped_anchor;
         sync::PartPosition mapped_place;
+        std::optional<std::size_t> mapped_toc_entry;
+        bool foreign_progress_archived = false;
         double progress_fraction = 0;
         std::unique_ptr<graphics::Canvas> image;
         std::vector<std::size_t> failed_images;

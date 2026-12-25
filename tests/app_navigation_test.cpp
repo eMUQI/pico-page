@@ -1479,6 +1479,8 @@ static void return_origin_test(const fs::path& root, const fs::path& fixtures, b
                           failure.begin() + 1176 * app.canvas().stride(),
                           app.canvas().pixels().begin() + 1080 * app.canvas().stride()));
         driver.close(); driver.present(); assert(app.view() == View::Library && !app.saved_record());
+        assert(sleep_frame(app)); driver.present();
+        app.wake(); driver.present(); assert(app.view() == View::Library);
         return;
     }
     driver.present();

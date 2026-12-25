@@ -1360,6 +1360,7 @@
     {"这个版本写入的数据格式比本机旧，不能安装。", "Phiên bản này ghi dữ liệu theo định dạng cũ hơn định dạng đang dùng trên thiết bị nên không thể cài."},
     {"这个页面已失效，请按设备屏幕上的提示重新打开传书页。", "Trang đã hết hạn. Làm theo chỉ dẫn trên thiết bị để mở lại trang truyền sách."},
     {"这台设备", "Thiết bị này"},
+    {"这本书的内容已更换，从头开始阅读；原来的进度文件已保留", "Tệp sách đã thay đổi. Đọc lại từ đầu; tệp tiến độ cũ vẫn được giữ."},
     {"这次没有检查成功", "Kiểm tra không thành công"},
     {"进入书库", "Vào thư viện"},
     {"进度", "Tiến độ"},

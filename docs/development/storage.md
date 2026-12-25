@@ -67,7 +67,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 `bookmarks.json`：schema 1，包含 `book_id`、`content_revision`、`next_sequence` 和 `bookmarks`；每条有 `sequence`、与进度同格式的 `anchor`、`chapter`、`excerpt`，可选 `percent`，以及只在时间可信时成对出现的 `created_at`／`time_source`。序号删除后不复用。提交前比较主文件和 `.bak` 是否与读取时一致。文件损坏、schema 较新或身份不符时不使用、不修改；为当前书第一次加书签时，先把属于其他内容的旧文件改名为 `bookmarks.<旧 book_id 前 8 位>.<n>.json` 再创建新文件。清缓存、保存进度和清除进度都不修改书签。
 
-原文件变化或同名替换时重新验证身份，不按路径和大小沿用旧进度；同内容的多个副本不静默合并记录。删除原书只删除选中的 EPUB 或 TXT，保留伴随目录，不触碰远端。操作当前书前结束其会话，阻止旧回包恢复已清除的位置。伴随数据不使用 KOReader 的 `.sdr`，不读写 `metadata.epub.lua`。
+原文件变化或同名替换时重新验证身份，不按路径和大小沿用旧进度。打开这样的书时，把属于其他内容的进度主文件和备份改名为 `progress.<旧 book_id 前 8 位>.<n>.json`（备份再加 `.bak`），从头开始阅读并提示；改名失败则停止打开，不覆盖原记录。同内容的多个副本不静默合并记录。删除原书只删除选中的 EPUB 或 TXT，保留伴随目录，不触碰远端。操作当前书前结束其会话，阻止旧回包恢复已清除的位置。伴随数据不使用 KOReader 的 `.sdr`，不读写 `metadata.epub.lua`。
 
 ### 整理书库
 
@@ -97,7 +97,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，保留未修改字段和注释。首次保存全局设置时加入缺失的 `system.timezone`，现有行内 `system` 表也在原位增补或改写该字段。其他无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
 
-新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。
+新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。`power.sleep_screen` 的 `framed_cover` 也是旧固件不认识的值；它是默认值，在设备上选中时删除该字段而不写入，手工写入的须在降级前移除。
 
 `[onboarding]` 的 `done`、`in_progress` 由引导流程按上述协议写入，提交失败不在内存中宣称完成；判定规则见[首次开机引导](ui-implementation.md#首次开机引导)。
 

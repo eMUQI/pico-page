@@ -126,6 +126,60 @@ void organize_test(const fs::path& root, const fs::path& fixtures, bool async) {
     assert(app.view() == View::BookDetails && app.status() == "已移动 1 项到「书库」" && fs::exists(books / "renamed.epub"));
 }
 
+void interrupted_edit_test(const fs::path& parent) {
+    enum class Interrupted { Move, Delete, Rename };
+    for (const auto interrupted : {Interrupted::Move, Interrupted::Delete, Interrupted::Rename}) {
+        const auto root = parent / std::to_string(static_cast<int>(interrupted)), books = root / "Books";
+        write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[library]\nsort='name'\n");
+        fs::create_directories(books / "target");
+        write(books / "a.txt", std::string(6000, 'a') + "\n");
+        write(books / "b.txt", "b\n");
+        ReaderApp app(root.string(), "organize-test", true, true); Driver driver{app};
+        const auto settle = [&] { if (app.pending_frame()) driver.present(); driver.complete_content(); };
+        const auto interrupt = [&](ContentJob::Kind kind, int control) {
+            ContentJob::delay_starts_for_test(kind, std::chrono::milliseconds(200));
+            driver.tap(control);
+            if (app.pending_frame()) app.complete_frame(true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            while (std::chrono::steady_clock::now() < deadline) {
+                app.poll_background();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            assert(app.content_busy() && sleep_frame(app)); driver.present();
+            ContentJob::delay_starts_for_test(kind, {});
+            app.wake(); driver.present(); settle();
+        };
+        assert(app.initialize()); driver.present();
+        opened(app, "Books/a.txt"); driver.present();
+        driver.key(Input::K3); driver.present(); app.save_progress(); settle();
+        const auto record = app.saved_record();
+        driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); settle();
+        if (interrupted == Interrupted::Delete) {
+            driver.hold(Control::Tools); driver.present(); settle();
+            driver.tap(Control::DetailDelete); driver.present(); settle();
+            interrupt(ContentJob::Kind::ManageBook, Control::ManageConfirm);
+            assert(!fs::exists(books / "a.txt") && app.view() == View::Library);
+            assert(!app.control_bounds_for_test(Control::Tools));
+            continue;
+        }
+        driver.tap(Control::OrganizeOpen); driver.present(); settle();
+        driver.tap(Control::EntryBase + 1); driver.present();
+        if (interrupted == Interrupted::Rename) {
+            driver.tap(Control::OrganizeRename); driver.present();
+            assert(app.view() == View::TextEntry && sleep_frame(app)); driver.present();
+            app.wake(); driver.present(); settle();
+            assert(app.view() == View::Library && fs::exists(books / "a.txt"));
+            continue;
+        }
+        driver.tap(Control::OrganizeMove); driver.present(); settle();
+        interrupt(ContentJob::Kind::EditLibrary, folder_row(app, 1));
+        assert(fs::exists(books / "target/a.txt") && !fs::exists(books / "a.txt"));
+        assert(app.view() == View::Library && app.control_bounds_for_test(Control::OrganizeOpen));
+        driver.tap(Control::Tools); driver.present(); settle();
+        assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == record->anchor);
+    }
+}
+
 void book_end_test(const fs::path& root, bool async) {
     write(root / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n");
     write(root / "Books/short.txt", "only page\n");
@@ -171,6 +225,7 @@ void rare_name_test(const fs::path& root, const fs::path& font) {
 
 void run_app_organize_suite(const Context& ctx) {
     rare_name_test(ctx.card / "OrganizeRareName", ctx.font);
+    interrupted_edit_test(ctx.card / "OrganizeInterrupted");
     for (const bool async : {false, true}) {
         const std::string mode = async ? "Async" : "Sync";
         organize_test(ctx.card / ("Organize" + mode), ctx.fixtures, async);

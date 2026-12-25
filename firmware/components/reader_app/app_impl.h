@@ -405,6 +405,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::shared_ptr<std::atomic_bool> network_cancel;
     std::optional<Anchor> remote_anchor;
     std::optional<sync::PartPosition> remote_place;
+    std::optional<std::size_t> remote_toc_entry;
     struct UploadSnapshot {
         ReadingRecord record;
         std::string xpointer;
@@ -910,7 +911,11 @@ struct ReaderApp::Impl final : DisplayBackend {
     void abandon_content(ChapterCacheRetention cache_retention = ChapterCacheRetention::Discard) {
         cancel_covers();
         ++foreground_generation;
-        if (foreground_job) foreground_job->cancel();
+        if (foreground_job) {
+            foreground_job->cancel();
+            const auto& edit = foreground_job->request.library_edit;
+            if (foreground_job->started() && edit && edit->action != LibraryEditWork::Action::ListFolders) organizer = {};
+        }
         pending_content.reset();
         if (cache_retention == ChapterCacheRetention::Discard) {
             chapter_cache.reset(); recent_chapter_cache.reset();
@@ -1048,6 +1053,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void complete_inline_image(const ContentJob& job);
     std::unique_ptr<ContentJob> take_foreground_job();
+    void relocate_edited_items(const LibraryEditWork& work);
     void poll_content(bool allow_inline = true);
 
     void release_storage_readers();
@@ -1077,7 +1083,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sleep_waiting_for_cover = false;
     std::unique_ptr<graphics::Canvas> sleep_cover_image;
     bool sleep_screen_shows_book() const {
-        return card_available && has_book() && (sleep_origin == Origin::Reading || !sleep_uses_cover());
+        return card_available && has_book() && (session.visible_record() || session.saved_record()) &&
+            (sleep_origin == Origin::Reading || !sleep_uses_cover());
     }
     bool sleep_uses_cover() const {
         return settings.sleep_screen == "cover" || settings.sleep_screen == "framed_cover";
@@ -3065,6 +3072,10 @@ struct ReaderApp::Impl final : DisplayBackend {
             if (item.resource == anchor.resource) return item.label;
         return basename(anchor.resource);
     }
+    std::string remote_chapter_label() const {
+        return remote_toc_entry && *remote_toc_entry < document.toc().size() ? document.toc()[*remote_toc_entry].label
+                                                                             : anchor_label(*remote_anchor);
+    }
     static std::string percent_text(double fraction) {
         return std::to_string(static_cast<int>(std::lround(std::clamp(fraction, 0., 1.) * 100))) + "%";
     }
@@ -3082,7 +3093,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::string remote_position() const {
         if (remote_anchor) {
             const auto percent = remote_book_percent();
-            return anchor_label(*remote_anchor) + (percent.empty() ? "" : " · " + percent);
+            return remote_chapter_label() + (percent.empty() ? "" : " · " + percent);
         }
         return remote_fraction >= 0 ? tr("约 ") + percent_text(remote_fraction) : tr("位置未知");
     }
@@ -3143,8 +3154,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         view = View::Loading;
         overlay();
     }
-    void accept_remote_mapping(const Anchor& candidate, const sync::PartPosition& place, const std::string& detail) {
+    void accept_remote_mapping(const Anchor& candidate, const sync::PartPosition& place, const std::string& detail,
+                               std::optional<std::size_t> toc_entry = std::nullopt) {
         sync_status.clear();
+        remote_toc_entry = toc_entry;
         remote_place.reset();
         const bool confirming = needs_confirmation(sync_config);
         if (detail.empty()) {

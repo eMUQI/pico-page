@@ -78,6 +78,26 @@ int main(int argc, char** argv) {
                                           [] { return true; }));
         assert(pointer.empty() && progress_fraction == 0 && error == kChapterCancelled);
     }
+    {
+        const auto path = std::filesystem::path(argv[1]).parent_path() / "multi-part.epub";
+        EpubDocument book;
+        assert(book.open(path.string(), error));
+        const auto spine = static_cast<double>(book.spine().size());
+        double previous = -1;
+        std::uint32_t parts = 0;
+        for (Chapter part; !part.last_part || !parts; ++parts) {
+            assert(book.load_chapter(0, part, error, ChapterLoad::Mapping, parts));
+            for (const std::size_t at : {std::size_t{0}, part.text.size() - 1}) {
+                Anchor anchor;
+                double progress_fraction = -1;
+                assert(part.anchor_at(at, anchor));
+                assert(sync::map_upload_position(book, anchor, 20260812, pointer, progress_fraction, error));
+                assert(progress_fraction > previous && progress_fraction < 1 / spine);
+                previous = progress_fraction;
+            }
+        }
+        assert(parts > 1);
+    }
     chapter.plain_dom = false;
     assert(!sync::to_xpointer(document, chapter, emoji, 20260812, pointer, error));
     assert(error == sync::kUnsupportedStructure);

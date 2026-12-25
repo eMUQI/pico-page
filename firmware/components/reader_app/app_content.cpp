@@ -246,9 +246,12 @@ ReaderApp::Impl::Origin ReaderApp::Impl::origin_for(View source) const {
         return help_from_settings ? Origin::Settings : Origin::Library;
     case View::Settings: case View::WifiSettings: case View::PowerSettings: case View::StorageSettings:
     case View::LanguageSettings: case View::LanguageTimezoneSettings: case View::TimezoneSettings:
-    case View::InputSettings: case View::SyncSettings: case View::TextEntry: case View::LockScreens:
+    case View::InputSettings: case View::SyncSettings: case View::LockScreens:
     case View::About: case View::Update: case View::LockScreenPreview:
         return Origin::Settings;
+    case View::TextEntry:
+        return entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName
+            ? Origin::Library : Origin::Settings;
     case View::DictionarySettings:
         return dictionary_settings_from_lookup ? body_origin : Origin::Settings;
     case View::Error: return error_origin;
@@ -465,7 +468,17 @@ void ReaderApp::Impl::complete_inline_image(const ContentJob& job) {
 
 std::unique_ptr<ContentJob> ReaderApp::Impl::take_foreground_job() {
     auto job = std::move(foreground_job);
-    if (!job || job->request.kind != ContentJob::Kind::ClearCache) return job;
+    if (!job) return job;
+    if (job->request.library_edit) {
+        job->wait();
+        relocate_edited_items(*job->request.library_edit);
+    }
+    if (job->request.kind == ContentJob::Kind::ManageBook) {
+        job->wait();
+        if (job->request.management->status == StoreStatus::Ok && job->request.management->delete_original &&
+            last_book == job->request.relative_path) last_book.clear();
+    }
+    if (job->request.kind != ContentJob::Kind::ClearCache) return job;
     job->wait();
     if (!job->result.update_cache_removed && job->result.cache_status != StoreStatus::Ok) return job;
     update_cache_hash.reset();
@@ -620,7 +633,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
         if (!sync::load_config(root, current, detail) || !same_account(current, sync_config)) {
             cancel_sync(); sync_state = SyncState::ConfigChanged;
         } else if (request.kind == ContentJob::Kind::MapDownload) {
-            accept_remote_mapping(job->result.mapped_anchor, job->result.mapped_place, job->result.error);
+            accept_remote_mapping(job->result.mapped_anchor, job->result.mapped_place, job->result.error, job->result.mapped_toc_entry);
         } else if (!job->result.error.empty()) {
             upload_mapping_failed(job->result.error);
         } else if (!sync_checked || !request.record || !session.saved_record() || !(*session.saved_record() == *request.record)) {

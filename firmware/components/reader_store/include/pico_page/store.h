@@ -324,6 +324,14 @@ public:
                                  const std::string& content_revision) const;
 
     /**
+     * Rename progress files that belong to other content, without replacing any file, so the book now at
+     * book_path can keep its own record. Files matching book_id and content_revision stay in place.
+     */
+    StoreStatus archive_foreign_progress(const std::string& book_path,
+                                         const std::string& book_id,
+                                         const std::string& content_revision) const;
+
+    /**
      * Commit a successfully presented record and acknowledge its exact value.
      * On any write, sync, verification or publication error, record is empty.
      * A failure after publication may leave a valid record for the next load.

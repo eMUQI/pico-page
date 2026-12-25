@@ -906,7 +906,6 @@ bool ReaderApp::prepare_sleep() {
         impl_->error(impl_->message);
         return false;
     }
-    if (impl_->has_book() && !impl_->session.visible_record()) return false;
     if (!impl_->statistics_sleep_flushed) {
         if (!impl_->flush_statistics_for_handoff()) return false;
         impl_->statistics_sleep_flushed = true;

@@ -976,8 +976,9 @@ void ContentJob::map_position() {
     EpubDocument document;
     if (!document.open_verified(request.path, request.identity, result.error, stop)) return;
     if (request.kind == Kind::MapDownload) {
-        sync::from_xpointer(document, request.xpointer, request.dom_version, result.mapped_anchor, result.error, stop,
-                            &result.mapped_place);
+        if (sync::from_xpointer(document, request.xpointer, request.dom_version, result.mapped_anchor, result.error, stop,
+                                &result.mapped_place))
+            result.mapped_toc_entry = chapter_jump::saved_entry(document, result.mapped_anchor, stop);
         return;
     }
     if (!request.record) { result.error = "Saved record unavailable"; return; }
@@ -1662,6 +1663,11 @@ void ContentJob::open_book() {
     const auto revision = document.metadata().txt_encoding == TxtEncoding::Utf8 ? request.content_revision :
         txt_content_revision(document.metadata().txt_encoding);
     result.progress = store.load_progress(request.relative_path, document.metadata().book_id, revision);
+    if (!inspect && result.progress.status == StoreStatus::IdentityMismatch && !stop() &&
+        store.archive_foreign_progress(request.relative_path, document.metadata().book_id, revision) == StoreStatus::Ok) {
+        result.progress = store.load_progress(request.relative_path, document.metadata().book_id, revision);
+        result.foreign_progress_archived = true;
+    }
     if (request.kind == Kind::Open && !stop())
         result.bookmarks = store.load_bookmarks(request.relative_path, document.metadata().book_id, revision);
     if (!inspect && result.progress.status != StoreStatus::Ok && result.progress.status != StoreStatus::Missing &&

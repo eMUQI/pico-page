@@ -689,7 +689,9 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
             continue;
         }
         if (!reset && desired[index].second == previous[index].second) continue;
-        const auto replacement = reset || (book_only && desired[index].second == inherited[index].second)
+        const bool default_sleep_screen = !book_only && desired[index].first == "power.sleep_screen" &&
+            values.sleep_screen == ReaderSettings{}.sleep_screen;
+        const auto replacement = reset || default_sleep_screen || (book_only && desired[index].second == inherited[index].second)
             ? std::optional<std::string>{} : std::optional<std::string>{desired[index].second};
         if (!patch_value(source, desired[index].first, replacement)) {
             error = path + ": cannot preserve this TOML syntax while editing " + desired[index].first;

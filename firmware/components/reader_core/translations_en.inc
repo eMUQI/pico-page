@@ -1360,6 +1360,7 @@
     {"这个版本写入的数据格式比本机旧，不能安装。", "This version writes an older data format than this device uses and cannot be installed."},
     {"这个页面已失效，请按设备屏幕上的提示重新打开传书页。", "This page has expired. Follow the device screen to reopen the transfer page."},
     {"这台设备", "This device"},
+    {"这本书的内容已更换，从头开始阅读；原来的进度文件已保留", "This book file changed. Starting from the beginning; the old progress file was kept."},
     {"这次没有检查成功", "The check did not succeed"},
     {"进入书库", "Open library"},
     {"进度", "Progress"},
