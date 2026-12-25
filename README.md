@@ -14,7 +14,7 @@
 <p align="center">书库 · 全屏阅读 · 字号预览 · KOReader 接续<br>机身与桌面阅读器渲染画面合成，接续使用演示数据。</p>
 
 > [!NOTE]
-> Pico Page 仅支持 Read Pico，目前正在快速迭代，功能和界面会随版本更新。各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
+> Pico Page 仅支持 Read Pico。各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
 
 ## 主要特性
 
