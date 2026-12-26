@@ -155,7 +155,7 @@ void ReaderApp::Impl::release_storage_readers() {
     invalidate_library_metadata();
     abandon_content(); take_foreground_job(); drain_save(); stop_covers();
     clear_prefetch(); stop_counting_job();
-    font_identity.clear(); font_scan.reset(); effective_font.clear();
+    font_identity.clear(); font_scan.reset(); body_font_reload = true;
     reset_dictionary_contact();
     dictionary_session.reset(); dictionary_definition.reset();
     dictionary_failed_sources.clear();
@@ -653,7 +653,7 @@ void ReaderApp::show_portal(const PortalStatus &status) {
             if (impl_->store.load_statistics_options(options) != StoreStatus::Ok) options.enabled = false;
             impl_->adopt_statistics_options(options);
             impl_->scan_fonts();
-            impl_->effective_font.clear();
+            impl_->body_font_reload = true;
             impl_->custom_prepare_finished = false; impl_->custom_prepare_attempts = 0;
         }
         if (view != View::Portal && view != View::WifiSettings && (!requested || view != impl_->portal_request_view)) return;
@@ -1011,7 +1011,7 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     impl_->library_uses_body = false; impl_->library_font_path.clear();
     impl_->ui.open_fallback();
     impl_->body.open_fallback();
-    impl_->effective_font.clear();
+    impl_->body_font_reload = true;
     if (impl_->view == View::Onboarding) {
         impl_->draw_onboarding(); impl_->overlay();
     } else if (issue != CardIssue::Removed || impl_->view == View::Library) {

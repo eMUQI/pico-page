@@ -102,7 +102,9 @@ void ReaderApp::Impl::draw_portal() {
         graphics::draw_qr(canvas, code, page_left, y, code_size);
         for (const auto& [name, value] : details) {
             label(name, second_column, y - 5, 20, column_width, muted);
-            label(value, second_column, y + 25, 28, column_width);
+            int size = 28;
+            while (size > 20 && text_width(value, size) > column_width) size -= 2;
+            label(value, second_column, y + 25, size, column_width);
             y += 88;
         }
     };

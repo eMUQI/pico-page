@@ -12,6 +12,7 @@ GPL-3.0-or-later 适用于本仓库中由 Pico Page 项目编写的源码、构�
 - 各组件 `third_party/` 目录中的代码与数据，许可证随目录保存，来源见[依赖审查](development/dependency-review.md)。
 - 构建时下载的 Read Pico BSP、epdiy（LGPL-3.0-or-later）、FreeType、ESP-IDF 及其组件，见[依赖审查](development/dependency-review.md)与 [BSP 审查](development/bsp-review.md)。
 - 字体使用 SIL Open Font License 1.1，许可证与字体文件放在一起。
+- 内置书库插画的设备外形参照 [MindReset](https://dot.mindreset.tech) 公开的 Read Pico 外壳模型（CERN-OHL-P-2.0），来源见[依赖审查](development/dependency-review.md)。
 - `web/public/downloads/` 中的锁屏图片和古印素材，权利以各目录的 `README.txt`、`RIGHTS.txt` 和 `SOURCES.txt` 为准。
 
 ## ESP-IDF 二进制库链接许可

@@ -658,7 +658,7 @@ void ReaderApp::Impl::begin_management(ContentJob::Kind kind) {
     if (counting_job) counting_job->cancel();
     counting_session.reset(); clear_prefetch();
     identities.clear();
-    font_identity.clear(); font_scan.reset(); effective_font.clear();
+    font_identity.clear(); font_scan.reset(); body_font_reload = true;
     ContentJob::Request request;
     request.kind = kind;
     request.generation = foreground_generation;
