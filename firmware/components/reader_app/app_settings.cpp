@@ -4,7 +4,7 @@
 namespace pico_page {
 
 void ReaderApp::Impl::load_library_font(const std::string& path) {
-    if (controlled_storage && body.valid() && !font_fallback && effective_font == path && effective_weight == "regular") {
+    if (controlled_storage && !body_font_reload && body.valid() && !font_fallback && effective_font == path && effective_weight == "regular") {
         library_font.close();
         library_font_path = path; library_uses_body = true; library_font_reload = false;
         return;
@@ -27,13 +27,13 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
     const bool weighted_base = resolved.find("-Bold.") != std::string::npos || resolved.find("-Medium.") != std::string::npos || resolved.find("-Light.") != std::string::npos;
     weight_unavailable = weight_unavailable || (weight != "regular" && !native_weight && weighted_base);
     body.set_synthetic_weight(native_weight || weight_unavailable ? 0 : weight == "bold" ? 2 : weight == "medium" ? 1 : 0);
-    if (effective_font == resolved && body.valid() && controlled_storage) {
+    if (!body_font_reload && effective_font == resolved && body.valid() && controlled_storage) {
         if (effective_weight != weight) { clear_body_cache(); clear_prefetch(); }
         effective_weight = weight;
         if (!library_font_path.empty()) load_library_font(library_font_path);
         return;
     }
-    const bool replacing_failed_font = !preview && has_book() && !effective_font.empty() && !body.valid();
+    const bool replacing_failed_font = !preview && has_book() && !body_font_reload && !effective_font.empty() && !body.valid();
     clear_body_cache();
     clear_prefetch();
     font_identity.clear();
@@ -59,7 +59,7 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
 #endif
         });
     }
-    effective_font = resolved;
+    effective_font = resolved; body_font_reload = false;
     effective_weight = weight;
     if (replacing_failed_font) {
         clear_page_history();
