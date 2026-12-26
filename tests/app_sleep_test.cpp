@@ -361,6 +361,33 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(shows_sleep_cover(app));
     }
     {
+        const auto root = card / "CancelledSleepPageCount";
+        fs::create_directories(root / "Books"); fs::create_directories(root / "Fonts");
+        fs::copy_file(fixtures / "multi-part.epub", root / "Books/book.epub");
+        fs::copy_file(ctx.font, root / "Fonts/LXGWWenKai-Regular.ttf");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "cancelled-sleep-count", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        const auto state = [&] { return std::string(app.background_state()); };
+        const auto step = [&] {
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        assert(app.begin_sleep() && state() != "idle"); driver.present();
+        while (state() != "sleep-cover") { assert(!app.prepare_sleep()); step(); }
+        app.cancel_sleep(); driver.present();
+        while (state() != "idle") {
+            assert(state() != "failed");
+            app.poll_background();
+            if (app.pending_frame()) driver.present();
+            if (app.background_due()) app.background_step();
+            step();
+        }
+        assert(app.view() == View::Reading);
+    }
+    {
         const auto root = card / "SleepHandoff";
         fs::create_directories(root / "Books");
         fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");

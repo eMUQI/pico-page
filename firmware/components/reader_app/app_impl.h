@@ -173,7 +173,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     graphics::Font ui, body;
     graphics::Font library_font{128U * 1024, 1024};
     std::string library_font_path;
-    bool library_uses_body = false, library_font_reload = true;
+    bool library_uses_body = false, library_font_reload = true, body_font_reload = false;
     Display display{*this};
     Session session{display};
     ReadingStatistics statistics_collector;
