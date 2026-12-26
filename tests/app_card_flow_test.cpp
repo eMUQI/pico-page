@@ -1830,6 +1830,18 @@ void card_workers_and_power(const Context& ctx) {
         driver.present();
         assert(app.canvas().pixels() != connecting);
         assert(app.canvas().pixel(40, 298) == 0 && app.canvas().pixel(30, 288) == 15);
+        const auto shown_address = [&](const char* url) {
+            station.url = url;
+            driver.portal(station); driver.present();
+            std::vector<std::uint8_t> pixels;
+            for (int y = 310; y < 360; ++y)
+                for (int x = 360; x < 684; ++x) pixels.push_back(app.canvas().pixel(x, y));
+            return pixels;
+        };
+        const auto longest = shown_address("http://192.168.200.200/wmwmwm");
+        assert(longest != shown_address("http://192.168.200.200/wmwmw7"));
+        shot("portal-long-address", app);
+        shown_address("http://192.168.1.23/abc234");
         const auto waiting = app.canvas().pixels();
         station.saved_books = 2; station.latest_book = "呼兰河传";
         driver.portal(station);
