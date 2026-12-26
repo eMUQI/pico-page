@@ -9,10 +9,10 @@ const { locale = defaultLocale } = Astro.props;
 const t = translator(locale, copy);
 
 const screens = [
-  { id: "library", keys: "k1,k2,k3", title: t("书库"), description: t("书籍与文件夹，一目了然。列表和封面卡片，按习惯切换。"), alt: t("书库卡片视图，显示继续阅读入口和另外两本示例书") },
+  { id: "library", keys: "k1,k2,k3", title: t("书库"), description: t("书籍与文件夹，一目了然。列表和封面卡片按习惯切换，也能直接移动、重命名和删除。"), alt: t("书库卡片视图，顶部是继续阅读和阅读时长，下方是文件夹与示例书籍的封面") },
   { id: "reading", keys: "k1,k2,k3", title: t("正文"), description: t("按键或轻点屏幕两侧翻页，底部随时查看阅读进度。"), alt: t("示例书籍正文，底部显示页码和电量") },
-  { id: "tools", keys: "k2", title: t("阅读工具"), description: t("轻点正文中部，打开目录、排版、同步、刷新模式和全刷。"), alt: t("正文上的阅读工具，包含目录、排版、同步、刷新模式和全刷入口") },
-  { id: "typography", keys: "k2", title: t("排版"), description: t("字体、字重、字号、行距等设置，先看预览，再应用到这本书。"), alt: t("示例书籍的排版面板，字号改为 40 px，尚未应用") },
+  { id: "tools", keys: "k2", title: t("阅读工具"), description: t("轻点正文中部，打开目录、排版、同步和刷新设置，也可在这里加书签。"), alt: t("正文上的阅读工具，底部依次为目录、排版、同步、刷新和收起") },
+  { id: "typography", keys: "k2", title: t("排版"), description: t("字体、字重、字号、行距等设置，先看预览，再应用到这本书。"), alt: t("示例书籍的排版面板，字号改为 38 px，尚未应用") },
   { id: "dictionary", keys: "k1,k2,k3", title: t("查词"), description: t("长按正文选词，释义显示在当前页。可调整选区、切换词典。"), alt: t("示例正文中选中「放晴」，下方显示释义和词典切换控件") },
   { id: "sync", keys: "k2", title: t("位置接续"), description: t("选择从本机或云端位置继续阅读。上传后，设备自动确认进度。"), alt: t("示例书籍的同步面板，分别显示本机与云端阅读位置") },
   { id: "sleep", keys: "", title: t("休眠"), description: t("封面、正文、简洁屏保或自己的锁屏图片。"), alt: t("休眠画面，显示示例书籍封面和已保存的阅读进度") },
@@ -388,7 +388,7 @@ const sealLabel = (art) =>
                 <span aria-hidden="true">↓</span>
               </a>
             </div>
-            <p class="sub-desc">{t("点击任意一张，左侧立即预览休眠时叠加在正文上的实际效果。")} {t("透明叠加需要 0.4.0 及更高版本固件。在「设置 → 电源与休眠」选择「自定义图片」，开启「叠加当前画面」并保存。")}</p>
+            <p class="sub-desc">{t("点击任意一张，左侧立即预览休眠时叠加在正文上的实际效果。")} {t("透明叠加需要 0.4.0 及更高版本固件。在「设置 → 电源与休眠」选择「自定义图片」，开启「叠加当前画面」。")}</p>
 
             <div class="seal-grid">
               {transparentLockscreens.map((art, index) => {
@@ -470,8 +470,8 @@ const sealLabel = (art) =>
         </div>
         <ol class="numbered usage">
           <li><span>1</span><span>{t("把")} <code>LockScreens/</code> {t("复制到 TF 卡根目录，已有同名文件夹时合并。单张下载的 PNG 也放进这个文件夹。")}</span></li>
-          <li><span>2</span><span>{t("「设置 → 电源与休眠」选「自定义图片」，在「选择图片 / 轮播」中固定一张或选择轮播。")}</span></li>
-          <li><span>3</span><span>{t("点击「保存设置」。0.2.0-beta.3 起，休眠会等待图片准备（0.2.0-beta.4 起，再短按一次电源键可取消等待，触摸和 K1/K2/K3 均忽略）；更早版本请先让设备空闲片刻。")}</span></li>
+          <li><span>2</span><span>{t("「设置 → 电源与休眠」选「自定义图片」，再点「图片」固定一张或选择「按文件名轮播」。")}</span></li>
+          <li><span>3</span><span>{t("点选后立即生效。休眠时图片尚未准备好会先等待，再短按一次电源键可取消，触摸和 K1/K2/K3 均忽略。")}</span></li>
         </ol>
       </div>
 
