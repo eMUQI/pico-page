@@ -654,7 +654,7 @@ static void library_root_state_test(const fs::path& base, bool async) {
         {
             auto app = open(shared, "library-roots-read-only");
             Driver driver{*app};
-            driver.tap(Control::EntryBase); assert(app->pending_frame());
+            driver.tap(Control::EntryBase); driver.present();
         }
         fs::permissions(shared, fs::perms::owner_all);
         assert(!fs::exists(shared / "Books"));
@@ -735,6 +735,89 @@ static void library_scan_failure_test(const fs::path& base) {
     }
 }
 #endif
+
+static void library_first_frame_test(const fs::path& card) {
+    write(card / "PicoPage/settings.toml", "schema_version=1\n[library]\nsort='recent'\nview='list'\n[onboarding]\ndone=true\n");
+    write(card / "Books/Series/inside.txt", "Inside.\n");
+    for (const auto* name : {"a.txt", "b.txt", "c.txt"}) write(card / "Books" / name, "First page.\n");
+    ReaderApp app(card.string(), "library-first-frame", true, true); Driver driver{app};
+    const auto filling = [&] {
+        const std::string_view state = app.background_state();
+        return app.pending_frame() || state == "library-scan" || state == "covers";
+    };
+    const auto settle = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (filling()) {
+            app.poll_background();
+            if (app.pending_frame()) app.complete_frame(true);
+            assert(std::chrono::steady_clock::now() < deadline);
+        }
+    };
+    const auto next_frame = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!app.pending_frame()) {
+            app.poll_background();
+            assert(std::chrono::steady_clock::now() < deadline);
+        }
+        return app.pending_frame()->refresh;
+    };
+    const auto lists_books = [&] { return app.control_bounds_for_test(Control::EntryBase).has_value(); };
+    const auto inked = [&](int top, int bottom) {
+        for (int y = top; y < bottom; ++y) for (int x = 0; x < 684; ++x) if (app.canvas().pixel(x, y) < 15) return true;
+        return false;
+    };
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/a.txt"); driver.present();
+    driver.tap(342, 500); driver.present(); driver.tap(Control::Library); driver.present(); settle();
+
+    assert(sleep_frame(app)); driver.present();
+    const auto locked = app.canvas().pixels();
+    app.wake();
+    assert(app.view() == View::Library && !app.pending_frame() && app.canvas().pixels() == locked);
+    assert(next_frame() == RefreshIntent::FullClean && lists_books());
+    app.complete_frame(true);
+    while (filling()) {
+        app.poll_background();
+        if (!app.pending_frame()) continue;
+        assert(app.pending_frame()->refresh == RefreshIntent::Content && lists_books());
+        app.complete_frame(true);
+    }
+
+    const auto home = app.canvas().pixels();
+    driver.tap(Control::EntryBase);
+    assert(!app.pending_frame() && !lists_books() && app.canvas().pixels() == home);
+    driver.key(Input::K2);
+    assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::ManualRefresh && app.canvas().pixels() == home);
+    app.complete_frame(true);
+    assert(next_frame() == RefreshIntent::Content && lists_books());
+    app.complete_frame(true); settle();
+    driver.tap(Control::Back);
+    assert(!app.pending_frame() && next_frame() == RefreshIntent::Content && lists_books());
+    app.complete_frame(true); settle();
+    for (int i = 0; i < 3; ++i) {
+        driver.tap(Control::LibrarySort);
+        assert(!app.pending_frame() && next_frame() == RefreshIntent::Content && lists_books());
+        app.complete_frame(true); settle();
+    }
+
+    ContentJob::delay_starts_for_test(ContentJob::Kind::LibraryScan, std::chrono::milliseconds(900));
+    assert(sleep_frame(app)); driver.present(); app.wake();
+    assert(next_frame() == RefreshIntent::FullClean && !lists_books());
+    shot("library-outline", app);
+    assert(app.control_bounds_for_test(Control::Tools) && app.control_bounds_for_test(Control::LibrarySort));
+    assert(inked(140, 348) && inked(464, 540) && inked(1144, 1216));
+    app.complete_frame(true);
+    assert(next_frame() == RefreshIntent::Content && lists_books());
+    app.complete_frame(true); settle();
+    driver.tap(Control::EntryBase);
+    assert(next_frame() == RefreshIntent::Content && !lists_books());
+    shot("library-folder-outline", app);
+    app.complete_frame(true);
+    driver.tap(Control::Back);
+    ContentJob::delay_starts_for_test(ContentJob::Kind::LibraryScan, {});
+    settle();
+    assert(app.view() == View::Library && app.control_bounds_for_test(Control::Tools) && lists_books());
+}
 
 static void library_recent_ranking_test(const fs::path& card) {
     ReaderSettings options;
@@ -873,9 +956,7 @@ static void library_navigation_cover_cache_test(const fs::path& root, const fs::
     assert(can_hold(app, Control::EntryBase) && cover_pixels() == cover && title_pixels() == title_after_cover);
 
     driver.tap(Control::Back);
-    assert(app.pending_frame() && app.prepare_frame());
-    app.complete_frame(true);
-    assert(app.cache_usage().cover_pixels == cached_bytes);
+    assert(!app.pending_frame() && app.cache_usage().cover_pixels == cached_bytes);
     host_work::memory_pressure = true;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (app.cache_usage().cover_pixels) {
@@ -2197,6 +2278,7 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
     library_scan_failure_test(card / "LibraryScanFailure");
 #endif
     library_recent_ranking_test(card / "LibraryRecentRanking");
+    library_first_frame_test(card / "LibraryFirstFrame");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
     for (bool async : {false, true}) {
         library_saved_heading_test(card / (async ? "TxtDetailsAsync" : "TxtDetailsSync"), fixtures, async,

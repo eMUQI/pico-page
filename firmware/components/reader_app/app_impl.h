@@ -1499,6 +1499,15 @@ struct ReaderApp::Impl final : DisplayBackend {
                          FramePurpose::ManualRefresh, RefreshIntent::FullClean});
     }
     void overlay(bool full = false) {
+        if (library_listing_pending()) {
+            if (!library_outline_due) library_outline_due = std::chrono::steady_clock::now() + kLibraryOutlineDelay;
+            library_full_clean_due |= full;
+            return;
+        }
+        library_outline_due.reset();
+        present_overlay(std::exchange(library_full_clean_due, false) || full);
+    }
+    void present_overlay(bool full) {
         display.present({{"ui", 0, 0, ++ui_sequence},
                          {},
                          FramePurpose::Overlay,
@@ -1610,10 +1619,21 @@ struct ReaderApp::Impl final : DisplayBackend {
         return view == View::Library && card_available && !usb_prepared && !portal_live &&
                !statistics_serial_transfer && !sleep_destination_captured;
     }
+    bool library_listing_pending() const {
+        return async_content && library_listing_dirty && !organizer.active &&
+               library_listing_refresh != LibraryListingRefresh::ReorderVisible && library_work_allowed();
+    }
+    static constexpr std::chrono::milliseconds kLibraryOutlineDelay{500};
+    std::optional<std::chrono::steady_clock::time_point> library_outline_due;
+    bool library_full_clean_due = false;
     bool poll_library_scan(bool input_pending);
+    void present_library_outline_when_due();
+    void draw_library_outline();
+    void draw_library_commands(int top, bool scanning);
     static constexpr int library_row_pitch = 96, library_card_pitch = 292;
     static constexpr std::size_t library_home_entries = 6, library_page_entries = 9, library_organizer_entries = 8;
     bool library_resume() const { return (folder.empty() || folder_root) && (has_book() || !last_book.empty()); }
+    int library_content_top() const { return !library_shows_resume() ? 116 : statistics_options.enabled ? 464 : 376; }
     bool library_shows_resume() const { return card_available && !organizer.active && library_page == 0 && library_resume(); }
     std::size_t library_first_page_size() const { return organizer.active ? library_organizer_entries : library_resume() ? library_home_entries : library_page_entries; }
     std::size_t library_page_size() const { return library_page && !organizer.active ? library_page_entries : library_first_page_size(); }
