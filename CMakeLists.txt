@@ -138,6 +138,11 @@ target_compile_options(graphics_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME graphics COMMAND graphics_test)
 add_test(NAME graphics_file COMMAND graphics_test
     ${CMAKE_CURRENT_SOURCE_DIR}/.local/card/Fonts/LXGWWenKai-Regular.ttf)
+file(STRINGS firmware/version.txt release_version LIMIT_COUNT 1)
+file(GLOB release_notes CONFIGURE_DEPENDS docs/releases/${release_version}.md docs/releases/*/${release_version}.md)
+if(release_notes)
+    add_test(NAME release_notes_glyphs COMMAND graphics_test --release-notes ${release_notes})
+endif()
 
 set(document_fixtures ${CMAKE_CURRENT_BINARY_DIR}/document-fixtures)
 add_custom_target(document_fixtures_target

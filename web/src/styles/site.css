@@ -361,17 +361,17 @@ code {
 
 .pico-device {
   position: relative;
-  aspect-ratio: 774 / 1374;
+  aspect-ratio: 774 / 1356;
   filter:
     drop-shadow(0 18px 28px rgba(29, 29, 27, 0.14))
     drop-shadow(0 2px 6px rgba(29, 29, 27, 0.08));
 }
 .pico-screen {
   position: absolute;
-  left: 5.6848%;
-  top: 3.4207%;
+  left: 5.2972%;
+  top: 3.0236%;
   width: 88.3721%;
-  height: 88.5007%;
+  height: 89.6755%;
   z-index: 1;
   background: #fff;
   overflow: hidden;

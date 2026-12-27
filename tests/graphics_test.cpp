@@ -17,6 +17,15 @@ using namespace pico_page::graphics;
 int main(int argc, char** argv) {
     Font font;
     assert(font.open_fallback());
+    if (argc > 2 && std::string(argv[1]) == "--release-notes") {
+        for (int i = 2; i < argc; ++i) {
+            std::ifstream input(argv[i], std::ios::binary);
+            const std::string notes{std::istreambuf_iterator<char>(input), {}};
+            assert(!notes.empty());
+            for (const auto scalar : decode_utf8(notes)) assert(scalar == U'\n' || font.contains(scalar));
+        }
+        return 0;
+    }
     const auto fallback_text = decode_utf8("未检测到存储卡，请插入后重新启动。初始化失败，重试。正在准备书籍章节图片…取消。内容任务无法启动。内存不足。");
     for (const auto c : fallback_text) assert(font.contains(c));
     for (const auto c : decode_utf8("我们在黄昏时读完了这本书，“窗外”下起雨来——他说：好！①")) assert(font.contains(c));
