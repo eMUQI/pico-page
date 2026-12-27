@@ -397,7 +397,8 @@ extern "C" void* __wrap_malloc(std::size_t size) {
     auto requested_failure = fail_next_malloc_bytes.load();
     if (requested_failure != 0 && requested_failure == size &&
         fail_next_malloc_bytes.compare_exchange_strong(requested_failure, 0)) return nullptr;
-    if (size == 342U * 88U && fail_wait_footer_malloc.load()) {
+    constexpr std::size_t row_bytes = 342, shortest_notice = 88 * row_bytes, tallest_notice = 256 * row_bytes;
+    if (size % row_bytes == 0 && size >= shortest_notice && size <= tallest_notice && fail_wait_footer_malloc.load()) {
         ++failed_wait_footer_mallocs;
         return nullptr;
     }
