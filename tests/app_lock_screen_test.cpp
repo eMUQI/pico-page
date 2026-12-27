@@ -728,6 +728,22 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         }
     }
     {
+        const auto empty = root / "WakeEmptyLibrary";
+        write(empty / "LockScreens/broken.png", "broken PNG");
+        write(empty / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[power]\nsleep_screen='custom'\nsleep_image='broken.png'\n");
+        ReaderApp app(empty.string(), "wake-empty", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        assert(sleep_frame(app)); driver.present();
+        app.wake(); driver.present(); app.poll_background(); driver.present();
+        assert(app.view() == View::Library && app.status().find("简洁屏保") != std::string::npos);
+        const auto help = *app.control_bounds_for_test(Control::Help);
+        assert(help.y + help.height < 1144);
+        driver.tap(342, 1180);
+        assert(app.view() == View::Library && !app.pending_frame());
+        driver.tap(Control::Help); driver.present();
+        assert(app.view() == View::Help);
+    }
+    {
         use_unified_footer_layout(root);
         ReaderApp app(root.string(), "locks", true, true); Driver driver{app};
         assert(app.initialize()); driver.present();

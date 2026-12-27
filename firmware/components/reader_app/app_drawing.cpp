@@ -374,6 +374,9 @@ int ReaderApp::Impl::footer_bar(const std::string& message, std::size_t index, s
     const int zone = uncut_top(footer_zone), text_top = bottom_bar_text_top(zone);
     canvas.fill_rect(0, zone, 684, 1216 - zone, 15);
     rule(zone, 1, 0, 684);
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const Hit& hit) {
+        return hit.y > zone && hit.y < footer_hit_top;
+    }), hits.end());
     int right = page_right;
     if (total > 1) {
         const auto position = std::to_string(index + 1) + " / " + std::to_string(total);
