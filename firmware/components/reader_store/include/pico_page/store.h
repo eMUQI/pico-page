@@ -126,10 +126,9 @@ struct ReaderSettings {
     bool original_epub = true;
     bool txt_reflow = false;
     std::string refresh_preset = "balanced";
-    static constexpr int default_full_refresh_pages = 70;
     static constexpr int max_full_refresh_pages = 100;
-    int balanced_full_refresh_pages = default_full_refresh_pages;
-    int fast_full_refresh_pages = default_full_refresh_pages;
+    int balanced_full_refresh_pages = 55;
+    int fast_full_refresh_pages = 70;
     static constexpr const char* default_library_root = "Books";
     std::vector<std::string> library_roots = {default_library_root};
     std::string library_view = "list";

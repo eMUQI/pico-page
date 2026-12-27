@@ -819,6 +819,78 @@ static void library_first_frame_test(const fs::path& card) {
     assert(app.view() == View::Library && app.control_bounds_for_test(Control::Tools) && lists_books());
 }
 
+static void bottom_bar_alignment_test(const fs::path& card) {
+    write(card / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n");
+    ReaderApp app(card.string(), "bottom-bars"); Driver driver{app};
+    app.set_battery(75);
+    assert(app.initialize()); driver.present();
+    app.show_error("测试错误。请返回"); driver.present();
+    driver.close(); driver.present();
+    shot("notice-first-use", app);
+    const auto help = *app.control_bounds_for_test(Control::Help);
+    assert(app.view() == View::Library && !app.status().empty() && help.y + help.height < 1144);
+
+    for (int i = 10; i < 32; ++i) write(card / ("Books/" + std::to_string(i) + ".txt"), "First page.\n");
+    ReaderApp library(card.string(), "bottom-bars"); Driver books{library};
+    library.set_battery(75);
+    assert(library.initialize()); books.present();
+    shot("library-footer-first", library);
+    books.key(Input::K3); books.present();
+    shot("library-footer-middle", library);
+    const auto ink_at = [&](int x) {
+        for (int y = 1150; y < 1212; ++y) if (library.canvas().pixel(x, y) < 8) return true;
+        return false;
+    };
+    const auto centered_in_bar = [&](int left, int right, int bar_top) {
+        constexpr int bezel_top = 1212;
+        const auto inked = [&](int y) {
+            for (int x = left; x < right; ++x) if (library.canvas().pixel(x, y) < 8) return true;
+            return false;
+        };
+        int first = bar_top + 2, last = bezel_top - 1;
+        while (first < bezel_top && !inked(first)) ++first;
+        while (last > first && !inked(last)) --last;
+        const int above = first - bar_top - 2, below = bezel_top - 1 - last;
+        return first < last && above <= below && below - above <= 4;
+    };
+    assert(centered_in_bar(36, 130, 1144) && centered_in_bar(590, 650, 1144));
+    int previous = 200, next = 483;
+    while (!ink_at(previous)) ++previous;
+    while (!ink_at(next)) --next;
+    assert(previous < 342 && next > 342 && std::abs((342 - previous) - (next - 341)) <= 1);
+    const auto back = *library.control_bounds_for_test(Control::Prev), forward = *library.control_bounds_for_test(Control::Next);
+    assert(back.x + back.width == forward.x && forward.x == 342);
+
+    opened(library, "Books/10.txt"); books.present();
+    books.tap(342, 500); books.present();
+    assert(library.view() == View::Tools);
+    int left = 0, right = 683;
+    const auto label_at = [&](int x) {
+        for (int y = 1156; y < 1200; ++y) if (library.canvas().pixel(x, y) < 8) return true;
+        return false;
+    };
+    while (!label_at(left)) ++left;
+    while (!label_at(right)) --right;
+    assert(left >= 36 && left <= 40 && right <= 648 && right >= 643);
+    assert(centered_in_bar(0, 684, 1080));
+
+    std::string paragraphs;
+    for (int i = 0; i < 200; ++i) paragraphs += "这一段正文填满整屏，用来检查休眠提示不会切断最后一行。\n";
+    write(card / "Books/full.txt", paragraphs);
+    write(card / "PicoPage/settings.toml", "schema_version=1\n[reader]\nfullscreen_reading=true\n[onboarding]\ndone=true\n");
+    ReaderApp reading(card.string(), "bottom-bars"); Driver reader{reading};
+    assert(reading.initialize()); reader.present(); opened(reading, "Books/full.txt"); reader.present();
+    const auto page = reading.canvas().pixels();
+    assert(reading.begin_sleep() && reading.pending_frame() && reading.pending_frame()->region);
+    const int notice_top = reading.pending_frame()->region->y;
+    shot("sleep-notice-fullscreen", reading);
+    assert(notice_top < 1128 && notice_top > 1060);
+    for (int y = notice_top - 2; y < notice_top; ++y)
+        for (int x = 0; x < 684; ++x) assert(reading.canvas().pixel(x, y) == 15);
+    reader.present(); reading.cancel_sleep(); reader.present();
+    assert(reading.view() == View::Reading && reading.canvas().pixels() == page);
+}
+
 static void library_recent_ranking_test(const fs::path& card) {
     ReaderSettings options;
     options.library_roots = {"Shelf/A", "Shelf/A/Nested", "Shelf/A-other", "Shelf/B"};
@@ -1417,7 +1489,7 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
     driver.present(); unchanged();
     app.set_battery(75, true);
     assert(!app.pending_frame());
-    const auto charging_margin = footer_pixels(app, 540, 599);
+    const auto charging_margin = footer_pixels(app, 540, 598);
     assert(std::all_of(charging_margin.begin(), charging_margin.end(), [](auto pixel) { return pixel == 15; }));
     for (int percent : {0, 100}) {
         app.set_battery(percent, true);
@@ -1467,17 +1539,20 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
 
     if (fixture == "valid.epub") {
         std::vector<std::uint8_t> empty_battery;
-        for (const auto& [percent, fill_px] : {std::pair{0, 0}, {20, 7}, {50, 18}, {81, 29}, {100, 36}}) {
+        for (const auto& [percent, cells] : {std::pair{0, 0}, {1, 1}, {20, 1}, {21, 2}, {40, 2},
+                                          {41, 3}, {60, 3}, {61, 4}, {80, 4}, {81, 5}, {100, 5}}) {
             app.set_battery(percent);
             assert(!app.pending_frame());
             toggle(600); toggle(600); toggle(600);
             for (int y = 1128; y < 1216; ++y) {
                 for (int x = 540; x < 684; ++x) {
-                    const bool edge = x >= 600 && x < 644 && y >= 1157 && y < 1179 &&
-                        (x < 602 || x >= 642 || y < 1159 || y >= 1177);
+                    const bool edge = x >= 598 && x < 644 && y >= 1157 && y < 1179 &&
+                        (x < 600 || x >= 642 || y < 1159 || y >= 1177);
                     const bool terminal = x >= 644 && x < 648 && y >= 1164 && y < 1172;
-                    const bool filled = x >= 604 && x < 604 + fill_px && y >= 1161 && y < 1175;
-                    assert(app.canvas().pixel(x, y) == (edge || terminal || filled ? 4 : 15));
+                    int expected = edge || terminal ? 4 : 15;
+                    for (int cell = 0; cell < 5; ++cell)
+                        if (x >= 602 + cell * 8 && x < 608 + cell * 8 && y >= 1161 && y < 1175) expected = cell < cells ? 4 : 12;
+                    assert(app.canvas().pixel(x, y) == expected);
                 }
             }
             shot(("footer-battery-" + std::to_string(percent)).c_str(), app);
@@ -1503,11 +1578,11 @@ static void footer_test(const fs::path& root, const fs::path& fixtures, bool asy
             assert(app.view() == View::Tools);
             int ink = 0;
             for (int y = 59; y < 81; ++y)
-                for (int x = 400; x < 560; ++x) ink += app.canvas().pixel(x, y) != 15;
+                for (int x = 400; x < 560; ++x) ink += app.canvas().pixel(x, y) == 4;
             driver.close(); driver.present(); unchanged();
             return ink;
         };
-        assert(tools_battery_ink(100) - tools_battery_ink(0) == 36 * 14);
+        assert(tools_battery_ink(100) - tools_battery_ink(0) == 5 * 6 * 14);
         app.set_battery(75);
     }
 
@@ -2279,6 +2354,7 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
 #endif
     library_recent_ranking_test(card / "LibraryRecentRanking");
     library_first_frame_test(card / "LibraryFirstFrame");
+    bottom_bar_alignment_test(card / "BottomBars");
     for (bool async : {false, true}) library_root_state_test(card / (async ? "RootStateAsync" : "RootStateSync"), async);
     for (bool async : {false, true}) {
         library_saved_heading_test(card / (async ? "TxtDetailsAsync" : "TxtDetailsSync"), fixtures, async,

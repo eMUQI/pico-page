@@ -123,7 +123,7 @@ void totals_and_replay() {
     legacy.replace(0, 6, "PPPOS2");
     const auto signature_start = legacy.find('\n', legacy.find('\n', legacy.find('\n', 7) + 1) + 1) + 1;
     legacy.erase(signature_start, legacy.find('\n', signature_start) - signature_start + 1);
-    assert(card.store.recalled_position(source.path, i18n::Language::TraditionalChinese).first.empty());
+    assert(card.store.recalled_position(source.path, i18n::Language::TraditionalChinese) == std::make_pair(std::string(), std::string("46%")));
     assert(card.store.save_cache(cache, legacy) == ok);
     assert(card.store.recalled_position(source.path, i18n::Language::TraditionalChinese).first.empty());
     assert(card.store.recalled_position(source.path, i18n::Language::English).second == "46%");

@@ -1,4 +1,6 @@
 {
+  "大约需要": "Mất khoảng",
+  "6 秒": "6 giây",
   "TXT 仅保存本机阅读位置，不支持 KOReader 同步。": "TXT chỉ lưu vị trí đọc trên máy, không hỗ trợ đồng bộ KOReader.",
   "{tz} · 上次 {time}": "{tz} · Lần cuối {time}",
   "关机或重启": "Tắt máy hoặc khởi động lại",
@@ -514,7 +516,6 @@
   "打开与继续": "Mở và đọc tiếp",
   "打开书籍": "Mở sách",
   "打开书籍后检查": "Mở sách để kiểm tra",
-  "打开后恢复已保存的位置": "Mở sách sẽ khôi phục vị trí đã lưu",
   "打开工具": "Mở công cụ",
   "打开工具栏": "Mở thanh công cụ",
   "扫码打开项目主页": "Quét mã để mở trang dự án",
@@ -1467,6 +1468,7 @@
   "扫码连接设备热点": "Quét mã để vào điểm phát của máy",
   "连接后扫码打开传书页": "Quét mã để mở trang truyền sách",
   "可上传": "Có thể tải lên",
+  "电脑显示磁盘通常需要 10 至 15 秒，卡越大等得越久。": "Ổ đĩa thường xuất hiện sau 10 đến 15 giây. Thẻ càng lớn thì càng lâu.",
   "用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。": "Kết nối với máy tính bằng cáp dữ liệu. Thẻ TF sẽ hiện như ổ đĩa di động. Thiết bị tạm dừng đọc và đồng bộ trong khi truyền.",
   "完成后先在电脑上安全弹出，再退出并重启。": "Khi xong, hãy ngắt kết nối ổ đĩa an toàn trên máy tính, rồi thoát và khởi động lại.",
   "退出传输": "Thoát truyền tệp",

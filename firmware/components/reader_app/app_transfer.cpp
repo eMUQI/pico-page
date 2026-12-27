@@ -138,11 +138,16 @@ void ReaderApp::Impl::draw_usb() {
     hits.clear();
     canvas.clear();
     header(tr("USB 文件传输"), 0);
-    int y = headline(usb_active ? tr("传输已开启") : tr("传输未开启"), 140) + 24;
-    if (usb_active) y += paragraph(tr("用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。"), y) + 16;
-    y += paragraph(tr("完成后先在电脑上安全弹出，再退出并重启。"), y) + 24;
-    if (!message.empty()) y += paragraph(message, y, 24) + 12;
+    const bool preparing = !usb_active && message == tr("正在准备 USB 文件传输。");
+    int y = headline(preparing ? message.c_str() : usb_active ? tr("传输已开启") : tr("传输未开启"), 140) + 24;
+    if (usb_active) {
+        y += paragraph(tr("用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。"), y) + 16;
+        y += paragraph(tr("电脑显示磁盘通常需要 10 至 15 秒，卡越大等得越久。"), y) + 16;
+        y += paragraph(tr("完成后先在电脑上安全弹出，再退出并重启。"), y) + 24;
+    }
+    if (!message.empty() && !preparing) y += paragraph(message, y, usb_active ? 24 : 28) + 12;
     if (statistics_lost_on_handoff) paragraph(tr("部分阅读时长未保存"), y, 24);
+    if (!usb_active && !preparing) { action({UsbExitConfirm, tr("退出并重启")}); return; }
     if (!usb_confirm) { action({UsbExit, tr("退出传输")}); return; }
     sheet(tr("退出 USB 传输？"), {tr("请先在电脑上安全弹出设备。确认后设备会重启，并回到书库。")});
     actions({UsbCancel, tr("取消")}, {UsbExitConfirm, tr("退出并重启")});

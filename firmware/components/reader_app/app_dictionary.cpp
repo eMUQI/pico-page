@@ -518,7 +518,7 @@ void ReaderApp::Impl::navigate_dictionary(int direction) {
 
 void ReaderApp::Impl::leave_dictionary_settings() {
     abandon_content();
-    if (!dictionary_settings_from_lookup) { draw_settings(); overlay(); return; }
+    if (!dictionary_settings_from_lookup) { draw_reading_settings(); overlay(); return; }
     dictionary_settings_from_lookup = false;
     view = View::Dictionary;
     if (dictionary_settings_changed) {

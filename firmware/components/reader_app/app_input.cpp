@@ -42,7 +42,12 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
         }
     }
     const auto title = detail.substr(0, split);
-    const auto explanation = split == std::string::npos ? std::string() : detail.substr(split + mark);
+    auto explanation = split == std::string::npos ? std::string() : detail.substr(split + mark);
+    const auto ends_with = [&](std::string_view mark) {
+        return explanation.size() >= mark.size() && explanation.compare(explanation.size() - mark.size(), mark.size(), mark) == 0;
+    };
+    if (!explanation.empty() && !ends_with("。") && !ends_with("？") && !ends_with(".") && !ends_with("?"))
+        explanation += settings.language == i18n::Language::English || settings.language == i18n::Language::Vietnamese ? "." : "。";
     std::uint32_t visible_offset;
     const bool available = session.visible_record() && chapter.offset_for(session.visible_record()->anchor, visible_offset);
     const bool retained = error_origin == Origin::Reading && (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
@@ -57,7 +62,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
     std::vector<std::string> body_text;
     if (!explanation.empty()) body_text.push_back(explanation);
     if (retained) {
-        sheet(title, body_text, tr("保留最后确认的位置。"));
+        sheet(title, body_text, unsaved || body_text.empty() ? tr("保留最后确认的位置。") : "");
     } else {
         canvas.clear();
         header(retry.empty() ? tr("暂时无法继续") : tr("无法打开"), unsaved || resumes ? 0 : Back,
@@ -650,7 +655,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     }
     if (id == UsbExitConfirm) {
         usb_action = UsbTransferAction::Exit;
-        return;
+        draw_restarting({}); overlay(); return;
     }
     if (id >= HelpPageBase && id < HelpPageBase + static_cast<int>(kHelpPages.size())) {
         help_page = static_cast<std::size_t>(id - HelpPageBase);

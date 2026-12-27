@@ -1,7 +1,10 @@
 #include "usb_storage_stubs.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 
 UsbSerialJtagRegisters USB_SERIAL_JTAG{};
@@ -16,6 +19,8 @@ unsigned host_stops = 0, buffers_released = 0, card_probes = 0;
 unsigned fail_probe = 0, block_reads = 0, block_writes = 0;
 std::uint8_t sense_code = 0;
 esp_err_t block_result = ESP_OK;
+std::array<std::uint8_t, 16 * 512> medium{};
+std::size_t largest_allocation = SIZE_MAX;
 
 void check(bool condition, const char* name) {
     if (!condition) {
@@ -31,6 +36,7 @@ void prepare(unsigned original_phy = 1) {
     phy_writes = host_stops = buffers_released = card_probes = 0;
     fail_probe = block_reads = block_writes = sense_code = 0;
     block_result = ESP_OK;
+    largest_allocation = SIZE_MAX;
     USB_SERIAL_JTAG.conf0 = {bool(original_phy & 2), bool(original_phy & 1)};
     RTCCNTL.usb_conf = {bool(original_phy & 4), bool(original_phy & 8)};
 }
@@ -44,7 +50,7 @@ bool console_restored(unsigned original_phy = 1) {
 }
 
 const char* esp_err_to_name(esp_err_t) { return "injected USB error"; }
-void* heap_caps_malloc(std::size_t bytes, unsigned) { return std::malloc(bytes); }
+void* heap_caps_malloc(std::size_t bytes, unsigned) { return bytes > largest_allocation ? nullptr : std::malloc(bytes); }
 void heap_caps_free(void* allocation) {
     if (allocation) ++buffers_released;
     std::free(allocation);
@@ -53,8 +59,16 @@ esp_err_t sdmmc_host_init() { return ESP_OK; }
 esp_err_t sdmmc_host_init_slot(int, const sdmmc_slot_config_t*) { return ESP_OK; }
 esp_err_t sdmmc_card_init(const sdmmc_host_t*, sdmmc_card_t*) { return ESP_OK; }
 esp_err_t sdmmc_host_deinit() { ++host_stops; return ESP_OK; }
-esp_err_t sdmmc_read_sectors(sdmmc_card_t*, void*, std::uint64_t, std::size_t) { ++block_reads; return block_result; }
-esp_err_t sdmmc_write_sectors(sdmmc_card_t*, const void*, std::uint64_t, std::size_t) { ++block_writes; return block_result; }
+esp_err_t sdmmc_read_sectors(sdmmc_card_t*, void* buffer, std::uint64_t first, std::size_t count) {
+    ++block_reads;
+    if (block_result == ESP_OK) std::memcpy(buffer, medium.data() + first * 512, count * 512);
+    return block_result;
+}
+esp_err_t sdmmc_write_sectors(sdmmc_card_t*, const void* buffer, std::uint64_t first, std::size_t count) {
+    ++block_writes;
+    if (block_result == ESP_OK) std::memcpy(medium.data() + first * 512, buffer, count * 512);
+    return block_result;
+}
 esp_err_t read_pico_sd_detect(bool* present) {
     if (++card_probes == fail_probe) return ESP_ERR_TIMEOUT;
     *present = card_present;
@@ -154,9 +168,9 @@ int main() {
     check(tud_msc_read10_cb(0, 0, 0, data.data(), 512) == -1 && block_reads == 0,
           "unknown CD prevents new block reads");
     fail_probe = card_probes + 2;
-    check(tud_msc_write10_cb(0, 0, 0, data.data(), data.size()) == -1 && block_writes == 1 && sense_code == 0x04,
-          "transient CD failure between sectors stops the transfer");
-    check(tud_msc_write10_cb(0, 0, 0, data.data(), data.size()) == 1024 && block_writes == 3,
+    check(tud_msc_write10_cb(0, 0, 256, data.data(), data.size()) == -1 && block_writes == 1 && sense_code == 0x04,
+          "transient CD failure between card operations stops the transfer");
+    check(tud_msc_write10_cb(0, 0, 256, data.data(), data.size()) == 1024 && block_writes == 4,
           "host retry can complete the transfer");
     card_present = false;
     check(!tud_msc_test_unit_ready_cb(0) && sense_code == 0x3a, "confirmed removal reports no medium");
@@ -171,6 +185,30 @@ int main() {
           "block I/O failure is reported");
     check(!tud_msc_test_unit_ready_cb(0), "block I/O failure still invalidates the medium");
     check(stop_usb_storage(error), "failed storage can still stop");
+
+    for (const bool low_memory : {false, true}) {
+        prepare();
+        if (low_memory) largest_allocation = 512;
+        check(start_usb_storage(error), "storage starts with either buffer size");
+        for (std::size_t i = 0; i < medium.size(); ++i) medium[i] = static_cast<std::uint8_t>(i * 7 + i / 512);
+        auto expected = medium;
+        std::array<std::uint8_t, 4096> block{};
+        check(tud_msc_read10_cb(0, 3, 0, block.data(), block.size()) == 4096 &&
+              std::equal(block.begin(), block.end(), expected.begin() + 3 * 512), "aligned read returns the requested sectors");
+        check(block_reads == (low_memory ? 8 : 1) && card_probes == block_reads, "aligned read uses the whole buffer");
+        check(tud_msc_read10_cb(0, 2, 100, block.data(), 1500) == 1500 &&
+              std::equal(block.begin(), block.begin() + 1500, expected.begin() + 2 * 512 + 100), "unaligned read returns the exact range");
+        for (std::size_t i = 0; i < block.size(); ++i) block[i] = static_cast<std::uint8_t>(251 - i);
+        block_reads = block_writes = 0;
+        check(tud_msc_write10_cb(0, 8, 0, block.data(), block.size()) == 4096 && !block_reads &&
+              block_writes == (low_memory ? 8 : 1), "aligned write needs no preliminary read");
+        std::copy(block.begin(), block.end(), expected.begin() + 8 * 512);
+        check(tud_msc_write10_cb(0, 1, 200, block.data(), 1400) == 1400, "unaligned write completes");
+        std::copy_n(block.begin(), 1400, expected.begin() + 512 + 200);
+        check(medium == expected, "writes preserve every byte outside the request");
+        check(tud_msc_read10_cb(0, 9, 0, block.data(), block.size()) == -1 && sense_code == 0x21, "read past the card is refused");
+        check(stop_usb_storage(error), "storage stops after transfers");
+    }
 
     prepare(0);
     card_release_ok = false;

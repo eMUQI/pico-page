@@ -20,8 +20,10 @@ sdmmc_card_t card{};
 std::atomic<bool> accepting{false}, invalidated{false}, ejected{false};
 bool host_started = false;
 UsbDriverState usb_driver = UsbDriverState::Stopped;
-std::uint8_t* sector = nullptr;
+std::uint8_t* transfer_buffer = nullptr;
+std::uint32_t buffer_sectors = 0;
 constexpr std::uint32_t sector_bytes = 512;
+constexpr std::uint32_t callback_sectors = CFG_TUD_MSC_EP_BUFSIZE / sector_bytes;
 
 struct UsbConsolePhyState {
     bool pad_enabled, external_phy, software_selection, otg_selected;
@@ -65,15 +67,17 @@ int32_t transfer(uint8_t lun, uint32_t lba, uint32_t offset, void* buffer,
         const auto position = start + done;
         const auto block = static_cast<std::uint32_t>(position / sector_bytes);
         const auto within = static_cast<std::uint32_t>(position % sector_bytes);
-        const auto count = std::min(size - done, sector_bytes - within);
+        const auto whole_sectors = within ? 0 : std::min((size - done) / sector_bytes, buffer_sectors);
+        const auto sectors = std::max(whole_sectors, std::uint32_t{1});
+        const auto count = whole_sectors ? whole_sectors * sector_bytes : std::min(size - done, sector_bytes - within);
         bool ok = true;
-        if (!write || within || count != sector_bytes)
-            ok = sdmmc_read_sectors(&card, sector, block, 1) == ESP_OK;
+        if (!write || !whole_sectors)
+            ok = sdmmc_read_sectors(&card, transfer_buffer, block, sectors) == ESP_OK;
         if (ok && write) {
-            std::memcpy(sector + within, bytes + done, count);
-            ok = sdmmc_write_sectors(&card, sector, block, 1) == ESP_OK;
+            std::memcpy(transfer_buffer + within, bytes + done, count);
+            ok = sdmmc_write_sectors(&card, transfer_buffer, block, sectors) == ESP_OK;
         } else if (ok) {
-            std::memcpy(bytes + done, sector + within, count);
+            std::memcpy(bytes + done, transfer_buffer + within, count);
         }
         if (!ok) {
             invalidated.store(true);
@@ -94,13 +98,18 @@ int32_t transfer(uint8_t lun, uint32_t lba, uint32_t offset, void* buffer,
 namespace pico_page::platform {
 bool start_usb_storage(std::string& error) {
     error.clear();
-    if (host_started || usb_driver != UsbDriverState::Stopped || sector) {
+    if (host_started || usb_driver != UsbDriverState::Stopped || transfer_buffer) {
         error = "USB storage already initialized";
         return false;
     }
     if (!release_card_for_usb(error)) return false;
-    sector = static_cast<std::uint8_t*>(heap_caps_malloc(sector_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-    if (!sector) { error = "USB storage allocation failed"; return false; }
+    for (const auto sectors : {callback_sectors, std::uint32_t{1}}) {
+        transfer_buffer = static_cast<std::uint8_t*>(
+            heap_caps_malloc(sectors * sector_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+        buffer_sectors = sectors;
+        if (transfer_buffer) break;
+    }
+    if (!transfer_buffer) { error = "USB storage allocation failed"; return false; }
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
     // Pins and 1-bit bus match the pinned Read Pico BSP.
@@ -151,7 +160,7 @@ bool stop_usb_storage(std::string& error) {
         if (result != ESP_OK) { error = esp_err_to_name(result); return false; }
         host_started = false;
     }
-    heap_caps_free(sector); sector = nullptr;
+    heap_caps_free(transfer_buffer); transfer_buffer = nullptr;
     return true;
 }
 }

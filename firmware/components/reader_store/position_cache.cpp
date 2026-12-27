@@ -73,7 +73,7 @@ std::pair<std::string, std::string> FileStore::read_cached_position(const std::s
     if (language_end == std::string::npos) return {};
     i18n::Language cached_language;
     if (!i18n::parse_language(std::string_view(bytes).substr(7, language_end - 7), cached_language) ||
-        (language && *language != cached_language) || bytes.compare(language_end + 1, header.size(), header) != 0)
+        bytes.compare(language_end + 1, header.size(), header) != 0)
         return {};
     auto start = language_end + 1 + header.size();
     std::optional<ReadingRecord> saved;
@@ -93,7 +93,8 @@ std::pair<std::string, std::string> FileStore::read_cached_position(const std::s
     }
     const auto split = bytes.find('\n', start);
     if (split == std::string::npos || bytes.size() - start > 512) return {};
-    return {bytes.substr(start, split - start), bytes.substr(split + 1)};
+    const bool chapter_readable = !language || *language == cached_language;
+    return {chapter_readable ? bytes.substr(start, split - start) : std::string(), bytes.substr(split + 1)};
 }
 
 int FileStore::cached_progress_percent(const std::string& book_path, const ReadingRecord& required) const {
