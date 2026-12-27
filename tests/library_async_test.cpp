@@ -1,4 +1,5 @@
 #include "../firmware/components/reader_app/content_job.h"
+#include "../firmware/components/reader_app/controls.h"
 #include "pico_page/app.h"
 #include "pico_page/store.h"
 
@@ -107,7 +108,7 @@ struct Library {
         const bool touch = key == Input::TouchCenter;
         app.input({{sequence, Phase::Begin, key}, touch, x, y});
         app.input({{sequence, Phase::End, key}, touch, x, y});
-        assert(app.pending_frame());
+        assert(app.pending_frame() || std::string_view(app.background_state()) == "library-scan");
         present();
     }
 };
@@ -159,7 +160,7 @@ void change_directory(const fs::path& root) {
     assert(library.app.canvas().pixels() == home);
     card.block(root / "Books/Pending");
     library.press(Input::TouchCenter, 300, 250);
-    library.poll_until([] { return card.waiting.load(); });
+    library.poll_until([&] { return card.waiting && library.app.control_bounds_for_test(app_detail::Control::Back); });
     library.press(Input::TouchCenter, 50, 50);
     card.release();
     library.settle();

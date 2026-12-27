@@ -17,7 +17,10 @@ static void put(const fs::path& path, const std::string& text) {
 struct Driver {
     ReaderApp& app;
     std::uint64_t sequence = 0;
-    void present() { assert(app.pending_frame()); app.complete_frame(true); assert(!app.pending_frame()); }
+    void present() {
+        while (!app.pending_frame() && std::string_view(app.background_state()) == "library-scan") app.poll_background();
+        assert(app.pending_frame()); app.complete_frame(true); assert(!app.pending_frame());
+    }
     void input(Input key, bool touch = false, int x = 0, int y = 0, bool queued = false) {
         ++sequence;
         app.input({{sequence, Phase::Begin, key}, touch, x, y, queued});

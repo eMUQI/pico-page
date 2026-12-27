@@ -129,8 +129,17 @@ void ReaderApp::Impl::scan_library(LibraryScanMode mode) {
         {}, reuse_entries ? &library_listing : nullptr), options);
 }
 
+void ReaderApp::Impl::present_library_outline_when_due() {
+    if (!library_outline_due || display.busy() || std::chrono::steady_clock::now() < *library_outline_due) return;
+    library_outline_due.reset();
+    if (!library_listing_pending()) return;
+    draw_library_outline();
+    present_overlay(std::exchange(library_full_clean_due, false));
+}
+
 bool ReaderApp::Impl::poll_library_scan(bool input_pending) {
     const bool library_visible = library_work_allowed();
+    if (!cover_job || !cover_job->done()) present_library_outline_when_due();
     if (cover_job && cover_job->request.library_scan) {
         if (!library_visible) cancel_covers();
         if (!cover_job->done()) return true;
@@ -456,6 +465,27 @@ void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded
     }
 }
 
+void ReaderApp::Impl::draw_library_commands(int top, bool scanning) {
+    const char* sort_label = library_sort == "recent" && (scanning || library_listing.recent) ? tr("最近阅读 ⇅") :
+        library_sort == "name_desc" ? tr("文件名 ↓") : tr("文件名 ↑");
+    std::vector<Tab> commands{{LibrarySort, sort_label}, {LibraryList, tr("列表"), !library_grid}, {LibraryGrid, tr("卡片"), library_grid}};
+    if (!scanning && (!folder.empty() || !library_home_root.empty())) commands.insert(commands.begin(), {OrganizeOpen, tr("整理")});
+    constexpr int command_gap = 24;
+    int caption_width = page_width;
+    for (const auto& command : commands) caption_width -= text_width(command.title, 24) + command_gap;
+    strip(top, 76, scanning ? std::string() : library_caption(caption_width), commands, command_gap);
+}
+
+void ReaderApp::Impl::draw_library_outline() {
+    hits.clear();
+    canvas.clear();
+    draw_library_header();
+    bool undecoded = false;
+    if (library_shows_resume()) draw_library_resume(false, undecoded);
+    draw_library_commands(library_content_top(), true);
+    footer_bar(tr("正在读取书库目录…"));
+}
+
 void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     if (!chapter_session_in_library || !card_available) release_chapter_session();
     if (async_content) {
@@ -471,21 +501,22 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     view = View::Library;
     if (!async_content && library_listing_dirty && library_work_allowed()) scan_library();
     hits.clear();
+    if (library_listing_pending()) return;
     canvas.clear();
     if (organizer.active) {
         draw_organizer(decode, undecoded);
         finish_library_drawing(undecoded);
         return;
     }
-    draw_library_header();
     if (library_listing_dirty && card_available && library_listing_refresh != LibraryListingRefresh::ReorderVisible) {
-        footer_bar(tr("正在读取书库目录…"));
+        draw_library_outline();
         return;
     }
+    draw_library_header();
     const auto notice_text = library_listing.status != LibraryScan::Complete ? library_scan_notice() : notice();
     const bool resume = library_shows_resume();
     if (resume) draw_library_resume(decode, undecoded);
-    const int content_top = !resume ? 116 : statistics_options.enabled ? 464 : 376;
+    const int content_top = library_content_top();
     if (!card_available || library_scan_failed()) {
         draw_library_problem(resume ? content_top + 24 : 140);
     } else if (library_listing.entries.empty() && !library_listing.omitted_entry) {
@@ -497,14 +528,7 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
             action({Import, tr("传书")});
         }
     } else {
-        const char* sort_label = library_sort == "recent" && library_listing.recent ? tr("最近阅读 ⇅") :
-            library_sort == "name_desc" ? tr("文件名 ↓") : tr("文件名 ↑");
-        std::vector<Tab> commands{{LibrarySort, sort_label}, {LibraryList, tr("列表"), !library_grid}, {LibraryGrid, tr("卡片"), library_grid}};
-        if (!folder.empty() || !library_home_root.empty()) commands.insert(commands.begin(), {OrganizeOpen, tr("整理")});
-        constexpr int command_gap = 24;
-        int caption_width = page_width;
-        for (const auto& command : commands) caption_width -= text_width(command.title, 24) + command_gap;
-        strip(content_top, 76, library_caption(caption_width), commands, command_gap);
+        draw_library_commands(content_top, false);
         draw_library_entries(content_top + 100, decode, undecoded);
         footer_bar(notice_text, library_page, library_pages(), true);
     }
