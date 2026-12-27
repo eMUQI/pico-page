@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
@@ -108,8 +109,13 @@ struct Card {
     ~Card() { fs::remove_all(root); }
 };
 void present(ReaderApp& app) {
-    assert(app.pending_frame());
     const auto deadline = Clock::now() + std::chrono::seconds(30);
+    while (!app.pending_frame() && std::string_view(app.background_state()) == "library-scan") {
+        app.poll_background();
+        assert(Clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    assert(app.pending_frame());
     while (app.pending_frame()) {
         while (!app.prepare_frame()) {
             assert(Clock::now() < deadline);
