@@ -384,6 +384,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         Layer layer = Layer::Letters;
         bool field_dirty = false, keys_dirty = false;
         bool enter_key_drawn_enabled = true;
+        enum class NameIssue { None, InputRejected, InUse, WriteFailed };
+        NameIssue name_issue = NameIssue::None;
+        bool is_library_name() const { return field == Field::FolderName || field == Field::FileName; }
     } entry;
     struct AccountDraft {
         std::string endpoint, username, password;
@@ -708,7 +711,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         std::vector<std::string> selected, names;
         std::shared_ptr<LibraryEditWork> work;
         std::size_t folder_page = 0;
-        std::string extension, original_name, name_error, relocated_detail;
+        std::string extension, original_name, relocated_detail;
     } organizer;
     bool organizer_selected(const std::string& path) const;
     std::string folder_label(const std::string& path) const;
@@ -2602,7 +2605,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
     }
     bool entry_ready() const {
-        if (entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName)
+        if (entry.is_library_name())
             return entry.value != organizer.original_name && valid_library_name(entry.value + organizer.extension);
         if (entry.field == TextEntry::Field::WifiPassword)
             return entry.value.empty() ? !join_secured
@@ -3306,6 +3309,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         case View::Tools:
             return Context::Tools;
         case View::Contents:
+        case View::OrganizeMove:
         case View::Help:
         case View::TimezoneSettings:
         case View::Update:

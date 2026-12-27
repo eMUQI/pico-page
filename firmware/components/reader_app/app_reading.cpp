@@ -52,7 +52,6 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
     sync_return = confirmed_sync_return = false;
     book_path = path;
     author_fonts.clear(); author_fonts_released = false; author_fonts_stable = true;
-    last_book = path;
     last_recorded.clear();
     recent_save_failed = false;
     const auto configuration = loaded ? loaded->configuration : store.load_settings(path);
@@ -111,9 +110,12 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
         std::size_t first = 0;
         while (first + 1 < document.spine().size() && !document.spine()[first].linear)
             ++first;
-        if (!load_chapter(first, 0, ChapterNavigation::Open))
+        if (!load_chapter(first, 0, ChapterNavigation::Open)) {
+            close_current_book();
             return false;
+        }
     }
+    last_book = path;
     return show_page(offset);
 }
 

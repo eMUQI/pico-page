@@ -342,13 +342,9 @@ void ReaderApp::Impl::draw_library_resume(bool decode, bool& undecoded) {
     auto& font = library_text_font();
     const auto path = has_book() ? book_path : last_book;
     std::string title, author, chapter_name, percent;
-    if (has_book()) {
-        title = document.metadata().title;
-        author = document.metadata().author;
-        if (page.end > page.start) {
-            chapter_name = chapter_label();
-            percent = book_percent();
-        }
+    if (has_book() && page.end > page.start) {
+        chapter_name = chapter_label();
+        percent = book_percent();
     } else {
         if (!library_resume_labels) {
             if (async_content) {
@@ -360,11 +356,16 @@ void ReaderApp::Impl::draw_library_resume(bool decode, bool& undecoded) {
             }
         }
         if (library_resume_labels) {
-            title = library_resume_labels->title;
-            author = library_resume_labels->author;
             chapter_name = library_resume_labels->position;
             percent = library_resume_labels->percent;
         }
+    }
+    if (has_book()) {
+        title = document.metadata().title;
+        author = document.metadata().author;
+    } else if (library_resume_labels) {
+        title = library_resume_labels->title;
+        author = library_resume_labels->author;
     }
     if (title.empty() || title == basename(path)) title = book_file_title(path);
     const auto cover = draw_cover(Entry{path, basename(path), false}, page_left, top, decode, detail_cover_width, detail_cover_height);
