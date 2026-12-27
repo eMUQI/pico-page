@@ -690,6 +690,8 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
     browse(Control::Next); d.refresh(); browse(Control::Prev); browse(Control::Next);
     d.tap(Control::FontEntryBase + 6);
     assert(app.view() == View::Loading && app.content_busy());
+    shot("typography-image-fonts", app);
+    assert(!app.control_bounds_for_test(Control::Dismiss) && app.control_bounds_for_test(Control::FontCancel));
     d.present(); d.complete_content();
     const auto selected = app.canvas().pixels();
     const auto selected_decodes = graphics::image_decode_count();
@@ -700,7 +702,13 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
     assert(std::equal(selected.begin(), selected.begin() + 400 * app.canvas().stride(), app.canvas().pixels().begin()));
     d.tap(Control::FontCancel); d.present(); d.complete_content();
     assert(app.view() == View::Typography);
-    d.tap(Control::FontSizeMore); d.present(); d.complete_content();
+    d.tap(Control::FontSizeMore);
+    assert(app.view() == View::Loading && app.content_busy());
+    shot("typography-image-panel", app);
+    const auto cancel = *app.control_bounds_for_test(Control::Dismiss);
+    const int cancel_bottom = cancel.y + cancel.height;
+    assert(cancel_bottom <= 400 && app.canvas().pixel(cancel.x + cancel.width / 2, cancel_bottom - 1) < 15);
+    d.present(); d.complete_content();
     d.tap(Control::FontWeightMore); d.present(); d.complete_content();
     const auto draft_pixels = app.canvas().pixels();
     auto assert_draft = [&] {

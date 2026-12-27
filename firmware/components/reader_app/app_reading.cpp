@@ -130,7 +130,7 @@ void ReaderApp::Impl::footer() {
     if (footer_device == reading_footer::Device::Clock) {
         label_right(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes), page_right, footer_text_top, 20, 120, muted);
     } else if (footer_device == reading_footer::Device::Battery) {
-        draw_battery_icon(page_right - 24, footer_text_top + 14, muted);
+        draw_battery_icon(page_right - battery_width, footer_text_top + 14, muted);
     }
 }
 
@@ -158,10 +158,11 @@ void ReaderApp::Impl::refresh_pagination_footer() {
     display.present(std::move(frame));
 }
 
-void ReaderApp::Impl::draw_battery_icon(int center_x, int center_y, std::uint8_t gray) {
+void ReaderApp::Impl::draw_battery_icon(int x, int center_y, std::uint8_t gray) {
     if (!battery_charging && !battery_percent) return;
-    constexpr int width = 44, height = 22, terminal_width = 4, inset = 4;
-    const int x = center_x - (width + terminal_width) / 2, y = center_y - height / 2;
+    constexpr int terminal_width = 4, width = battery_width - terminal_width, height = 22, inset = 4;
+    constexpr int cells = 5, cell_pitch = 8, cell_width = 6, cell_percent = 100 / cells;
+    const int y = center_y - height / 2;
     outline(x, y, width, height, 2, gray);
     canvas.fill_rect(x + width, center_y - 4, terminal_width, 8, gray);
     if (battery_charging) {
@@ -169,7 +170,11 @@ void ReaderApp::Impl::draw_battery_icon(int center_x, int center_y, std::uint8_t
         for (int row = 0; row < 13; ++row)
             for (int col = 0; col < 9; ++col)
                 if (bolt[row] & (1U << (8 - col))) canvas.pixel(x + (width - 9) / 2 + col, y + 4 + row, gray);
-    } else canvas.fill_rect(x + inset, y + inset, (width - 2 * inset) * *battery_percent / 100, height - 2 * inset, gray);
+    } else {
+        const int filled = (*battery_percent + cell_percent - 1) / cell_percent;
+        for (int cell = 0; cell < cells; ++cell)
+            canvas.fill_rect(x + inset + cell * cell_pitch, y + inset, cell_width, height - 2 * inset, cell < filled ? gray : hairline);
+    }
 }
 
 void ReaderApp::Impl::reclaim_caches() {

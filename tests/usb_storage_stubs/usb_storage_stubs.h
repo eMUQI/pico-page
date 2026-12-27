@@ -13,6 +13,7 @@ constexpr esp_err_t ESP_ERR_INVALID_STATE = 4;
 constexpr esp_err_t ESP_ERR_NOT_FINISHED = 5;
 const char* esp_err_to_name(esp_err_t result);
 
+constexpr unsigned CFG_TUD_MSC_EP_BUFSIZE = 4096;
 constexpr unsigned MALLOC_CAP_DMA = 1, MALLOC_CAP_INTERNAL = 2;
 void* heap_caps_malloc(std::size_t bytes, unsigned capabilities);
 void heap_caps_free(void* allocation);

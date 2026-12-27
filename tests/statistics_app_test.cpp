@@ -418,7 +418,7 @@ void usb_handoff_write_failure(const fs::path& root, const fs::path& fixtures, c
     const auto stride = device.app.canvas().stride();
     auto previous_line_end = healthy_pixels.begin() + 800 * stride;
     while (previous_line_end > healthy_pixels.begin() && *(previous_line_end - 1) == 0xff) --previous_line_end;
-    assert(previous_line_end > healthy_pixels.begin() + 310 * stride);
+    assert(previous_line_end > healthy_pixels.begin() + 230 * stride);
     assert(std::equal(healthy_pixels.begin(), previous_line_end, pixels.begin()));
     const auto after_error = pixels.begin() + (previous_line_end - healthy_pixels.begin());
     assert(std::any_of(after_error, pixels.begin() + 800 * stride, [](std::uint8_t value) { return value != 0xff; }));

@@ -190,9 +190,12 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
         text(tr("预览暂不可用"), 36, 96, 28);
     } else if (async_content && !image_prepared && preview.error.empty() && !preview.images.empty()) {
         begin_image(start, preview, true);
-        text(tr("正在准备图片…"), 36, 300, 26, 400, 3);
-        button(Dismiss, tr("取消"), 262, 368, 160, 64, false, 24);
-        loading_cancel = hits.back();
+        label_center(tr("正在准备图片…"), page_left, 140, page_width, 26, muted);
+        loading_cancel = {};
+        if (!font_picker_open) {
+            button(Dismiss, tr("取消"), 262, 206, 160, 64, false, 24);
+            loading_cancel = hits.back();
+        }
     } else {
         if (!preview.error.empty() || preview.end <= preview.start || !draw_page_content(preview, spec, false, &fonts_for(source)))
             text(tr("预览暂不可用"), 36, 96, 28);

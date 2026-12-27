@@ -700,7 +700,7 @@ void pico_page::runtime::run() {
     const bool worker_ready =
         requests && responses && portal_events && wifi_events && portal_emit_lock &&
         xTaskCreate(network_worker, "pico_network", 16384, nullptr, 3, nullptr) == pdPASS;
-    bool usb_mode = false;
+    bool usb_mode = false, usb_exit_requested = false;
     bool network_busy = false, sleep_requested = false, physical_suppressed = false;
     pico_page::PowerRequest pending_power;
     bool power_prepared = false;
@@ -892,7 +892,9 @@ void pico_page::runtime::run() {
                 present(*app);
             }
         }
-        if (usb_action == pico_page::UsbTransferAction::Exit && usb_mode) {
+        usb_exit_requested |= usb_action == pico_page::UsbTransferAction::Exit && usb_mode;
+        if (usb_exit_requested && present(*app) != Presentation::Deferred) {
+            usb_exit_requested = false;
             if (pico_page::platform::stop_usb_storage(error)) {
                 shutdown_panel_for_exit();
                 esp_restart();

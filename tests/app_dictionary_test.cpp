@@ -339,6 +339,7 @@ static void dictionary_ui_test(const fs::path& root, const fs::path& fixtures, c
     write(root / "PicoPage/settings.toml", prior + "\n# external modification\n");
     driver.tap(Control::DictionaryToggleBase); driver.present();
     assert(read(root / "PicoPage/settings.toml") == prior + "\n# external modification\n");
+    driver.tap(Control::Back); driver.present(); assert(app.view() == View::Refresh);
     driver.tap(Control::Back); driver.present(); assert(app.view() == View::Settings);
     };
     manage();

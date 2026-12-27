@@ -1,4 +1,6 @@
 {
+  "大约需要": "Takes about",
+  "6 秒": "6 seconds",
   "TXT 仅保存本机阅读位置，不支持 KOReader 同步。": "TXT progress is local. KOReader sync is unavailable.",
   "{tz} · 上次 {time}": "{tz} · Last sync {time}",
   "关机或重启": "Shut down or restart",
@@ -514,7 +516,6 @@
   "打开与继续": "Open and continue",
   "打开书籍": "Open book",
   "打开书籍后检查": "Open a book to check",
-  "打开后恢复已保存的位置": "Opens at your saved position",
   "打开工具": "Open tools",
   "打开工具栏": "Open toolbar",
   "扫码打开项目主页": "Scan to open the website",
@@ -1467,6 +1468,7 @@
   "扫码连接设备热点": "Scan to join the device hotspot",
   "连接后扫码打开传书页": "Scan the code to open file transfer",
   "可上传": "You can upload",
+  "电脑显示磁盘通常需要 10 至 15 秒，卡越大等得越久。": "The drive usually takes 10 to 15 seconds to appear. Larger cards take longer.",
   "用数据线连接电脑后，TF 卡会显示为可移动磁盘。传输期间设备暂停阅读和同步。": "Connect a data cable to your computer. The microSD card appears as a removable drive. Reading and sync pause during transfer.",
   "完成后先在电脑上安全弹出，再退出并重启。": "When finished, safely eject the drive on the computer, then exit and restart.",
   "退出传输": "Exit transfer",

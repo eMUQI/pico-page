@@ -81,8 +81,7 @@ bool ReaderApp::Impl::request_power_menu() {
     }
     drain_save(); cancel_covers(); clear_prefetch(); stop_counting_job();
     if (!capture_power_return()) {
-        constexpr int power_settings_notice_top = 852;
-        show_wait_notice(tr("设备内存不足"), view == View::PowerSettings ? power_settings_notice_top : footer_top);
+        show_wait_notice(tr("设备内存不足"));
         sleep_wait_restore_pending = bool(sleep_wait_footer);
         return true;
     }
@@ -138,6 +137,11 @@ void ReaderApp::Impl::draw_power_state(const std::string& state, const std::vect
     if (!facts.empty()) rule(facts_bottom, 1);
 }
 
+void ReaderApp::Impl::draw_restarting(std::vector<std::pair<std::string, std::string>> facts) {
+    facts.emplace_back(tr("大约需要"), tr("6 秒"));
+    draw_power_state(tr("正在重启"), facts);
+}
+
 void ReaderApp::Impl::draw_power_off(bool manual) {
     std::vector<std::pair<std::string, std::string>> facts;
     if (power_reading) facts.emplace_back(tr("阅读位置"), power_progress_saved ? tr("已保存") : tr("没有完整保存"));
@@ -146,7 +150,7 @@ void ReaderApp::Impl::draw_power_off(bool manual) {
         facts.emplace_back(tr("连接 USB 时"), tr("拔下电源线"));
         draw_power_state(tr("请手动关机"), facts);
     } else if (power_selected == PowerAction::Restart) {
-        draw_power_state(tr("正在重启"), facts);
+        draw_restarting(std::move(facts));
     } else {
         facts.emplace_back(tr("开机"), tr("长按电源键"));
         draw_power_state(tr("已关机"), facts);
@@ -195,7 +199,7 @@ void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
 #endif
         request.lock_background = std::make_shared<graphics::Canvas>(canvas);
         if (sleep_wait_footer && view == sleep_wait_view)
-            std::memcpy(request.lock_background->data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+            std::memcpy(request.lock_background->data() + 342 * wait_notice_top, sleep_wait_footer.get(), wait_notice_bytes());
         if (view == View::Reading) {
             const int top = reading_status_top();
             request.lock_background->fill_rect(0, top, 684, 1216 - top, 15);

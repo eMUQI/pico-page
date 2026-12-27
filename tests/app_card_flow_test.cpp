@@ -856,6 +856,13 @@ void card_sync_and_mapping(const Context& ctx) {
         driver.drag(358, 1120, {320, 1120, 358, 1120});
         assert(app.take_usb_transfer_action() == UsbTransferAction::None && !app.pending_frame());
         driver.tap(Control::UsbExitConfirm);
+        assert(app.view() == View::PowerOff && app.pending_frame() && app.status().find("6 秒") != std::string::npos);
+        shot("usb-restarting", app); app.complete_frame(true);
+        assert(app.take_usb_transfer_action() == UsbTransferAction::Exit);
+        app.show_usb_transfer(false, "设备仍忙，请稍后退出。"); driver.present();
+        assert(app.view() == View::UsbTransfer && app.control_bounds_for_test(Control::UsbExitConfirm));
+        driver.tap(Control::UsbExitConfirm); app.complete_frame(false);
+        assert(app.view() == View::PowerOff && !app.pending_frame());
         assert(app.take_usb_transfer_action() == UsbTransferAction::Exit);
         assert(app.take_usb_transfer_action() == UsbTransferAction::None);
         assert(*app.saved_record() == saved);
@@ -944,7 +951,7 @@ void card_refresh_and_parts(const Context& ctx) {
         driver.tap(Control::IntervalLessTen); driver.present();
         assert(app.canvas().pixels() == interval_pixels);
         driver.tap(Control::IntervalMore); driver.present();
-        assert(FileStore(card.string()).load_settings("Books/book.epub").settings.balanced_full_refresh_pages == 81);
+        assert(FileStore(card.string()).load_settings("Books/book.epub").settings.balanced_full_refresh_pages == 66);
         assert(*app.saved_record() == saved);
         driver.close(); driver.present();
         driver.close(); driver.present();

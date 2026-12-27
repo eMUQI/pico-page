@@ -46,14 +46,14 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
         if (library_listing.create_full)
             return {tr("TF 卡已满"), trf("无法创建书库目录 {path}。", {{"path", name}}), {tr("在电脑上删除不需要的文件")}, UsbStart, tr("USB 连接电脑")};
         if (library_listing.create_denied)
-            return {tr("无法创建书库目录"), tr("TF 卡拒绝写入，可能处于只读状态。"), {trf("在电脑上检查这张卡，或手动创建 {path}", {{"path", name}})}, 0, ""};
+            return {tr("无法创建书库目录"), tr("TF 卡拒绝写入，可能处于只读状态。"), {trf("在电脑上检查这张卡，或手动创建 {path}", {{"path", name}})}, UsbStart, tr("USB 连接电脑")};
         return {tr("无法创建书库目录"), trf("创建 {path} 时出错。", {{"path", name}}), {tr("点下方「重试」"), tr("仍然失败时，在电脑上检查这张卡")}, LibraryRetry, tr("重试")};
     default:
         return {tr("无法读取书库目录"), trf("读取 {path} 时出错。", {{"path", path}}), {tr("点下方「重试」"), tr("仍然失败时，在电脑上检查这张卡")}, LibraryRetry, tr("重试")};
     }
 }
 
-void ReaderApp::Impl::draw_library_problem(int top) {
+void ReaderApp::Impl::draw_library_problem(int top, int action_y) {
     const auto problem = library_problem();
     int y = headline(problem.title, top) + 12;
     y = note(problem.summary, y) + 24;
@@ -66,7 +66,7 @@ void ReaderApp::Impl::draw_library_problem(int top) {
         y += row;
         if (i + 1 < problem.steps.size()) rule(y - 2);
     }
-    if (problem.action) action({problem.action, problem.action_label});
+    action({problem.action, problem.action_label}, action_y);
 }
 
 void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const ReaderSettings& options) {
@@ -283,7 +283,7 @@ ReaderApp::Impl::Cover ReaderApp::Impl::draw_cover(const Entry &entry, int x, in
     return Cover::Drawn;
 }
 
-void ReaderApp::Impl::draw_first_use() {
+void ReaderApp::Impl::draw_first_use(int action_y) {
     int y = headline(tr("书库里还没有书"), 140) + 12;
     y = note(tr("选一种方式放入 EPUB 或 TXT。"), y) + 34;
     y = rows(y, {{UsbStart, tr("USB 连接电脑"), tr("电脑直接管理 TF 卡，退出时重启")},
@@ -291,7 +291,7 @@ void ReaderApp::Impl::draw_first_use() {
                  {0, tr("直接放入 TF 卡"), direct_copy_hint()}}, 124);
     note(std::string(tr("内置字体只含 3,500 个常用字，生僻字会显示为方框。官网 ")) + kProjectHome +
          tr(" 可下载完整的文楷字体，放入 TF 卡 Fonts/，重启后在「排版」中选择。"), y + 40);
-    action({Help, tr("查看使用说明")});
+    action({Help, tr("查看使用说明")}, action_y);
 }
 
 void ReaderApp::Impl::draw_library_header() {
@@ -383,7 +383,7 @@ void ReaderApp::Impl::draw_library_resume(bool decode, bool& undecoded) {
         int value = 0;
         std::from_chars(percent.data(), percent.data() + percent.size(), value);
         progress_bar(text_left, 342, width, value);
-    } else note(tr("打开后恢复已保存的位置"), 298, text_left, width);
+    }
     draw_reading_totals();
     hits.push_back({0, 106, 684, statistics_options.enabled ? 264 : 270, Tools});
     if (statistics_options.enabled) hits.push_back({0, 370, 684, 92, StatisticsOpen});
@@ -419,11 +419,13 @@ void ReaderApp::Impl::draw_library_entries(int top, bool decode, bool& undecoded
         const auto title = entry_title(entry);
         const int slot = static_cast<int>(i - begin), id = EntryBase + static_cast<int>(i);
         if (cards) {
-            constexpr int column_step = 216, caption_offset = kCardCoverHeight + 5, card_folder_height = 154;
+            constexpr int column_step = 216, caption_offset = kCardCoverHeight + 5, folder_width = 90, folder_height = 70;
             const int x = page_left + slot % 3 * column_step, y = top + slot / 3 * library_card_pitch;
             hits.push_back({x - 18, y - 6, column_step, library_card_pitch - 8, id});
-            if (entry.directory) folder_icon(x, y + kCardCoverHeight - card_folder_height, kCardCoverWidth, card_folder_height);
-            else {
+            if (entry.directory) {
+                outline(x, y, kCardCoverWidth, kCardCoverHeight);
+                folder_icon(x + (kCardCoverWidth - folder_width) / 2, y + (kCardCoverHeight - folder_height) / 2, folder_width, folder_height);
+            } else {
                 const auto cover = draw_cover(entry, x, y, decode, kCardCoverWidth, kCardCoverHeight);
                 undecoded = undecoded || cover == Cover::Undecoded;
                 if (cover == Cover::None) title_cover(title, entry.author, x, y, kCardCoverWidth, kCardCoverHeight);
@@ -517,15 +519,16 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     const bool resume = library_shows_resume();
     if (resume) draw_library_resume(decode, undecoded);
     const int content_top = library_content_top();
+    const int action_y = *notice_text.c_str() ? paged_action_top : action_top;
     if (!card_available || library_scan_failed()) {
-        draw_library_problem(resume ? content_top + 24 : 140);
+        draw_library_problem(resume ? content_top + 24 : 140, action_y);
     } else if (library_listing.entries.empty() && !library_listing.omitted_entry) {
-        if (!resume && folder.empty()) draw_first_use();
+        if (!resume && folder.empty()) draw_first_use(action_y);
         else {
             const int y = headline(folder.empty() ? tr("书库里还没有书") : tr("这个文件夹是空的"), content_top + 24) + 12;
             note(folder.empty() ? trf("把 EPUB 或 TXT 放入{path}，或使用「传书」。", {{"path", library_location()}})
                                 : tr("用「传书」把 EPUB 或 TXT 复制到 TF 卡，或返回上一级。"), y);
-            action({Import, tr("传书")});
+            action({Import, tr("传书")}, action_y);
         }
     } else {
         draw_library_commands(content_top, false);

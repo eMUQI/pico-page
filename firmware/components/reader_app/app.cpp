@@ -1133,10 +1133,10 @@ void ReaderApp::poll_background(bool cancel) {
         ESP_LOGW("reader_app", "Sleep image notice: %s", impl_->custom_notice.c_str());
 #endif
         impl_->message = impl_->tr(kSleepFallbackNotice);
+        int top = impl_->reading_status_top();
         if (impl_->view == View::Reading) impl_->footer();
-        else if (impl_->view == View::Library) impl_->footer_bar(impl_->notice(), impl_->library_page, impl_->library_pages());
-        else impl_->footer_bar(impl_->notice());
-        const int top = impl_->view == View::Reading ? impl_->reading_status_top() : Impl::footer_zone;
+        else if (impl_->view == View::Library) top = impl_->footer_bar(impl_->notice(), impl_->library_page, impl_->library_pages());
+        else top = impl_->footer_bar(impl_->notice());
         impl_->display.present({{"ui", 0, 0, ++impl_->ui_sequence}, {}, FramePurpose::Overlay,
             RefreshIntent::Content, RefreshRegion{0, top, 684, 1216 - top}});
     }
