@@ -236,7 +236,7 @@ void run_app_covers_suite(const Context& ctx) {
         driver.tap(Control::LibraryGrid); driver.present();
         assert(!app.background_due());
         shot("library-folder-card", app);
-        for (const auto [x, y] : {std::pair{90, 0}, std::pair{0, 120}, std::pair{179, 120}, std::pair{90, 239}})
+        for (const auto& [x, y] : {std::pair{90, 0}, std::pair{0, 120}, std::pair{179, 120}, std::pair{90, 239}})
             assert(card_cover_pixel(app, 0, x, y) == 1);
     }
     {
