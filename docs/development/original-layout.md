@@ -1,6 +1,6 @@
 # EPUB 原书排版
 
-原书排版是 EPUB 的默认排版，仍为试验功能，按书内 CSS 排版正文。本文说明支持范围、资源边界和降级规则；CSS 模块的接口见私有头 `firmware/components/reader_document/css.h`。
+原书排版是 EPUB 的默认排版，按书内 CSS 排版正文。本文说明支持范围、资源边界和降级规则；CSS 模块的接口见私有头 `firmware/components/reader_document/css.h`。
 
 ## 阅读行为
 
