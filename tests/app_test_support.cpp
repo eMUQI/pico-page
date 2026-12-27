@@ -217,7 +217,8 @@ void Driver::input_during_refresh(Input key, bool touch, int x, int y) {
 void Driver::present_at(int line) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     unsigned spins = 0;
-    while (!app.pending_frame() && app.view() == View::Loading && app.content_busy()) {
+    while (!app.pending_frame() && ((app.view() == View::Loading && app.content_busy()) ||
+                                    std::string_view(app.background_state()) == "library-scan")) {
         app.poll_background();
         assert(std::chrono::steady_clock::now() < deadline);
         poll_pause(spins);
@@ -263,7 +264,7 @@ void Driver::present_at(int line) {
 void Driver::complete_content() {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     unsigned spins = 0;
-    while (app.content_busy()) {
+    while (app.content_busy() || std::string_view(app.background_state()) == "library-scan") {
         app.poll_background();
         if (app.pending_frame()) {
             present();
