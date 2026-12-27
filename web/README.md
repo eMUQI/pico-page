@@ -20,7 +20,7 @@ npm run preview --prefix web
 | `src/components/ChangelogPage.astro` | 更新日志 |
 | `src/firmware.js` | 构建时查找可安装的全量镜像，首页和安装页共用 |
 | `src/pages/` | 静态路由；`404.astro` 让未知地址返回 404，设备据此区分「尚未发布固件」与清单读取失败 |
-| `public/assets/screens/`、`public/assets/read-pico-frame.webp` | 界面图由桌面程序用生产绘制路径和原创合成数据导出，无损 WebP；机身外框取自 `docs/images/readme-device-gallery.webp`（根据 MindReset 产品图制作），仅作展示，不是设备实拍或验收证据 |
+| `public/assets/screens/`、`public/assets/read-pico-frame.webp` | 界面图由桌面程序用生产绘制路径和原创合成数据导出，无损 WebP；机身外框由[小纸 Pico 产品页](https://dot.mindreset.tech/product/read)的正面图制作，屏幕区域只保留纸色与内凹阴影，图片权利归 MindReset，仅作展示，不是设备实拍或验收证据 |
 | `public/downloads/` | 字体与锁屏下载，权利说明见下文 |
 
 ## 语言
