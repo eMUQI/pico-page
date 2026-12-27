@@ -38,10 +38,34 @@ static void empty_chapter_test(const fs::path& root, const fs::path& fixtures, b
     driver.tap(Control::TocBase + 2); driver.present(); driver.complete_content();
     assert(app.view() == View::Reading && app.saved_record()->anchor.resource == "EPUB/chapter2.xhtml");
 
+    driver.tap(342, 500); driver.present();
+    driver.tap(Control::Library); driver.present();
+    const auto resume_progress = [&] {
+        assert(app.view() == View::Library && app.control_bounds_for_test(Control::Tools));
+        std::vector<std::uint8_t> pixels;
+        for (int y = 298; y < 346; ++y)
+            for (int x = 216; x < 648; ++x) pixels.push_back(app.canvas().pixel(x, y));
+        return pixels;
+    };
+    const auto progress = resume_progress();
+    const auto resume_anchor = app.saved_record()->anchor;
+    assert(app.canvas().pixel(216, 342) == 1);
     fs::copy_file(fixtures / "all-empty.epub", root / "Books/empty.epub");
     app.open_book("Books/empty.epub");
     driver.present(); driver.complete_content();
     assert(app.view() == View::Error && !fs::exists(root / "Books/empty.epub.picopage/progress.json"));
+    driver.tap(Control::Back); driver.present();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    unsigned spins = 0;
+    while (std::string_view(app.background_state()) == "covers") {
+        app.poll_background();
+        if (app.pending_frame()) driver.present();
+        assert(std::chrono::steady_clock::now() < deadline);
+        poll_pause(spins);
+    }
+    assert(resume_progress() == progress);
+    driver.tap(Control::Tools); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.saved_record() && app.saved_record()->anchor == resume_anchor);
 }
 
 static void network_setup_test(const fs::path& root, const fs::path& fixtures, bool async) {

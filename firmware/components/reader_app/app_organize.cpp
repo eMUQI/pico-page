@@ -177,7 +177,7 @@ void ReaderApp::Impl::draw_organizer_result() {
 
 void ReaderApp::Impl::open_name_entry(bool folder_name) {
     organizer.entry_from_targets = view == View::OrganizeMove;
-    organizer.names.clear(); organizer.name_error.clear(); organizer.extension.clear();
+    organizer.names.clear(); organizer.extension.clear();
     const auto add = [&](const std::string& name) {
         const auto value = storable_name(name, kMaxLibraryNameBytes - organizer.extension.size());
         if (!value.empty() && std::find(organizer.names.begin(), organizer.names.end(), value) == organizer.names.end())
@@ -217,8 +217,20 @@ void ReaderApp::Impl::draw_name_entry() {
     header(folder_name ? tr("新建文件夹") : tr("重命名"), Back, back_label);
     draw_entry_field(128, organizer.extension);
     const auto count = organizer.selected.size();
-    std::string hint = organizer.name_error;
-    if (hint.empty() && !entry.value.empty() && !valid_library_name(entry.value + organizer.extension))
+    std::string hint;
+    if (entry.name_issue == TextEntry::NameIssue::InUse)
+        hint = trf("「{folder}」里已有同名文件或阅读记录，请换一个名称。", {{"folder", folder_label(organizer_folder())}});
+    else if (entry.name_issue == TextEntry::NameIssue::WriteFailed)
+        hint = tr("没有完成，请检查 TF 卡后重试。");
+    else if (entry.name_issue == TextEntry::NameIssue::InputRejected)
+        hint = folder_name && count
+            ? trf("超出长度上限，未输入。选中的 {count} 项会一起移进去。", {{"count", std::to_string(count)}})
+            : std::string(tr("超出长度上限，未输入。"));
+    else if (entry.value.size() > entry_limit())
+        hint = tr("名称过长，请删减。");
+    else if (!entry.value.empty() && entry.value.find_first_not_of(' ') == std::string::npos)
+        hint = tr("请输入名称。");
+    else if (!entry.value.empty() && !valid_library_name(entry.value + organizer.extension))
         hint = tr("名称不能以点或空格开头结尾，也不能包含 \" * / : < > ? \\ |");
     if (hint.empty() && folder_name)
         hint = count ? trf("建在「{folder}」里，选中的 {count} 项会一起移进去。", {{"folder", folder_label(organizer_folder())}, {"count", std::to_string(count)}})
@@ -322,9 +334,7 @@ void ReaderApp::Impl::finish_library_edit(const std::shared_ptr<LibraryEditWork>
     const bool rename = work->action == LibraryEditWork::Action::Rename;
     const auto name_status = rename ? work->items.front().status : work->destination_status;
     if ((rename || work->create_destination) && name_status != StoreStatus::Ok) {
-        organizer.name_error = name_status == StoreStatus::NameInUse
-            ? trf("「{folder}」里已有同名文件或阅读记录，请换一个名称。", {{"folder", folder_label(parent_folder(work->destination))}})
-            : std::string(tr("没有完成，请检查 TF 卡后重试。"));
+        entry.name_issue = name_status == StoreStatus::NameInUse ? TextEntry::NameIssue::InUse : TextEntry::NameIssue::WriteFailed;
         draw_entry(); overlay();
         return;
     }
@@ -358,7 +368,7 @@ void ReaderApp::Impl::leave_organizer() {
 }
 
 bool ReaderApp::Impl::organizer_back() {
-    if (view == View::TextEntry && (entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName)) {
+    if (view == View::TextEntry && entry.is_library_name()) {
         entry = {};
         if (organizer.entry_from_targets) draw_move_targets();
         else if (organizer.from_details) draw_details();
@@ -396,7 +406,7 @@ bool ReaderApp::Impl::organizer_control(int id) {
     }
     if (view == View::TextEntry && id >= OrganizeNameBase && static_cast<std::size_t>(id - OrganizeNameBase) < organizer.names.size()) {
         entry.value = organizer.names[static_cast<std::size_t>(id - OrganizeNameBase)];
-        organizer.name_error.clear();
+        entry.name_issue = TextEntry::NameIssue::None;
         entry.field_dirty = true; flush_entry();
         return true;
     }

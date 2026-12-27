@@ -209,7 +209,7 @@ std::vector<ReaderApp::Impl::Key> ReaderApp::Impl::keyboard() const {
 void ReaderApp::Impl::draw_entry() {
     view = View::TextEntry;
     hits.clear(); canvas.clear();
-    if (entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName) { draw_name_entry(); return; }
+    if (entry.is_library_name()) { draw_name_entry(); return; }
     const bool wifi = entry.field == TextEntry::Field::WifiPassword || entry.field == TextEntry::Field::WifiName;
     std::string title, prompt, hint;
     switch (entry.field) {
@@ -250,8 +250,7 @@ void ReaderApp::Impl::draw_entry() {
 
 void ReaderApp::Impl::draw_entry_field(int y, const std::string& suffix) {
     constexpr int height = 80, size = 32, dot_radius = 6, dot_pitch = 22;
-    const bool names_file = entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName;
-    auto& font = names_file ? library_text_font() : ui;
+    auto& font = entry.is_library_name() ? library_text_font() : ui;
     const FontSizeRestore restore(font, &font == &body);
     const int middle = y + height / 2 - 1, suffix_width = suffix.empty() ? 0 : text_width(font, suffix, size);
     const int limit = page_width - suffix_width - 12;
@@ -270,6 +269,11 @@ void ReaderApp::Impl::draw_entry_field(int y, const std::string& suffix) {
         x += advance(i);
     }
     canvas.fill_rect(x + 3, middle - 20, 3, 40, 1);
+    if (entry.is_library_name() && entry.value.empty()) {
+        const auto placeholder = tr("输入名称");
+        label(placeholder, x + 12, middle - 20, size, limit, muted);
+        x = page_right - suffix_width - 12;
+    }
     if (!suffix.empty()) label(font, suffix, x + 12, middle - 20, size, suffix_width, muted);
     rule(y + height - 2, 1);
 }
@@ -307,16 +311,24 @@ bool ReaderApp::Impl::key_input(const AppInput& input) {
     if (input.touch_bounds && (!inside(*found, input.touch_bounds->min_x, input.touch_bounds->min_y) ||
                                !inside(*found, input.touch_bounds->max_x, input.touch_bounds->max_y))) return true;
     const auto& key = *found;
-    organizer.name_error.clear();
     switch (key.kind) {
     case KeyKind::Character:
-        if (entry.value.size() + key.text.size() > entry_limit()) { entry.field_dirty = true; break; }
+        if (entry.value.size() + key.text.size() > entry_limit()) {
+            if (entry.is_library_name()) {
+                if (entry.name_issue == TextEntry::NameIssue::InputRejected || entry.value.size() > entry_limit()) return true;
+                entry.name_issue = TextEntry::NameIssue::InputRejected;
+            }
+            entry.field_dirty = true;
+            break;
+        }
+        entry.name_issue = TextEntry::NameIssue::None;
         entry.value += key.text;
         entry.field_dirty = true;
         if (entry.shift) { entry.shift = false; entry.keys_dirty = true; }
         break;
     case KeyKind::Backspace:
         if (entry.value.empty()) break;
+        entry.name_issue = TextEntry::NameIssue::None;
         while (entry.value.size() > 1 && (static_cast<unsigned char>(entry.value.back()) & 0xC0) == 0x80) entry.value.pop_back();
         entry.value.pop_back();
         entry.field_dirty = true;

@@ -337,7 +337,9 @@ void ReaderApp::Impl::wifi_control(int id) {
         account_notice = removed == StoreStatus::Ok || removed == StoreStatus::Missing ? tr("同步账户已移除。") : tr("同步账户未移除，请检查 TF 卡。");
         draw_sync_settings(); overlay(); return;
     }
-    case EntryClear: entry.value.clear(); entry.field_dirty = true; flush_entry(); return;
+    case EntryClear:
+        entry.name_issue = TextEntry::NameIssue::None;
+        entry.value.clear(); entry.field_dirty = true; flush_entry(); return;
     case EntryMask: entry.masked = !entry.masked; entry.field_dirty = true; flush_entry(); return;
     case EntryDefault: entry.value = provision::default_endpoint; entry.field_dirty = true; flush_entry(); return;
     default: return;

@@ -249,9 +249,7 @@ ReaderApp::Impl::Origin ReaderApp::Impl::origin_for(View source) const {
     case View::InputSettings: case View::SyncSettings: case View::LockScreens:
     case View::About: case View::Update: case View::LockScreenPreview:
         return Origin::Settings;
-    case View::TextEntry:
-        return entry.field == TextEntry::Field::FolderName || entry.field == TextEntry::Field::FileName
-            ? Origin::Library : Origin::Settings;
+    case View::TextEntry: return entry.is_library_name() ? Origin::Library : Origin::Settings;
     case View::DictionarySettings:
         return dictionary_settings_from_lookup ? body_origin : Origin::Settings;
     case View::Error: return error_origin;
