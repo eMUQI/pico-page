@@ -111,7 +111,10 @@ int main(int argc, char** argv) {
         d.input(Input::K3); d.present(); assert(upgraded.view() == View::Help);
         assert(store.settings_snapshot().global_source == before);
         d.tap(Control::HelpPageBase); d.present(); d.tap(Control::OnboardingReplay); d.present(); upgraded.show_error("测试错误"); d.present();
-        d.tap(Control::Back); d.present(); assert(upgraded.view() == View::Help);
+        d.tap(Control::Back); d.present(); assert(upgraded.view() == View::Help && !upgraded.status().empty());
+        const auto contents = upgraded.canvas().pixels();
+        d.input(Input::TouchCenter, true, 342, 1160);
+        assert(upgraded.view() == View::Help && !upgraded.pending_frame() && upgraded.canvas().pixels() == contents);
     }
     for (bool practice : {false, true}) {
         const auto root = base / (practice ? "skip-practice" : "skip-welcome"); fs::create_directories(root);

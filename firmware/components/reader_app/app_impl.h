@@ -45,9 +45,11 @@ const char* host_firmware_version();
 namespace app_detail {
 using graphics::decode_utf8;
 inline constexpr int footer_top = 1128, footer_text_top = 1154, toolbar_top = 1080;
+// The front bezel hides canvas rows 1212-1215 and shades the rows just above them.
+inline constexpr int bottom_bar_visual_end = 1208;
+constexpr int bottom_bar_text_top(int bar_top) { return (bar_top + bottom_bar_visual_end) / 2 - 15; }
 inline constexpr int fullscreen_margin_y_px = 24;
 inline constexpr int fullscreen_notice_top = 1216 - fullscreen_margin_y_px + 2;
-inline constexpr std::size_t kSleepWaitFooterBytes = 342U * (1216U - footer_top);
 inline constexpr char kProjectHome[] = "picopage.wulu.zone";
 inline constexpr int viewer_left = 24, viewer_top = 104, viewer_width = 636, viewer_height = 1088;
 inline constexpr int viewer_toolbar_height = 104, viewer_action_left = 456;
@@ -336,6 +338,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_power_menu();
     void close_power_menu();
     void draw_power_state(const std::string& state, const std::vector<std::pair<std::string, std::string>>& facts);
+    void draw_restarting(std::vector<std::pair<std::string, std::string>> facts);
     void draw_power_off(bool manual = false);
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
@@ -666,7 +669,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         const char* action_label = "";
     };
     LibraryProblem library_problem() const;
-    void draw_library_problem(int top);
+    void draw_library_problem(int top, int action_y);
     CardIssue card_issue = CardIssue::Removed;
     reading_footer::Position footer_position = reading_footer::Position::Pages;
     reading_footer::Device footer_device = reading_footer::Device::Battery;
@@ -944,7 +947,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         hits.clear();
         canvas.fill_rect(0, top, 684, 1216 - top, 15);
         if (top == footer_zone) rule(top, 1, 0, 684);
-        const int text_top = (top + 1216) / 2 - 16, cancel_width = text_width(tr("取消"), 24);
+        const int text_top = bottom_bar_text_top(top), cancel_width = text_width(tr("取消"), 24);
         label(status, page_left, text_top, 24, page_width - cancel_width - 48, muted);
         label(tr("取消"), page_right - cancel_width, text_top, 24, cancel_width);
         loading_cancel = {page_right - cancel_width - 36, top, 684 - page_right + cancel_width + 36, 1216 - top, Dismiss};
@@ -1313,6 +1316,7 @@ struct ReaderApp::Impl final : DisplayBackend {
                  int y = action_top);
     int sheet(const std::string& title, const std::vector<std::string>& body, const std::string& detail = {},
               int extra_height = 0, const std::string& book_names = {});
+    static constexpr int strip_gap = 12;
     void clear_below(int top);
     int header_action(int id, const std::string& title, int right = page_right);
     void draw_toolbar(int current);
@@ -1363,7 +1367,8 @@ struct ReaderApp::Impl final : DisplayBackend {
         return current_notice();
     }
     static constexpr int footer_zone = 1144, footer_hit_top = 1140;
-    void footer_bar(const std::string& message, std::size_t index = 0, std::size_t total = 1, bool device_status = false);
+    int footer_bar(const std::string& message, std::size_t index = 0, std::size_t total = 1, bool device_status = false);
+    int uncut_top(int top) const;
     void page_controls(const std::string& previous, const std::string& middle, const std::string& next,
                        bool device_status = false);
     int title_lines(const std::string &value, int x, int y, int width, int size, bool bold = false, int max_rows = 2,
@@ -1766,7 +1771,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         }
         return path.empty() || text_width(line(), 24) > page_width ? tr("拷到卡上已设置的书库目录，插回后重启设备") : line();
     }
-    void draw_first_use();
+    void draw_first_use(int action_y);
     void draw_library_header();
     void finish_library_drawing(bool undecoded);
     void draw_book_title(const std::string& title, const std::string& author, int left, int width, bool unknown_author);
@@ -1891,7 +1896,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     void footer();
     void draw_footer_position();
     void refresh_pagination_footer();
-    void draw_battery_icon(int center_x, int center_y, std::uint8_t gray = muted);
+    static constexpr int battery_width = 50;
+    void draw_battery_icon(int x, int center_y, std::uint8_t gray = muted);
     std::size_t readable_offset(std::size_t start) const {
         return pico_page::readable_offset(chapter, start, settings.original_epub);
     }
@@ -2060,7 +2066,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (detail_cover) usage.cover_pixels += detail_cover->pixels().capacity();
         if (custom_sleep_image) usage.cover_pixels += custom_sleep_image->pixels().capacity();
         if (sleep_cover_image) usage.cover_pixels += sleep_cover_image->pixels().capacity();
-        usage.cover_pixels += sleep_wait_footer ? kSleepWaitFooterBytes : 0;
+        usage.cover_pixels += sleep_wait_footer ? wait_notice_bytes() : 0;
         usage.ui_glyph_bytes = ui.cached_glyph_bytes(); usage.body_glyph_bytes = body.cached_glyph_bytes();
         usage.ui_glyphs = ui.cached_glyphs(); usage.body_glyphs = body.cached_glyphs();
         usage.ui_advances = ui.cached_advances(); usage.body_advances = body.cached_advances();
@@ -2361,7 +2367,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             load_fonts();
             if (!render_body(offset)) return false;
             for (const auto &line : page.lines)
-                if ((live && line.top < 104 && line.bottom > 104) || (line.top < top && line.bottom > top))
+                if ((live && line.top < 104 && line.bottom > 104) || (line.top < top && line.bottom > top - strip_gap))
                     canvas.fill_rect(0, line.top, 684, line.bottom - line.top + 1, 15);
             if (live) reading_header(true);
         } else {
@@ -2812,7 +2818,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::optional<std::chrono::steady_clock::time_point> custom_sleep_deadline;
     std::unique_ptr<std::uint8_t, decltype(&std::free)> sleep_wait_footer{nullptr, &std::free};
     bool sleep_wait_restore_pending = false;
-    std::uint16_t wait_notice_top = footer_top;
+    int wait_notice_top = footer_top;
+    std::size_t wait_notice_bytes() const { return static_cast<std::size_t>(342) * (1216 - wait_notice_top); }
     View sleep_wait_view = View::Library;
     static constexpr unsigned kCustomPrepareAttempts = 3;
     unsigned custom_prepare_attempts = 0;
@@ -2876,7 +2883,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void present_wait_notice() {
         display.present({{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay,
-            RefreshIntent::Content, RefreshRegion{0, wait_notice_top, 684, 1216 - footer_top}});
+            RefreshIntent::Content, RefreshRegion{0, wait_notice_top, 684, 1216 - wait_notice_top}});
     }
     void restore_sleep_wait() {
         if (view != sleep_wait_view) {
@@ -2894,28 +2901,28 @@ struct ReaderApp::Impl final : DisplayBackend {
             overlay();
             return;
         }
-        std::memcpy(canvas.data() + 342 * wait_notice_top, sleep_wait_footer.get(), kSleepWaitFooterBytes);
+        std::memcpy(canvas.data() + 342 * wait_notice_top, sleep_wait_footer.get(), wait_notice_bytes());
         sleep_wait_footer.reset();
         present_wait_notice();
     }
-    void show_wait_notice(const char* hint, std::uint16_t top = footer_top) {
-        if (display.busy() || sleep_wait_footer || top > footer_top) return;
+    void show_wait_notice(const char* hint) {
+        if (display.busy() || sleep_wait_footer) return;
+        wait_notice_top = uncut_top(footer_top);
 #ifdef ESP_PLATFORM
         constexpr auto caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
         const auto available = sleep_destination_captured ? heap_caps_get_largest_free_block(caps)
                                                           : heap_caps_get_free_size(caps);
-        if (available < kSleepWaitFooterBytes + 64U * 1024) return;
-        sleep_wait_footer.reset(static_cast<std::uint8_t*>(heap_caps_malloc(kSleepWaitFooterBytes, caps)));
+        if (available < wait_notice_bytes() + 64U * 1024) return;
+        sleep_wait_footer.reset(static_cast<std::uint8_t*>(heap_caps_malloc(wait_notice_bytes(), caps)));
 #else
-        sleep_wait_footer.reset(static_cast<std::uint8_t*>(std::malloc(kSleepWaitFooterBytes)));
+        sleep_wait_footer.reset(static_cast<std::uint8_t*>(std::malloc(wait_notice_bytes())));
 #endif
         if (!sleep_wait_footer) return;
         sleep_wait_view = view;
-        wait_notice_top = top;
-        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * wait_notice_top, kSleepWaitFooterBytes);
-        canvas.fill_rect(0, top, 684, 1216 - footer_top, 15);
-        rule(top, 1, 0, 684);
-        label(hint, page_left, top + 29, 24, page_width);
+        std::memcpy(sleep_wait_footer.get(), canvas.data() + 342 * wait_notice_top, wait_notice_bytes());
+        canvas.fill_rect(0, wait_notice_top, 684, 1216 - wait_notice_top, 15);
+        rule(wait_notice_top, 1, 0, 684);
+        label(hint, page_left, bottom_bar_text_top(wait_notice_top), 24, page_width);
         present_wait_notice();
     }
     bool custom_prepare_due() const {

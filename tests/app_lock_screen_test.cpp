@@ -537,8 +537,11 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
         const auto decodes = graphics::image_decode_count();
         assert(app.begin_sleep());
         assert(app.pending_frame() && !app.sleep_pending());
-        assert(app.pending_frame()->region && app.pending_frame()->region->y == 1128 && app.pending_frame()->region->height == 88);
-        assert(std::equal(original.begin(), original.begin() + 1128 * app.canvas().stride(), app.canvas().pixels().begin()));
+        const auto help = *app.control_bounds_for_test(Control::Help);
+        const int notice_top = app.pending_frame()->region->y;
+        assert(notice_top < help.y && help.y - notice_top < 12 && notice_top + app.pending_frame()->region->height == 1216);
+        assert(std::equal(original.begin(), original.begin() + notice_top * app.canvas().stride(), app.canvas().pixels().begin()));
+        for (int x = 36; x < 648; ++x) assert(app.canvas().pixel(x, help.y) == 15 && app.canvas().pixel(x, help.y + help.height - 1) == 15);
         assert(!app.prepare_sleep() && graphics::image_decode_count() == decodes);
         app.poll_background();
         assert(std::string(app.background_state()) != "sleep-cover");
@@ -581,8 +584,8 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
             driver.present(); app.wake(false);
             assert(app.view() == View::Error && !app.pending_frame() && app.canvas().pixels() == error_pixels);
         } else {
-            assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 1128 &&
-                   app.pending_frame()->region->height == 88);
+            assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == notice_top &&
+                   app.pending_frame()->region->height == 1216 - notice_top);
             driver.present();
             assert(app.view() == View::Library && app.canvas().pixels() == original);
         }
@@ -723,6 +726,22 @@ static void lock_screen_test(const fs::path& root, const fs::path& fixtures) {
             assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 1144);
             driver.present();
         }
+    }
+    {
+        const auto empty = root / "WakeEmptyLibrary";
+        write(empty / "LockScreens/broken.png", "broken PNG");
+        write(empty / "PicoPage/settings.toml", "schema_version=1\n[onboarding]\ndone=true\n[power]\nsleep_screen='custom'\nsleep_image='broken.png'\n");
+        ReaderApp app(empty.string(), "wake-empty", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        assert(sleep_frame(app)); driver.present();
+        app.wake(); driver.present(); app.poll_background(); driver.present();
+        assert(app.view() == View::Library && app.status().find("简洁屏保") != std::string::npos);
+        const auto help = *app.control_bounds_for_test(Control::Help);
+        assert(help.y + help.height < 1144);
+        driver.tap(342, 1180);
+        assert(app.view() == View::Library && !app.pending_frame());
+        driver.tap(Control::Help); driver.present();
+        assert(app.view() == View::Help);
     }
     {
         use_unified_footer_layout(root);

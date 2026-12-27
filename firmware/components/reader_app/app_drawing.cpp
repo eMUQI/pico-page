@@ -363,22 +363,26 @@ int ReaderApp::Impl::header_action(int id, const std::string& title, int right) 
     return left - 36;
 }
 
-void ReaderApp::Impl::footer_bar(const std::string& message, std::size_t index, std::size_t total, bool device_status) {
+int ReaderApp::Impl::footer_bar(const std::string& message, std::size_t index, std::size_t total, bool device_status) {
     if (message.empty()) {
         if (total > 1)
             page_controls(index ? tr("上一屏") : "", std::to_string(index + 1) + " / " + std::to_string(total),
                           index + 1 < total ? tr("下一屏") : "", device_status);
         else if (device_status) page_controls("", "", "", true);
-        return;
+        return footer_zone;
     }
-    canvas.fill_rect(0, footer_zone, 684, 1216 - footer_zone, 15);
-    rule(footer_zone, 1, 0, 684);
+    const int zone = uncut_top(footer_zone), text_top = bottom_bar_text_top(zone);
+    canvas.fill_rect(0, zone, 684, 1216 - zone, 15);
+    rule(zone, 1, 0, 684);
+    hits.erase(std::remove_if(hits.begin(), hits.end(), [&](const Hit& hit) {
+        return hit.y > zone && hit.y < footer_hit_top;
+    }), hits.end());
     int right = page_right;
     if (total > 1) {
         const auto position = std::to_string(index + 1) + " / " + std::to_string(total);
-        const int middle = footer_zone + 37, position_width = text_width(position, 24);
+        const int middle = text_top + 16, position_width = text_width(position, 24);
         const int previous_left = page_right - position_width - 120;
-        label_center(position, previous_left + 60, footer_zone + 21, position_width, 24);
+        label_center(position, previous_left + 60, text_top, position_width, 24);
         if (index) {
             chevron(previous_left + 24, middle, false);
             hits.push_back({previous_left - 12, footer_hit_top, 72, 1216 - footer_hit_top, Prev});
@@ -390,37 +394,55 @@ void ReaderApp::Impl::footer_bar(const std::string& message, std::size_t index, 
         right = previous_left - 16;
     }
     const int width = right - page_left;
-    if (text_width(message, 24) <= width) label(message, page_left, footer_zone + 21, 24, width);
+    if (text_width(message, 24) <= width) label(message, page_left, text_top, 24, width);
     else {
         const int height = title_lines(message, page_left, 0, width, 20, false, 2, 1, false);
-        title_lines(message, page_left, footer_zone + 2 + (1216 - footer_zone - 2 - height) / 2, width, 20);
+        title_lines(message, page_left, zone + 2 + (bottom_bar_visual_end - zone - 2 - height) / 2, width, 20);
     }
+    return zone;
+}
+
+int ReaderApp::Impl::uncut_top(int top) const {
+    constexpr int row_padding = 16, tallest_control = 160;
+    int uncut = top;
+    for (const auto& hit : hits)
+        if (hit.y < footer_hit_top && hit.y < top && hit.y + hit.h > top + row_padding && hit.h <= tallest_control)
+            uncut = std::min(uncut, hit.y - 2);
+    if (view == View::Reading && settings.fullscreen_reading)
+        for (const auto& line : page.lines)
+            if (line.top < top && line.bottom > top) uncut = std::min(uncut, line.top - 2);
+    return uncut;
 }
 
 void ReaderApp::Impl::page_controls(const std::string& previous, const std::string& middle, const std::string& next,
                                     bool device_status) {
     canvas.fill_rect(0, footer_zone, 684, 1216 - footer_zone, 15);
     rule(footer_zone, 1, 0, 684);
-    constexpr int text_top = footer_zone + 21, center_line = footer_zone + 37, hit_height = 1216 - footer_hit_top;
-    const int previous_left = device_status ? 116 : page_left, next_right = device_status ? 568 : page_right;
-    if (device_status) {
-        label(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes), page_left, text_top, 24, 80);
-        draw_battery_icon(624, center_line, 1);
-    }
+    constexpr int text_top = bottom_bar_text_top(footer_zone), center_line = text_top + 16, hit_height = 1216 - footer_hit_top;
     label_center(middle, 242, text_top, 200, 24);
-    const int turn_width = device_status ? 150 : 180;
+    if (device_status) {
+        constexpr int center = 342, chevron_gap = 64;
+        label(reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes), page_left, text_top, 24, 80);
+        draw_battery_icon(page_right - battery_width, center_line, 1);
+        if (!previous.empty()) {
+            chevron(center - chevron_gap - 12, center_line, false);
+            hits.push_back({0, footer_hit_top, center, hit_height, Prev});
+        }
+        if (!next.empty()) {
+            chevron(center + chevron_gap, center_line);
+            hits.push_back({center, footer_hit_top, center, hit_height, Next});
+        }
+        return;
+    }
+    constexpr int turn_width = 180;
     if (!previous.empty()) {
-        const int width = std::min(text_width(previous, 24), turn_width);
-        const int left = device_status ? previous_left + (150 - width - 24) / 2 : previous_left;
-        chevron(left, center_line, false);
-        label(previous, left + 24, text_top, 24, width);
+        chevron(page_left, center_line, false);
+        label(previous, page_left + 24, text_top, 24, turn_width);
         hits.push_back({0, footer_hit_top, 266, hit_height, Prev});
     }
     if (!next.empty()) {
-        const int width = std::min(text_width(next, 24), turn_width);
-        const int right = device_status ? next_right - (150 - width - 24) / 2 : next_right;
-        chevron(right - 12, center_line);
-        label(next, right - 24 - width, text_top, 24, width);
+        chevron(page_right - 12, center_line);
+        label_right(next, page_right - 24, text_top, 24, turn_width);
         hits.push_back({418, footer_hit_top, 266, hit_height, Next});
     }
 }
@@ -563,14 +585,14 @@ void ReaderApp::Impl::actions(const ActionButton& left, const ActionButton& righ
 
 void ReaderApp::Impl::clear_below(int top) {
     constexpr int search_rows = 140;
-    int cut = top;
+    int cut = top - strip_gap;
     const int stride = canvas.stride();
     while (cut > 0 && top - cut < search_rows) {
         const auto* row = canvas.data() + static_cast<std::size_t>(stride) * (cut - 1);
         if (std::all_of(row, row + stride, [](std::uint8_t byte) { return byte == 0xff; })) break;
         --cut;
     }
-    if (top - cut == search_rows) cut = top;
+    if (top - cut >= search_rows) cut = top;
     canvas.fill_rect(0, cut, 684, 1216 - cut, 15);
 }
 
@@ -609,10 +631,10 @@ void ReaderApp::Impl::reading_header(bool panel) {
     hits.push_back({bookmark_left - 18, 0, 684 - bookmark_left + 18, 104, BookmarkToggle});
     const auto clock = reading_footer::clock(std::time(nullptr), settings.timezone_offset_minutes);
     const bool battery_shown = battery_charging || battery_percent;
-    const int status_width = std::max(text_width(clock, 24), battery_shown ? 48 : 0);
+    const int status_width = std::max(text_width(clock, 24), battery_shown ? battery_width : 0);
     const int status_left = bookmark_left - 36 - status_width;
     label_center(clock, status_left, battery_shown ? 18 : 36, status_width, 24, muted);
-    draw_battery_icon(status_left + (status_width + 1) / 2, 70, muted);
+    draw_battery_icon(status_left + (status_width - battery_width) / 2, 70, muted);
     const int width = status_left - 24 - chapter_left;
     label(body, chapter_label(), chapter_left, 16, 28, width, 1, true);
     const auto progress = book_percent() + " · ";
@@ -651,14 +673,17 @@ void ReaderApp::Impl::tool_icon(int id, int center_x, int middle) {
 void ReaderApp::Impl::draw_toolbar(int current) {
     canvas.fill_rect(0, toolbar_top, 684, toolbar_height, 15);
     rule(toolbar_top, 1, 0, 684);
-    constexpr int cell_width = 132, left = 12;
-    for (std::size_t i = 0; i < std::size(kToolbarIds); ++i) {
-        const int x = left + static_cast<int>(i) * cell_width;
+    constexpr int count = static_cast<int>(std::size(kToolbarIds));
+    const auto label_size = [&](const char* title) { return text_width(title, 24) > 124 ? 20 : 24; };
+    const auto half_width = [&](const char* title) { return text_width(title, label_size(title)) / 2; };
+    const int first = page_left + half_width(tr(kToolbarLabels[0])), last = page_right - half_width(tr(kToolbarLabels[count - 1]));
+    const auto center = [&](int index) { return first + (last - first) * index / (count - 1); };
+    for (int i = 0; i < count; ++i) {
         const auto title = tr(kToolbarLabels[i]);
-        tool_icon(kToolbarIds[i], x + cell_width / 2, toolbar_top + 48);
-        label_center(title, x, toolbar_top + 76, cell_width, text_width(title, 24) > cell_width - 8 ? 20 : 24, 1,
-                     kToolbarIds[i] == current);
-        const int hit_left = i ? x : 0, hit_right = i + 1 == std::size(kToolbarIds) ? 684 : x + cell_width;
+        tool_icon(kToolbarIds[i], center(i), toolbar_top + 46);
+        label_center(title, center(i) - 66, toolbar_top + 74, 132, label_size(title), 1, kToolbarIds[i] == current);
+        const int hit_left = i ? (center(i - 1) + center(i)) / 2 : 0;
+        const int hit_right = i + 1 == count ? 684 : (center(i) + center(i + 1)) / 2;
         hits.push_back({hit_left, toolbar_top, hit_right - hit_left, toolbar_height, kToolbarIds[i]});
     }
 }
