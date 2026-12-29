@@ -3,14 +3,15 @@ import Site from "../layouts/Site.astro";
 import { firmware } from "../firmware.js";
 import { items as transparentLockscreens } from "../../public/downloads/transparent-lockscreens/manifest.json";
 import copy from "../copy/home.json";
-import { defaultLocale, localizeHref, translator } from "../locales.js";
+import { defaultLocale, locales, localizeHref, translator } from "../locales.js";
 
 const { locale = defaultLocale } = Astro.props;
 const t = translator(locale, copy);
+const screenSrc = (id: string) => ["/assets/screens", locales[locale].prefix, `${id}.webp`].filter(Boolean).join("/");
 
 const screens = [
   { id: "library", keys: "k1,k2,k3", title: t("书库"), description: t("书籍与文件夹，一目了然。列表和封面卡片按习惯切换，也能直接移动、重命名和删除。"), alt: t("书库卡片视图，顶部是继续阅读和阅读时长，下方是文件夹与示例书籍的封面") },
-  { id: "reading", keys: "k1,k2,k3", title: t("正文"), description: t("按键或轻点屏幕两侧翻页，底部随时查看阅读进度。"), alt: t("示例书籍正文，底部显示页码和电量") },
+  { id: "reading", keys: "k1,k2,k3", title: t("正文"), description: t("按键或轻点屏幕两侧翻页。关闭全屏阅读后，可在页脚查看进度。"), alt: t("示例书籍正文，底部显示页码和电量") },
   { id: "tools", keys: "k2", title: t("阅读工具"), description: t("轻点正文中部，打开目录、排版、同步和刷新设置，也可在这里加书签。"), alt: t("正文上的阅读工具，底部依次为目录、排版、同步、刷新和收起") },
   { id: "typography", keys: "k2", title: t("排版"), description: t("字体、字重、字号、行距等设置，先看预览，再应用到这本书。"), alt: t("示例书籍的排版面板，字号改为 38 px，尚未应用") },
   { id: "dictionary", keys: "k1,k2,k3", title: t("查词"), description: t("长按正文选词，释义显示在当前页。可调整选区、切换词典。"), alt: t("示例正文中选中「放晴」，下方显示释义和词典切换控件") },
@@ -79,13 +80,13 @@ const sealLabel = (art) =>
         <div class="hero-devices">
           <div class="pico-device hero-back-device">
             <div class="pico-screen">
-              <img src="/assets/screens/library.webp" width="684" height="1216" alt={t("书库卡片视图，显示示例书籍")} decoding="async">
+              <img src={screenSrc("library")} width="684" height="1216" alt={t("书库卡片视图，显示示例书籍")} decoding="async">
             </div>
             <img class="pico-frame" src="/assets/read-pico-frame.webp" width="774" height="1356" alt="" aria-hidden="true" decoding="async">
           </div>
           <div class="pico-device hero-device">
             <div class="pico-screen">
-              <img src="/assets/screens/reading.webp" width="684" height="1216" alt={t("示例书籍正文与阅读进度")} fetchpriority="high">
+              <img src={screenSrc("reading")} width="684" height="1216" alt={t("示例书籍正文与阅读进度")} fetchpriority="high">
             </div>
             <img class="pico-frame" src="/assets/read-pico-frame.webp" width="774" height="1356" alt="" aria-hidden="true" fetchpriority="high">
           </div>
@@ -246,7 +247,7 @@ const sealLabel = (art) =>
                     type="button"
                     class:list={["screen-item", active && "is-active"]}
                     data-screen-btn
-                    data-screen-src={`/assets/screens/${screen.id}.webp`}
+                    data-screen-src={screenSrc(screen.id)}
                     data-screen-alt={screen.alt}
                     data-screen-keys={screen.keys}
                     aria-pressed={active ? "true" : "false"}
@@ -268,7 +269,7 @@ const sealLabel = (art) =>
             <div class="pico-screen">
               <img
                 data-el="stage-img"
-                src={`/assets/screens/${initialScreen.id}.webp`}
+                src={screenSrc(initialScreen.id)}
                 width="684"
                 height="1216"
                 alt={initialScreen.alt}
@@ -339,7 +340,7 @@ const sealLabel = (art) =>
               <div class="pico-screen seal-screen" data-el="seal-screen">
                 <img
                   class="seal-underlay"
-                  src="/assets/screens/reading.webp"
+                  src={screenSrc("reading-fullscreen")}
                   width="684"
                   height="1216"
                   alt=""
