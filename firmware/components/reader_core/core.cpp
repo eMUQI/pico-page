@@ -3,14 +3,55 @@
 
 namespace pico_page {
 
-Action map_input(Context context, Input input) {
+static KeyAction hold_action(Input input, const KeySettings& keys) {
+    switch (input) {
+    case Input::K1: return keys[KeyBinding::K1Hold];
+    case Input::K2: return KeyAction::Refresh;
+    case Input::K3: return keys[KeyBinding::K3Hold];
+    default: return KeyAction::None;
+    }
+}
+
+bool has_key_hold(Input input, const KeySettings& keys) {
+    return hold_action(input, keys) != KeyAction::None;
+}
+
+static KeyAction key_action(Input input, const KeySettings& keys, bool hold) {
+    if (hold) {
+        const auto action = hold_action(input, keys);
+        if (action != KeyAction::None) return action;
+    }
+    switch (input) {
+    case Input::K1: return keys[KeyBinding::K1];
+    case Input::K2: return keys[KeyBinding::K2];
+    case Input::K3: return keys[KeyBinding::K3];
+    case Input::Previous: return KeyAction::Previous;
+    case Input::Next: return KeyAction::Next;
+    case Input::TouchCenter: return KeyAction::Toolbar;
+    case Input::SwipeBack: return KeyAction::Back;
+    }
+    return KeyAction::None;
+}
+
+Action map_input(Context context, Input input, const KeySettings& keys, bool hold) {
     if (context == Context::Sleeping) return Action::None;
-    if (input == Input::K2) return Action::ForceRefresh;
-    if (context == Context::Reading && input == Input::TouchCenter) return Action::OpenTools;
-    if (context == Context::Reading || context == Context::Contents || context == Context::Library ||
-        context == Context::LibraryRoot || context == Context::Transfer) {
-        if (input == Input::K1 || input == Input::Previous) return Action::PreviousPage;
-        if (input == Input::K3 || input == Input::Next) return Action::NextPage;
+    const auto action = key_action(input, keys, hold);
+    if (action == KeyAction::Refresh) return Action::ForceRefresh;
+    if (action == KeyAction::Sleep) return Action::Sleep;
+    if (action == KeyAction::Previous || action == KeyAction::Next) {
+        if (context == Context::Reading || context == Context::Contents || context == Context::List ||
+            context == Context::Library || context == Context::LibraryRoot || context == Context::Transfer)
+            return action == KeyAction::Previous ? Action::PreviousPage : Action::NextPage;
+        return Action::None;
+    }
+    if (context == Context::Conflict || context == Context::Confirmation || context == Context::Transfer)
+        return Action::None;
+    if (action == KeyAction::Home) return Action::Home;
+    const bool panel = context == Context::Tools || context == Context::Contents || context == Context::Typography;
+    if (action == KeyAction::Back) return panel ? Action::Close : Action::Back;
+    if (action == KeyAction::Toolbar) {
+        if (context == Context::Reading) return Action::OpenTools;
+        if (panel && input != Input::TouchCenter) return Action::Close;
     }
     return Action::None;
 }

@@ -89,11 +89,13 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 固件默认 → 全局 PicoPage/settings.toml → 本书 settings.toml → 本次面板尚未保存的预览
 ```
 
-最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。`library.*`、`network.wifi_enabled`、`power.*`、`system.*`、`onboarding.*` 和 `dictionary.enabled` 只允许全局设置，单书文件中出现即视为无效。全局文件上限 32 KiB，`/Books` 表示卡根相对路径 `Books`。
+最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。单书文件只接受 `schema_version`、`[reader]` 和 `[display]`，出现 `[keys]` 等全局表时整层无效。全局文件上限 32 KiB，`/Books` 表示卡根相对路径 `Books`。
 
 `[system].language` 的取值为 `zh-Hans`、`zh-Hant`、`en`、`vi`。`[system].timezone` 接受时区选择页列出的 38 个固定偏移字符串，缺省为 `UTC+8`。整数小时写作 `UTC+8` 或 `UTC-12`，半点和 45 分分别写作 `UTC-9:30`、`UTC+5:45` 等，零偏移写作 `UTC+0`。非法值按 `system.timezone` 报告配置错误，保留原文件。
 
-读取：缺失文件采用上层值；语法、UTF-8、类型、范围、未知字段或新 schema 错误时整层回退，报告路径、字段或行号，保留原文件，不触发恢复出厂。配置在启动、开书和对应设置页打开时读取，不监视文件变化。
+配置在启动、开书和对应设置页打开时读取，不监视文件变化。缺失文件采用上层值。除已知按键字段的值无效外，语法、UTF-8、类型、范围、未知字段或新 schema 错误会使整层回退，报告路径、字段或行号，保留原文件，不触发恢复出厂。
+
+`[keys]` 的 `k1`、`k2`、`k3` 分别指定左、中、右键的短按动作，缺省为 `prev_page`、`refresh`、`next_page`。`k1_hold` 和 `k3_hold` 指定左右键的长按动作，省略表示不设置。长按中键固定全刷，没有对应字段。已知字段的类型或动作无效时，只有该项使用默认动作，「设置 → 阅读 → 按键」标出无效项。读取和保存其他设置时保留无效值。设备只写入与默认值不同的按键，恢复默认时连同 `[keys]` 表头一起删除，以免旧固件拒绝整份配置。
 
 写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，保留未修改字段和注释。首次保存全局设置时加入缺失的 `system.timezone`，现有行内 `system` 表也在原位增补或改写该字段。其他无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
 

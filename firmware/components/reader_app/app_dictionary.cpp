@@ -631,10 +631,15 @@ void ReaderApp::Impl::finish_dictionary(ContentJob& job) {
     overlay();
 }
 
-void ReaderApp::Impl::close_dictionary() {
+void ReaderApp::Impl::release_dictionary_lookup() {
+    dictionary_panel_due = {};
     reset_dictionary_contact(); dictionary_choosing = dictionary_settings_from_lookup = false;
     abandon_content(); dictionary_definition.reset(); dictionary_page = {}; dictionary_pages.clear();
     dictionary_entries.clear(); dictionary_candidates.clear();
+}
+
+void ReaderApp::Impl::close_dictionary() {
+    release_dictionary_lookup();
     if (body_canvas) { canvas = *body_canvas; links = body_links; view = View::Reading; hits.clear(); footer(); overlay(); }
     else recover_body();
 }

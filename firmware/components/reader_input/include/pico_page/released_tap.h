@@ -40,10 +40,14 @@ inline bool short_tap_started_during_frame(const Event& begin, const Event& end,
         released_gesture(begin, end) == ReleasedGesture::Tap && end.time_us - begin.time_us < kLongPressUs;
 }
 
-/** Released long presses must remain within the per-axis slop throughout the sampled contact. */
-inline bool long_press(const Event& begin, const Event& end) {
-    return begin.kind == EventKind::Touch && end.time_us - begin.time_us >= kLongPressUs &&
-        std::abs(static_cast<std::int64_t>(end.x) - begin.x) <= kLongPressSlopPx &&
+/** Touch contacts must stay within the sampled slop. Key holds require an assigned action. */
+inline bool long_press(const Event& begin, const Event& end, bool key_hold_enabled = false) {
+    if (begin.kind != end.kind || begin.sequence != end.sequence ||
+        end.time_us - begin.time_us < kLongPressUs) return false;
+    if (begin.kind != EventKind::Touch)
+        return key_hold_enabled && (begin.kind == EventKind::K1 || begin.kind == EventKind::K2 ||
+                                    begin.kind == EventKind::K3);
+    return std::abs(static_cast<std::int64_t>(end.x) - begin.x) <= kLongPressSlopPx &&
         std::abs(static_cast<std::int64_t>(end.y) - begin.y) <= kLongPressSlopPx &&
         std::abs(static_cast<std::int64_t>(end.min_x) - begin.x) <= kLongPressSlopPx &&
         std::abs(static_cast<std::int64_t>(end.max_x) - begin.x) <= kLongPressSlopPx &&
@@ -55,12 +59,12 @@ inline bool long_press(const Event& begin, const Event& end) {
 class ReleasedTap {
 public:
     bool pending() const { return held_.has_value(); }
-    /** Returns a held touch when its threshold has elapsed without a presentation change. */
+    /** Returns a candidate at the threshold. The owner consumes it only if the target supports a hold. */
     std::optional<Event> due(std::int64_t now_us, std::uint64_t frame) const {
         if (held_ && frame == frame_) {
             auto current = latest_;
             current.time_us = now_us;
-            if (long_press(*held_, current)) return held_;
+            if (long_press(*held_, current, true)) return held_;
         }
         return std::nullopt;
     }

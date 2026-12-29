@@ -19,6 +19,7 @@ int main(int argc, char** argv) {
             else if (suite == "sleep") run_app_sleep_suite(ctx);
             else if (suite == "lock_screen") run_app_lock_screen_suite(ctx);
             else if (suite == "typography") run_app_typography_suite(ctx);
+            else if (suite == "keys") run_app_keys_suite(ctx);
             else if (suite == "navigation") run_app_navigation_suite(ctx);
             else if (suite == "txt") run_app_txt_suite(ctx);
             else if (suite == "sync") run_app_sync_suite(ctx);
@@ -33,6 +34,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     run_app_navigation_suite(ctx);
+    run_app_keys_suite(ctx);
     run_app_dictionary_suite(ctx);
     run_app_content_failure_suite(ctx);
     run_app_lock_screen_suite(ctx);

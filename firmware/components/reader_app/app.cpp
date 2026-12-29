@@ -230,9 +230,10 @@ InstallResult ReaderApp::complete_install_activation(bool success) {
 }
 void ReaderApp::input(const AppInput &event) {
     if (event.event.phase == Phase::Begin) {
-        const bool keep_tools_return = event.queued && impl_->view == View::Tools &&
-            impl_->statistics_waiting_control == std::pair{View::Tools, static_cast<int>(Library)};
-        if (!keep_tools_return) impl_->statistics_waiting_control.reset();
+        const auto& waiting = impl_->statistics_waiting_control;
+        const bool keep_library_return = event.queued && waiting && waiting->first == impl_->view &&
+            (waiting->second == Library || waiting->second == LibraryHome);
+        if (!keep_library_return) impl_->statistics_waiting_control.reset();
     }
     const bool reading = impl_->statistics_running && event.event.phase == Phase::Begin;
     if (reading) impl_->pause_statistics();
@@ -261,6 +262,15 @@ bool ReaderApp::can_long_press_at(int x, int y) const {
         return hit.contains(x, y) && (hit.id == Tools || (!impl_->organizer.active && hit.id >= EntryBase && hit.id < TocBase &&
                !impl_->library_listing.entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
     });
+}
+bool ReaderApp::has_key_hold(Input input) const {
+    return pico_page::has_key_hold(input, impl_->settings.keys);
+}
+bool ReaderApp::is_force_refresh(const AppInput& input) const {
+    return impl_->input_action(input) == Action::ForceRefresh;
+}
+bool ReaderApp::take_sleep_request() {
+    return std::exchange(impl_->sleep_requested_by_key, false);
 }
 bool ReaderApp::can_drag_selection_at(int x, int y) const {
     return impl_->view == View::Dictionary && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {

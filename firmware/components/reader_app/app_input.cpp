@@ -78,6 +78,8 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
 }
 
 void ReaderApp::Impl::back() {
+    if (view == View::KeyChoice) { message.clear(); draw_key_settings(); overlay(); return; }
+    if (view == View::KeySettings) { message.clear(); draw_reading_settings(); overlay(); return; }
     if (view == View::Statistics) { statistics_back(); return; }
     if (view == View::Dictionary) {
         if (dictionary_choosing) cancel_dictionary_sources(); else close_dictionary();
@@ -570,15 +572,16 @@ void ReaderApp::Impl::show_source_byte_jump(std::size_t start) {
 
 void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     if (counting_job && counting_job->request.statistics &&
-        (id == ManageConfirm || id == DetailDelete || id == DetailReset || id == OrganizeConfirm || view == View::OrganizeMove || id == Library || id == SaveRetry ||
+        (id == ManageConfirm || id == DetailDelete || id == DetailReset || id == OrganizeConfirm || view == View::OrganizeMove || id == Library || id == LibraryHome || id == SaveRetry ||
          (view != View::Reading && (save_job || bookmark_job)))) {
         statistics_waiting_control = std::make_pair(view, id);
         return;
     }
     if (id == StatisticsOpen || id == StatisticsOpenBook) { open_statistics(id == StatisticsOpenBook); return; }
     if (organizer_control(id)) return;
+    if (id >= KeysOpen && id <= KeysReset) { key_settings_control(id); return; }
     if (id == DictionaryOpen) { open_dictionary_settings(); return; }
-    if (view == View::Typography && font_picker_open && id != FullRefresh) {
+    if (view == View::Typography && font_picker_open && id != FullRefresh && id != LibraryHome) {
         font_picker_control(id); return;
     }
     if (view == View::Update && update_control(id)) return;
@@ -837,7 +840,8 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         sync_cancelled();
         draw_sync();
         break;
-    case Library:
+    case LibraryHome:
+    case Library: {
         if (!persist()) {
             error(message);
             return;
@@ -847,11 +851,14 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
-        if (library_resume() || library_listing.recent) library_page = 0;
-        scan_library(LibraryScanMode::ReturnFromReading);
+        const bool change_folder = id == LibraryHome && !folder.empty();
+        if (change_folder) folder.clear();
+        if (id == LibraryHome || library_resume() || library_listing.recent) library_page = 0;
+        scan_library(change_folder ? LibraryScanMode::Navigate : LibraryScanMode::ReturnFromReading);
         draw_library();
         overlay(true);
         return;
+    }
     case Tools:
         chapter_session_in_library = false;
         if (has_book()) {
@@ -1167,7 +1174,8 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             else return;
             draw_library();
         } else if (view == View::WifiSettings) {
-            if (wifi_page != WifiPage::Add) return;
+            if (wifi_page != WifiPage::Add ||
+                std::none_of(hits.begin(), hits.end(), [id](const Hit& hit) { return hit.id == id; })) return;
             if (id == Prev && wifi_add_page) --wifi_add_page;
             else if (id == Next) ++wifi_add_page;
             draw_wifi();
@@ -1311,6 +1319,128 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
     overlay();
 }
 
+Context ReaderApp::Impl::input_context() const {
+    if (view == View::Sleeping || view == View::PowerOff || sleep_destination_captured)
+        return Context::Sleeping;
+    if (view == View::Onboarding || view == View::Update) return Context::Transfer;
+    if (content_loading || usb_prepared || view == View::PowerMenu ||
+        view == View::NetworkClosing || view == View::UsbTransfer || view == View::Portal ||
+        view == View::Loading || view == View::Confirmation || view == View::RefreshConfirm ||
+        view == View::TextEntry || view == View::BookManagement || view == View::OrganizeDelete ||
+        (view == View::Contents && contents_jump_open) ||
+        (view == View::SyncSettings && account_page != AccountPage::Form) ||
+        (view == View::WifiSettings && (wifi_page == WifiPage::Forget || wifi_page == WifiPage::Joining)) ||
+        (view == View::Statistics && (statistics_page == StatisticsPage::ClearBook ||
+                                     statistics_page == StatisticsPage::ClearAll)))
+        return Context::Confirmation;
+    switch (view) {
+    case View::Reading: return image_viewing ? Context::Tools : Context::Reading;
+    case View::Library: return folder.empty() && !organizer.active ? Context::LibraryRoot : Context::Library;
+    case View::Tools: return Context::Tools;
+    case View::Contents:
+    case View::Dictionary: return Context::Contents;
+    case View::Typography: return Context::Typography;
+    case View::Refresh:
+    case View::RefreshInterval:
+    case View::PageEffects: return refresh_from_settings ? Context::Other : Context::Tools;
+    case View::Sync:
+        if (sync_state == SyncState::Different || sync_state == SyncState::Unmapped) return Context::Conflict;
+        return has_book() ? Context::Tools : Context::Other;
+    case View::Statistics:
+        return statistics_page == StatisticsPage::Year || statistics_page == StatisticsPage::Month ||
+               statistics_page == StatisticsPage::Day || statistics_page == StatisticsPage::Books
+            ? Context::List : Context::Other;
+    case View::WifiSettings: return wifi_page == WifiPage::Add ? Context::List : Context::Other;
+    case View::Help: return help_page == help_contents ? Context::Other : Context::List;
+    case View::OrganizeMove:
+    case View::LockScreens:
+    case View::TimezoneSettings:
+    case View::DictionarySettings: return Context::List;
+    default: return Context::Other;
+    }
+}
+
+static bool inward_swipe(Input direction, int start_x, int width) {
+    constexpr int edge_width_divisor = 8;
+    const int edge_width = width / edge_width_divisor;
+    if (start_x < 0 || start_x >= width) return false;
+    return (direction == Input::Previous && start_x < edge_width) ||
+           (direction == Input::Next && start_x >= width - edge_width);
+}
+
+Action ReaderApp::Impl::input_action(const AppInput& input) const {
+    if (input.touch) return Action::None;
+    const auto context = input_context();
+    auto source = input.event.input;
+    if (inward_swipe(source, input.x, canvas.width())) {
+        if (view == View::Onboarding && onboarding_step != OnboardingStep::Practice) return Action::None;
+        if (context == Context::Other || context == Context::Tools ||
+            (context == Context::Typography && !font_picker_open)) source = Input::SwipeBack;
+    }
+    const auto action = map_input(context, source, settings.keys, input.long_press);
+    if ((action == Action::OpenTools || action == Action::Close || action == Action::Back || action == Action::Home) &&
+        (portal_requested || portal_live || active_network || network_worker_id || wifi_worker || update_waiting()))
+        return Action::None;
+    return action;
+}
+
+void ReaderApp::Impl::navigate(Action action) {
+    if (action == Action::OpenTools) {
+        draw_tools();
+        overlay();
+    } else if (action == Action::Close) {
+        if (image_viewing) { close_image_viewer(); return; }
+        if (view == View::Dictionary) { close_dictionary(); return; }
+        if (view == View::Sync) { back(); return; }
+        font_picker_open = false;
+        typography_preview.reset();
+        reset_contents_jump();
+        show_current_page();
+    } else if (action == Action::Back) {
+        if (view == View::Reading) control(link_return ? LinkReturn : Library);
+        else if (view == View::Library && folder.empty() && !organizer.active) control(Tools);
+        else back();
+    } else if (action == Action::Home) {
+        const bool from_reading = origin_for(view) == Origin::Reading;
+        if (view == View::Statistics) {
+            if (statistics_mutating()) return;
+            cancel_statistics_query();
+            statistics_browse = {};
+            statistics_report.reset();
+        }
+        if (view == View::Dictionary || view == View::DictionarySettings) release_dictionary_lookup();
+        if (view == View::Sync || view == View::SyncSettings) {
+            std::fill(account.password.begin(), account.password.end(), '\0');
+            account.password.clear();
+            account_from_sync = false;
+            cancel_sync();
+        }
+        if (view == View::WifiSettings) {
+            wifi_from_sync = wifi_from_transfer = false;
+            wifi_entry_page = WifiPage::Home;
+            leave_join(WifiPage::Home);
+        }
+        font_picker_open = false;
+        typography_preview.reset();
+        image_viewing = false;
+        viewer_original.reset();
+        reset_contents_jump();
+        const bool organizing = organizer.active;
+        organizer = {};
+        if (from_reading || session.needs_save()) {
+            control(LibraryHome);
+            return;
+        }
+        const bool rescan = !folder.empty() || view == View::OrganizeResult;
+        folder.clear();
+        library_page = 0;
+        if (rescan) scan_library(LibraryScanMode::Navigate);
+        else if (organizing) app_detail::update_library_resume_omission(library_listing, has_book() ? book_path : last_book, library_resume());
+        draw_library();
+        overlay();
+    }
+}
+
 Action ReaderApp::Impl::queued_page_turn(const AppInput& input) const {
     if (view != View::Reading || !turned || content_loading || image_viewing || display.busy())
         return Action::None;
@@ -1320,7 +1450,7 @@ Action ReaderApp::Impl::queued_page_turn(const AppInput& input) const {
         if (input.x >= 479) return Action::NextPage;
         return Action::None;
     }
-    const auto action = map_input(context(), input.event.input);
+    const auto action = input_action(input);
     return action == Action::PreviousPage || action == Action::NextPage ? action : Action::None;
 }
 
@@ -1330,7 +1460,24 @@ void ReaderApp::Impl::input(const AppInput &input) {
     if (accepted && view == View::TextEntry && key_input(input)) return;
     if (!accepted || display.busy() || view == View::Sleeping || view == View::PowerOff)
         return;
-    if (view == View::Onboarding) { onboarding_input(input); return; }
+    const auto action = input_action(input);
+    if (!input.touch) {
+        if (action == Action::None || (input.queued && queued_page_turn(input) == Action::None)) return;
+        if (action == Action::Sleep) { sleep_requested_by_key = true; return; }
+    }
+    if (view != View::Onboarding && view != View::Statistics && view != View::Dictionary && view != View::DictionarySettings) {
+        if (async_content) {
+            if (counting_job) {
+                const auto& work = counting_job->request.statistics;
+                if (view == View::BookDetails && !detail_statistics_ms && work &&
+                    work->kind == StatisticsWork::Kind::DetailSummary && work->request == detail_generation &&
+                    work->mount == statistics_mount) detail_statistics_due = true;
+                counting_job->cancel();
+            }
+        } else release_counting();
+    }
+    if (action == Action::ForceRefresh) { turned = false; force_refresh(); return; }
+    if (view == View::Onboarding) { onboarding_input(input, action); return; }
     const auto touched_control = [&]() -> std::optional<int> {
         for (const auto& hit : hits) {
             if (!hit.contains(input.x, input.y)) continue;
@@ -1350,36 +1497,20 @@ void ReaderApp::Impl::input(const AppInput &input) {
         }
         return std::nullopt;
     };
-    if (view == View::Statistics) {
+    if (view == View::Statistics || view == View::Dictionary || view == View::DictionarySettings) {
         if (input.queued) return;
-        if (!input.touch) {
-            if (input.event.input == Input::K2) force_refresh();
-            else if (input.event.input == Input::K1 || input.event.input == Input::Previous) statistics_control(Prev);
-            else if (input.event.input == Input::K3 || input.event.input == Input::Next) statistics_control(Next);
-        } else if (const auto id = touched_control()) statistics_control(*id);
-        return;
-    }
-    if (view == View::Dictionary || view == View::DictionarySettings) {
-        if (input.queued) return;
-        if (!input.touch) {
-            if (input.event.input == Input::K2) force_refresh();
-            else if (input.event.input == Input::K1 || input.event.input == Input::Previous) dictionary_control(Prev);
-            else if (input.event.input == Input::K3 || input.event.input == Input::Next) dictionary_control(Next);
-        } else for (const auto& hit : hits) if (hit.contains(input.x, input.y)) { dictionary_control(hit.id, input.long_press); break; }
-        return;
-    }
-    if (async_content) {
-        if (counting_job) {
-            const auto& work = counting_job->request.statistics;
-            if (view == View::BookDetails && !detail_statistics_ms && work &&
-                work->kind == StatisticsWork::Kind::DetailSummary && work->request == detail_generation &&
-                work->mount == statistics_mount) detail_statistics_due = true;
-            counting_job->cancel();
+        if (!input.touch && action != Action::PreviousPage && action != Action::NextPage) {
+            navigate(action);
+            return;
         }
-    } else release_counting();
+        const auto id = input.touch ? touched_control() :
+            std::optional<int>(action == Action::PreviousPage ? Prev : Next);
+        if (id && view == View::Statistics) statistics_control(*id);
+        else if (id) dictionary_control(*id, input.touch && input.long_press);
+        return;
+    }
     if (content_loading) {
-        if (!input.touch && input.event.input == Input::K2) force_refresh();
-        else if (!input.queued && input.touch && (loading_cancel.contains(input.x, input.y) ||
+        if (!input.queued && input.touch && (loading_cancel.contains(input.x, input.y) ||
                  (font_picker_open && std::any_of(hits.begin(), hits.end(), [&](const Hit& hit) {
                      return hit.id == FontCancel && hit.contains(input.x, input.y);
                  })))) {
@@ -1417,8 +1548,8 @@ void ReaderApp::Impl::input(const AppInput &input) {
         return;
     }
     if (image_viewing && view == View::Reading) {
-        if (!input.queued && !input.touch && input.event.input == Input::K2) force_refresh();
-        else if (!input.queued && input.touch && input.y < viewer_toolbar_height) {
+        if (!input.touch) navigate(action);
+        else if (!input.queued && input.y < viewer_toolbar_height) {
             if (input.x >= viewer_action_left) {
                 image_contrast_level = (image_contrast_level + 1) % (viewer_contrast_levels + 1);
                 draw_image_viewer(true);
@@ -1427,7 +1558,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
         return;
     }
     const bool preserve_prefetch = view == View::Reading &&
-        ((!input.touch && (input.event.input == Input::K3 || input.event.input == Input::Next || input.event.input == Input::K2)) ||
+        (action == Action::NextPage ||
          (input.touch && input.x >= 479 && input.y < reading_touch_bottom()));
     if (!preserve_prefetch) clear_prefetch();
     const auto turn_origin = [&] {
@@ -1448,7 +1579,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
     }
     turned = false;
     if (view != View::Import && view != View::WifiSettings && view != View::Portal &&
-        (input.touch || input.event.input != Input::K2) && std::exchange(notice_shown, false)) {
+        std::exchange(notice_shown, false)) {
         message.clear(); cover_notice.clear();
     }
     if (input.touch) {
@@ -1515,16 +1646,9 @@ void ReaderApp::Impl::input(const AppInput &input) {
         }
         return;
     }
-    const auto action = map_input(context(), input.event.input);
-    if (action == Action::ForceRefresh)
-        force_refresh();
-    else if (action == Action::PreviousPage)
-        control(Prev, turn_origin());
-    else if (action == Action::NextPage)
-        control(Next, turn_origin());
-    else if (action == Action::Close || action == Action::CancelPreview ||
-             action == Action::Cancel)
-        back();
+    if (action == Action::PreviousPage || action == Action::NextPage)
+        control(action == Action::PreviousPage ? Prev : Next, turn_origin());
+    else navigate(action);
 }
 
 }
