@@ -713,7 +713,7 @@ void pico_page::runtime::run() {
     bool usb_mode = false, usb_exit_requested = false;
     bool network_busy = false, sleep_requested = false, refresh_only = false;
     pico_page::PowerRequest pending_power;
-    bool power_prepared = false;
+    bool power_prepared = false, battery_shutdown_started = false;
     std::int64_t battery_deadline_us = 0;
     std::shared_ptr<std::atomic_bool> portal_stop;
     std::optional<pico_page::PortalStatus> deferred_portal_failure;
@@ -766,7 +766,10 @@ void pico_page::runtime::run() {
                     ESP_LOGW(tag, "Sleep failed: %s", error.c_str());
             }
             if (sleep_input.kind == pico_page::platform::EventKind::Power) sleep_input = {};
-            if (slept && pico_page::platform::battery().depleted) return true;
+            if (slept && pico_page::platform::battery().depleted) {
+                battery_shutdown_started = true;
+                return true;
+            }
             if (!slept) resume_input.begin();
             if (sleep_input.kind == pico_page::platform::EventKind::SdRemoved) return true;
             if (const auto issue = pico_page::platform::check_card_after_sleep()) app->card_unavailable(*issue);
@@ -806,7 +809,7 @@ void pico_page::runtime::run() {
         }
         const auto requested_power = app->take_power_request();
         if (requested_power.action != pico_page::PowerAction::None) { pending_power = requested_power; }
-        if (battery.depleted && !usb_mode && !power_prepared) {
+        if ((battery.depleted || battery_shutdown_started) && !usb_mode && !power_prepared) {
             if (!battery_deadline_us) battery_deadline_us = esp_timer_get_time() + battery_shutdown_budget_us;
             pending_power = {pico_page::PowerAction::Shutdown, false, false, true};
             if (sleep_requested && !app->pending_frame()) {
@@ -829,6 +832,7 @@ void pico_page::runtime::run() {
         if (power_request.action != pico_page::PowerAction::None && !usb_mode && !network_busy &&
             !physical_source && !pico_page::console::transfer_active()) {
             sleep_requested = false;
+            battery_shutdown_started |= power_request.battery_depleted;
             if (power_prepared || app->prepare_power(power_request)) {
                 if (!power_prepared) {
                     present(*app);

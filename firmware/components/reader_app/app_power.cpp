@@ -162,10 +162,7 @@ void ReaderApp::Impl::track_battery_level() {
     if (!battery_charging)
         for (const int threshold : {low_battery_percent, 10, 5}) if (*battery_percent <= threshold) level = threshold;
     if (level < battery_level) battery_notice_pending = true;
-    if (level == 100) {
-        battery_notice_pending = false;
-        if (!battery_notice.empty() && message == battery_notice) message.clear();
-    }
+    if (level == 100) battery_notice_pending = !battery_notice.empty() && message == battery_notice;
     battery_level = level;
 }
 
@@ -193,6 +190,11 @@ void ReaderApp::Impl::release_power_work() {
 
 bool ReaderApp::Impl::prepare_battery_shutdown() {
     if (display.busy() || usb_prepared || view == View::PowerOff || !statistics_worker_idle()) return false;
+    cancel_sync();
+    abandon_content();
+    if (counting_job) counting_job->cancel();
+    for (const auto* job : {&foreground_job, &cover_job, &counting_job, &save_job, &bookmark_job})
+        if (*job && (*job)->started() && !(*job)->done()) return false;
     release_power_work();
     power_reading = has_book() && session.visible_record() && card_available;
     if (view == View::Sleeping) power_progress_saved = !session.needs_save();

@@ -320,7 +320,8 @@ class ReaderApp {
      * Validates the power request, attempts required saves and starts irreversible teardown.
      * True means teardown has begun. False includes invalid/busy requests, insufficient installation
      * power and save failure; an explicit previously offered without-save choice may bypass saving.
-     * A battery_depleted request returns false only while a frame or statistics write is pending; retry it.
+     * A battery_depleted request cancels background work and returns false while a frame or worker is
+     * still active; retry it until it succeeds, because the current page may no longer be complete.
      */
     bool prepare_power(PowerRequest request);
     /** Closes card consumers after the final frame attempt, even if presentation failed. */

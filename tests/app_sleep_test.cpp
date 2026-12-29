@@ -744,8 +744,12 @@ void run_battery_checks(const Context& ctx) {
         driver.key(Input::K3); driver.present(); driver.complete_content();
         silent(10); silent(6);
         notify(5);
-        app.set_battery(5, true); assert(app.pending_frame() && app.status().empty()); driver.present();
-        app.poll_background(); assert(!app.pending_frame() && app.status().empty());
+        const auto plugged_in = [&] {
+            app.set_battery(5, true); assert(!app.pending_frame());
+            app.poll_background(); assert(app.pending_frame() && app.status().empty()); driver.present();
+            app.set_battery(5, true); app.poll_background(); assert(!app.pending_frame() && app.status().empty());
+        };
+        plugged_in();
         app.set_battery(18, false); driver.present(); app.poll_background();
         assert(app.status() == "电量 18%，请充电"); driver.present();
         driver.key(Input::K3); driver.present(); driver.complete_content();
@@ -757,6 +761,43 @@ void run_battery_checks(const Context& ctx) {
         app.poll_background();
         assert(app.view() == View::Reading && app.status() == "电量 9%，请充电");
         driver.present();
+        notify(4);
+        plugged_in();
+    }
+    {
+        const auto root = prepare("NoticeFullscreen");
+        fs::remove(root / "PicoPage/settings.toml");
+        write(root / "PicoPage/settings.toml", "schema_version = 1\n[onboarding]\ndone = true\n");
+        ReaderApp app(root.string(), "battery-fullscreen", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content(); driver.key(Input::K3); driver.present(); driver.complete_content();
+        const auto clean = app.canvas().pixels();
+        for (const int percent : {20, 10}) {
+            app.set_battery(percent); app.poll_background(); driver.present();
+            assert(app.status() == "电量 " + std::to_string(percent) + "%，请充电" && app.canvas().pixels() != clean);
+        }
+        app.set_battery(10, true); app.poll_background(); driver.present();
+        assert(app.status().empty() && app.canvas().pixels() == clean);
+    }
+    {
+        const auto root = prepare("NoticeSettings");
+        ReaderApp app(root.string(), "battery-settings", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present();
+        driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+        const auto plain = footer_pixels(app, 0, 684);
+        app.set_battery(20); app.poll_background();
+        assert(app.pending_frame() && app.pending_frame()->region && app.pending_frame()->region->y == 1144);
+        driver.present(); assert(footer_pixels(app, 0, 684) != plain);
+        app.set_battery(20, true); app.poll_background(); driver.present();
+        assert(footer_pixels(app, 0, 684) == plain);
+        driver.tap(Control::Back); driver.present();
+        write(root / "PicoPage/settings.toml", read(root / "PicoPage/settings.toml") + "[power]\nauto_sleep_minutes = \"soon\"\n");
+        driver.tap(Control::Settings); driver.present(); assert(app.view() == View::Settings);
+        const auto problem = footer_pixels(app, 0, 684);
+        assert(problem != plain);
+        app.set_battery(10, false); app.poll_background();
+        if (app.pending_frame()) driver.present();
+        assert(footer_pixels(app, 0, 684) == problem);
     }
     const PowerRequest depleted{PowerAction::Shutdown, false, false, true};
     const auto shut_down = [&](ReaderApp& app) {
@@ -774,6 +815,24 @@ void run_battery_checks(const Context& ctx) {
         assert(app.close_power_files() && !app.content_busy() && !app.save_due() && !app.take_network_request());
         assert(app.status().find("充电后开机 长按电源键") != std::string::npos);
     };
+    {
+        const auto root = prepare("SlowSave");
+        ReaderApp app(root.string(), "battery-slow-save", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        driver.key(Input::K3);
+        const auto anchor = app.pending_frame()->anchor;
+        app.complete_frame(true);
+        ContentJob::delay_starts_for_test(ContentJob::Kind::SaveProgress, std::chrono::milliseconds(1500));
+        app.save_progress(); assert(app.save_busy());
+        ContentJob::delay_starts_for_test(ContentJob::Kind::SaveProgress, std::chrono::milliseconds{});
+        const auto asked = std::chrono::steady_clock::now();
+        assert(!app.prepare_power(depleted));
+        assert(std::chrono::steady_clock::now() - asked < std::chrono::milliseconds(700));
+        assert(app.view() == View::Reading);
+        shut_down(app);
+        assert(app.saved_record()->anchor == anchor && app.status().find("阅读位置 已保存") != std::string::npos);
+    }
     const auto position_cache = [](const fs::path& root) {
         return read(root / "PicoPage/cache" / FileStore::position_cache_name("Books/book.epub"));
     };

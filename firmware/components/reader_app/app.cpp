@@ -191,7 +191,8 @@ void ReaderApp::set_battery(std::optional<int> percent, bool charging, bool allo
     impl_->battery_percent = percent && *percent >= 0 && *percent <= 100 ? percent : std::nullopt;
     impl_->battery_charging = charging;
     impl_->track_battery_level();
-    if (allow_refresh && !impl_->settings.fullscreen_reading && impl_->footer_charging != charging &&
+    const bool clearing_notice = impl_->battery_level == 100 && impl_->battery_notice_pending;
+    if (allow_refresh && !clearing_notice && !impl_->settings.fullscreen_reading && impl_->footer_charging != charging &&
         impl_->view == View::Reading &&
         impl_->footer_device == reading_footer::Device::Battery &&
         !impl_->display.busy() && !impl_->content_loading && !impl_->image_viewing &&
@@ -1097,14 +1098,14 @@ const char *ReaderApp::background_state() const {
     return "counting";
 }
 void ReaderApp::Impl::present_footer_notice() {
-    if (view == View::Library && uncut_top(footer_zone) < footer_zone) {
-        draw_library(); overlay();
-        return;
-    }
-    int top = reading_status_top();
+    const auto moves_controls = [&] { return view != View::Reading && uncut_top(footer_zone) < footer_zone; };
+    bool redraw_page = moves_controls();
     if (view == View::Reading) footer();
-    else if (view == View::Library) top = footer_bar(notice(), library_page, library_pages());
-    else top = footer_bar(notice());
+    else if (view == View::Library) draw_library(false, true);
+    else draw_settings();
+    redraw_page |= moves_controls();
+    if (redraw_page) { overlay(); return; }
+    const int top = view == View::Reading ? reading_status_top() : footer_zone;
     Frame frame{{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay, RefreshIntent::Content, RefreshRegion{0, top, 684, 1216 - top}};
     frame.preserves_input_targets = view == View::Reading;
     display.present(std::move(frame));
@@ -1151,13 +1152,15 @@ void ReaderApp::poll_background(bool cancel) {
         impl_->message = impl_->tr(kSleepFallbackNotice);
         impl_->present_footer_notice();
     }
-    if (!cancel && impl_->battery_notice_pending && impl_->battery_percent && !impl_->custom_notice_pending &&
+    if (!cancel && impl_->battery_notice_pending && !impl_->custom_notice_pending &&
+        (impl_->battery_level == 100 || impl_->battery_percent) &&
         (impl_->view == View::Reading || impl_->view == View::Settings ||
          (impl_->view == View::Library && !impl_->library_listing_dirty)) &&
-        impl_->current_notice().empty() && !impl_->display.busy() && !impl_->content_loading && !impl_->image_viewing &&
+        (impl_->current_notice().empty() || impl_->current_notice() == impl_->battery_notice) && !impl_->display.busy() && !impl_->content_loading && !impl_->image_viewing &&
         !impl_->sleep_destination_captured && !impl_->sleep_wait_footer && !impl_->sleep_wait_restore_pending) {
         impl_->battery_notice_pending = false;
-        impl_->battery_notice = impl_->trf("电量 {percent}%，请充电", {{"percent", std::to_string(*impl_->battery_percent)}});
+        impl_->battery_notice = impl_->battery_level == 100 ? std::string()
+            : impl_->trf("电量 {percent}%，请充电", {{"percent", std::to_string(*impl_->battery_percent)}});
         impl_->message = impl_->battery_notice;
         impl_->present_footer_notice();
     }
