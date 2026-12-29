@@ -11,13 +11,16 @@ struct Battery {
     int percent = 0;
     int millivolts = 0;
     bool charging = false;  // Cleared when the charging status cannot be validated.
+    /** The uncharged battery stayed at the protection level, or the PMU is about to cut power.
+     * The caller must save, stop work and call power_off(). */
+    bool depleted = false;
 };
 
 /** Returns the latest validated battery snapshot, refreshed by poll(). */
 Battery battery();
 
 /**
- * Enters sleep and returns after a power-key wake or an error.
+ * Enters sleep and returns after a power-key wake, when the battery becomes depleted, or on an error.
  * The caller must finish display work, persist progress and stop network work first.
  * Touch and auxiliary keys do not wake this mode. Pending contacts are discarded,
  * including on aborted preparation; only power-key events cancel the handoff.

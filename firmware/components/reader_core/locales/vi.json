@@ -1017,7 +1017,7 @@
   "链接目标不在正文中": "Liên kết trỏ đến vị trí ngoài nội dung sách",
   "锁屏图片大小必须为 1 字节至 2 MiB。": "Ảnh màn hình ngủ phải có dung lượng từ 1 byte đến 2 MiB.",
   "长按查看": "Nhấn giữ để xem",
-  "长按电源键打开菜单，或从电源与休眠设置进入。选择后保存本地进度并关机或重启；仅保存失败时可返回或明确继续。USB 传输须先安全退出，网络任务须先结束。": "Giữ nút nguồn hoặc vào «Nguồn và chế độ ngủ» để mở menu. Máy lưu tiến độ rồi tắt hoặc khởi động lại. Nếu lưu lỗi, có thể quay lại hoặc xác nhận tiếp tục. Trước đó, thoát USB an toàn và kết thúc tác vụ mạng.",
+  "长按电源键打开菜单，或从电源与休眠设置进入。选择后保存本地进度并关机或重启；仅保存失败时可返回或明确继续。USB 传输须先安全退出，网络任务须先结束。电量过低且未充电时，设备保存阅读位置后自动关机；充电后，长按电源键开机。": "Giữ nút nguồn hoặc vào «Nguồn và chế độ ngủ» để mở menu. Máy lưu tiến độ rồi tắt hoặc khởi động lại. Nếu lưu lỗi, có thể quay lại hoặc xác nhận tiếp tục. Trước đó, thoát USB an toàn và kết thúc tác vụ mạng. Khi pin gần hết và không sạc, máy lưu vị trí đọc rồi tự tắt. Hãy sạc pin rồi nhấn giữ nút nguồn để bật máy.",
   "阅读": "Đọc sách",
   "阅读位置": "Vị trí đọc",
   "阅读位置没有保存，没有进入 USB 传输。请稍后重试。": "Chưa lưu vị trí đọc nên chưa bắt đầu truyền qua USB. Hãy thử lại sau.",
@@ -1525,5 +1525,8 @@
   "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可{press}全刷。": "Trong Cài đặt → Wi-Fi, chọn Thêm mạng. Chọn mạng gần đó và nhập mật khẩu. Máy chỉ lưu khi kết nối thành công, tối đa 5 mạng 2,4 GHz. {press} để làm mới toàn bộ khi nhập.",
   "短按电源键进入休眠，按电源键唤醒。机身三个按键不能唤醒设备。自动休眠时间可在「设置 → 电源与休眠」调整；保存失败时不会进入休眠。": "Nhấn nút nguồn để ngủ hoặc đánh thức máy. Ba phím khác không thể đánh thức máy. Chỉnh thời gian tự ngủ ở Cài đặt → Nguồn và chế độ ngủ. Nếu chưa lưu được, máy không ngủ.",
   "在「设置 → 电源与休眠」选择画面，点选后立即保存。自定义图片可固定或轮播；准备休眠期间，仅再短按电源键取消；设备忽略触摸和机身三个按键，不全刷。长按电源键仍打开电源菜单。无可用图片时显示简洁屏保。": "Chọn màn hình ngủ trong Cài đặt → Nguồn và chế độ ngủ. Máy lưu ngay. Dùng ảnh cố định hoặc luân phiên. Khi chuẩn bị ngủ, nhấn nhanh nút nguồn để hủy hoặc giữ để mở menu nguồn. Máy bỏ qua cảm ứng và ba phím, kể cả làm mới. Nếu không có ảnh phù hợp, máy hiện màn hình đơn giản.",
-  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Mở hướng dẫn ngoại tuyến ở Cài đặt → Hướng dẫn. Vuốt ngang hoặc chạm chân trang để chuyển màn hình. {press} để làm mới, chạm góc trên trái để quay lại."
+  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Mở hướng dẫn ngoại tuyến ở Cài đặt → Hướng dẫn. Vuốt ngang hoặc chạm chân trang để chuyển màn hình. {press} để làm mới, chạm góc trên trái để quay lại.",
+  "电量 {percent}%，请充电": "Pin {percent}%. Hãy sạc.",
+  "电量过低": "Hết pin",
+  "充电后开机": "Sạc rồi bật máy"
 }

@@ -62,8 +62,14 @@ enum class View {
 };
 enum class PageEffect { Off, Ripple, Diagonal, TouchPosition };
 enum class PowerAction { None, Shutdown, Restart };
-/** install requests activation of the last verified download before the restart. */
-struct PowerRequest { PowerAction action = PowerAction::None; bool without_save = false; bool install = false; };
+/**
+ * install requests activation of the last verified download before the restart. battery_depleted
+ * shuts down from any page without asking, even when saving fails.
+ */
+struct PowerRequest {
+    PowerAction action = PowerAction::None;
+    bool without_save = false, install = false, battery_depleted = false;
+};
 enum class UsbTransferAction { None, Start, Exit };
 /** Upload runs over the device access point; UploadStation over a saved network. */
 enum class PortalAction { None, Stop, Upload, UploadStation };
@@ -197,7 +203,8 @@ class ReaderApp {
     bool open_book(const std::string &relative_path);
     /** Updates the battery reading; nullopt means unknown. Call regularly on the owning task.
      * Set allow_refresh=false while input is pending or active; the snapshot still updates.
-     * Charging is independent of percentage validity and permits installation below 20%. */
+     * Charging is independent of percentage validity and permits installation below 20%.
+     * Falling to 20%, 10% and 5% while not charging queues one footer notice each. */
     void set_battery(std::optional<int> percent, bool charging = false, bool allow_refresh = true);
     /**
      * Replaces the version that update decisions treat as the running firmware. Call before
@@ -313,6 +320,8 @@ class ReaderApp {
      * Validates the power request, attempts required saves and starts irreversible teardown.
      * True means teardown has begun. False includes invalid/busy requests, insufficient installation
      * power and save failure; an explicit previously offered without-save choice may bypass saving.
+     * A battery_depleted request cancels background work and returns false while a frame or worker is
+     * still active; retry it until it succeeds, because the current page may no longer be complete.
      */
     bool prepare_power(PowerRequest request);
     /** Closes card consumers after the final frame attempt, even if presentation failed. */

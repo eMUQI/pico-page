@@ -199,7 +199,7 @@ void status(std::uint32_t id, const ReaderApp &app, bool card_available) {
           "content_busy=%d save_busy=%d save_due=%d largest_psram=%u frame=%llu frame_ok=%d "
           "purpose=%d clean=%d bytes=%u crc32=%08lx heap=%u min_heap=%u internal=%u "
           "largest_internal=%u "
-          "psram=%u stack_bytes=%u input_stack_bytes=%u input_overflows=%u battery_valid=%d battery_pct=%d importing=%d received=%llu "
+          "psram=%u stack_bytes=%u input_stack_bytes=%u input_overflows=%u battery_valid=%d battery_pct=%d battery_mv=%d charging=%d depleted=%d importing=%d received=%llu "
           "tx_failures=%lu uptime_ms=%llu copy_ms=%u power_ms=%u draw_ms=%u "
           "cache_total=%u cache_target=%u cache_evictions=%llu cache_body=%u cache_next=%u cache_bitmap=%u bitmap_hits=%llu cache_chapter=%u chapter_prefetch_hits=%llu cache_stream=%u cache_pages=%u cache_covers=%u "
           "glyph_ui_bytes=%u glyph_body_bytes=%u glyph_ui=%u glyph_body=%u advances_ui=%u advances_body=%u\n",
@@ -222,7 +222,7 @@ void status(std::uint32_t id, const ReaderApp &app, bool card_available) {
           static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
           static_cast<unsigned>(input.stack_free_bytes), static_cast<unsigned>(input.overflows), battery.valid,
-          battery.percent, !!transfer,
+          battery.percent, battery.millivolts, battery.charging, battery.depleted, !!transfer,
           static_cast<unsigned long long>(transfer ? transfer->received() : 0),
           static_cast<unsigned long>(reply_failures),
           static_cast<unsigned long long>(esp_timer_get_time() / 1000),

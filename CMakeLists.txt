@@ -21,6 +21,12 @@ target_include_directories(power_key_test PRIVATE firmware/components/platform_r
 target_compile_features(power_key_test PRIVATE cxx_std_17)
 target_compile_options(power_key_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME power_key COMMAND power_key_test)
+add_executable(battery_guard_test tests/battery_guard_test.cpp)
+target_include_directories(battery_guard_test PRIVATE firmware/components/platform_read_pico/include
+    firmware/components/platform_contract/include)
+target_compile_features(battery_guard_test PRIVATE cxx_std_17)
+target_compile_options(battery_guard_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME battery_guard COMMAND battery_guard_test)
 add_subdirectory(firmware/components/reader_core)
 add_subdirectory(firmware/components/platform_contract)
 add_subdirectory(firmware/components/reader_input)

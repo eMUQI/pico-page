@@ -190,7 +190,9 @@ bool ReaderApp::open_book(const std::string &path) {
 void ReaderApp::set_battery(std::optional<int> percent, bool charging, bool allow_refresh) {
     impl_->battery_percent = percent && *percent >= 0 && *percent <= 100 ? percent : std::nullopt;
     impl_->battery_charging = charging;
-    if (allow_refresh && !impl_->settings.fullscreen_reading && impl_->footer_charging != charging &&
+    impl_->track_battery_level();
+    const bool clearing_notice = impl_->battery_level == 100 && impl_->battery_notice_pending;
+    if (allow_refresh && !clearing_notice && !impl_->settings.fullscreen_reading && impl_->footer_charging != charging &&
         impl_->view == View::Reading &&
         impl_->footer_device == reading_footer::Device::Battery &&
         !impl_->display.busy() && !impl_->content_loading && !impl_->image_viewing &&
@@ -758,22 +760,16 @@ void ReaderApp::power_unavailable(const std::string& message) {
     impl_->overlay();
 }
 bool ReaderApp::prepare_power(PowerRequest request) {
+    if (request.battery_depleted) return impl_->prepare_battery_shutdown();
     const bool install = request.install && request.action == PowerAction::Restart && !request.without_save &&
         impl_->view == View::Update && impl_->update_page == Impl::UpdatePage::Ready && impl_->update_ready;
     if (request.action == PowerAction::None || request.install != install ||
         (!install && impl_->view != View::PowerMenu) ||
         request.action != impl_->power_selected || impl_->display.busy() || impl_->active_network ||
         impl_->usb_prepared || (request.without_save && !impl_->power_save_failed)) return false;
-    bool saved = !request.without_save && impl_->persist();
-    std::string unsaved = saved || request.without_save ? "" : impl_->session.needs_save() ? impl_->tr("阅读位置") : impl_->tr("书签");
-    std::string detail;
-    const bool reading = impl_->has_book() && impl_->session.visible_record() && impl_->card_available;
-    if (saved && reading) {
-        saved = impl_->store.save_last_book(impl_->book_path, detail) == StoreStatus::Ok;
-        if (saved) { impl_->last_recorded = impl_->book_path; impl_->recent_save_failed = false; }
-        else unsaved = impl_->tr("最近阅读记录");
-    }
-    impl_->power_reading = reading;
+    impl_->power_reading = impl_->has_book() && impl_->session.visible_record() && impl_->card_available;
+    std::string unsaved;
+    const bool saved = !request.without_save && impl_->save_for_power(unsaved);
     if (install) {
         if (const auto battery = impl_->update_battery_block(); !battery.empty()) {
             impl_->power_request = {}; impl_->power_selected = PowerAction::None;
@@ -801,9 +797,7 @@ bool ReaderApp::prepare_power(PowerRequest request) {
         return false;
     }
     impl_->remember_position();
-    impl_->cancel_sync();
-    impl_->drain_save(); impl_->abandon_content(); impl_->take_foreground_job();
-    impl_->stop_covers(); impl_->clear_prefetch(); impl_->stop_counting_job();
+    impl_->release_power_work();
     impl_->power_return.reset();
     impl_->power_request = {};
     if (install) impl_->draw_installing();
@@ -1103,6 +1097,19 @@ const char *ReaderApp::background_state() const {
     if (impl_->pages_failed) return "failed";
     return "counting";
 }
+void ReaderApp::Impl::present_footer_notice() {
+    const auto moves_controls = [&] { return view != View::Reading && uncut_top(footer_zone) < footer_zone; };
+    bool redraw_page = moves_controls();
+    if (view == View::Reading) footer();
+    else if (view == View::Library) draw_library(false, true);
+    else draw_settings();
+    redraw_page |= moves_controls();
+    if (redraw_page) { overlay(); return; }
+    const int top = view == View::Reading ? reading_status_top() : footer_zone;
+    Frame frame{{"ui", 0, 0, ++ui_sequence}, {}, FramePurpose::Overlay, RefreshIntent::Content, RefreshRegion{0, top, 684, 1216 - top}};
+    frame.preserves_input_targets = view == View::Reading;
+    display.present(std::move(frame));
+}
 void ReaderApp::poll_background(bool cancel) {
     if (impl_->view == View::PowerOff) return;
     if (cancel && impl_->body_images_pending && !impl_->inline_image_pending && !impl_->display.busy())
@@ -1143,16 +1150,19 @@ void ReaderApp::poll_background(bool cancel) {
         ESP_LOGW("reader_app", "Sleep image notice: %s", impl_->custom_notice.c_str());
 #endif
         impl_->message = impl_->tr(kSleepFallbackNotice);
-        if (impl_->view == View::Library && impl_->uncut_top(Impl::footer_zone) < Impl::footer_zone) {
-            impl_->draw_library(); impl_->overlay();
-        } else {
-            int top = impl_->reading_status_top();
-            if (impl_->view == View::Reading) impl_->footer();
-            else if (impl_->view == View::Library) top = impl_->footer_bar(impl_->notice(), impl_->library_page, impl_->library_pages());
-            else top = impl_->footer_bar(impl_->notice());
-            impl_->display.present({{"ui", 0, 0, ++impl_->ui_sequence}, {}, FramePurpose::Overlay,
-                RefreshIntent::Content, RefreshRegion{0, top, 684, 1216 - top}});
-        }
+        impl_->present_footer_notice();
+    }
+    if (!cancel && impl_->battery_notice_pending && !impl_->custom_notice_pending &&
+        (impl_->battery_level == 100 || impl_->battery_percent) &&
+        (impl_->view == View::Reading || impl_->view == View::Settings ||
+         (impl_->view == View::Library && !impl_->library_listing_dirty)) &&
+        (impl_->current_notice().empty() || impl_->current_notice() == impl_->battery_notice) && !impl_->display.busy() && !impl_->content_loading && !impl_->image_viewing &&
+        !impl_->sleep_destination_captured && !impl_->sleep_wait_footer && !impl_->sleep_wait_restore_pending) {
+        impl_->battery_notice_pending = false;
+        impl_->battery_notice = impl_->battery_level == 100 ? std::string()
+            : impl_->trf("电量 {percent}%，请充电", {{"percent", std::to_string(*impl_->battery_percent)}});
+        impl_->message = impl_->battery_notice;
+        impl_->present_footer_notice();
     }
     if (!cancel && !impl_->pending_wifi_record.empty() && impl_->card_available &&
         !impl_->portal_live && !impl_->usb_prepared && !impl_->network_worker_id &&

@@ -336,6 +336,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool sleep_requested_by_key = false;
     bool power_save_failed = false;
     bool power_progress_saved = false, power_reading = false;
+    bool save_for_power(std::string& unsaved);
+    void release_power_work();
+    bool prepare_battery_shutdown();
     void draw_power_menu();
     void close_power_menu();
     void draw_power_state(const std::string& state, const std::vector<std::pair<std::string, std::string>>& facts);
@@ -760,6 +763,13 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_reading_totals();
     void redraw_reading_totals();
     std::optional<int> battery_percent;
+    static constexpr int low_battery_percent = 20;
+    int battery_level = 100;
+    bool battery_notice_pending = false;
+    std::string battery_notice;
+    bool battery_low() const { return battery_percent && *battery_percent <= low_battery_percent && !battery_charging; }
+    void track_battery_level();
+    void present_footer_notice();
     std::uint64_t ui_sequence = 0;
     bool book_scope = true, card_available = true, font_fallback = false, builtin_body = false, weight_unavailable = false,
          reset_overrides = false;

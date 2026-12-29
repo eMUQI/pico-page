@@ -1017,7 +1017,7 @@
   "链接目标不在正文中": "The link target is outside the book text",
   "锁屏图片大小必须为 1 字节至 2 MiB。": "Sleep images must be between 1 byte and 2 MiB.",
   "长按查看": "Hold to view",
-  "长按电源键打开菜单，或从电源与休眠设置进入。选择后保存本地进度并关机或重启；仅保存失败时可返回或明确继续。USB 传输须先安全退出，网络任务须先结束。": "Hold power for the menu, or open it in Power & sleep. Your choice saves local progress, then shuts down or restarts. Only a save error lets you return or explicitly continue. Safely exit USB transfer and finish network tasks first.",
+  "长按电源键打开菜单，或从电源与休眠设置进入。选择后保存本地进度并关机或重启；仅保存失败时可返回或明确继续。USB 传输须先安全退出，网络任务须先结束。电量过低且未充电时，设备保存阅读位置后自动关机；充电后，长按电源键开机。": "Hold power for the menu, or open it in Power & sleep. Your choice saves local progress, then shuts down or restarts. Only a save error lets you return or explicitly continue. Safely exit USB transfer and finish network tasks first. When the battery is nearly empty and not charging, the device saves your reading position and shuts down. Charge it, then hold power to turn it on.",
   "阅读": "Reading",
   "阅读位置": "Reading position",
   "阅读位置没有保存，没有进入 USB 传输。请稍后重试。": "Reading position not saved. USB transfer did not start. Try again later.",
@@ -1525,5 +1525,8 @@
   "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可{press}全刷。": "In Settings → Wi-Fi, tap Add network. Select a nearby network and enter its password. It is saved only after connection. You can save up to five 2.4 GHz networks. {press} to refresh while typing.",
   "短按电源键进入休眠，按电源键唤醒。机身三个按键不能唤醒设备。自动休眠时间可在「设置 → 电源与休眠」调整；保存失败时不会进入休眠。": "Press power to sleep or wake. The other three keys cannot wake the device. Set auto sleep in Settings → Power & sleep. Save errors prevent sleep.",
   "在「设置 → 电源与休眠」选择画面，点选后立即保存。自定义图片可固定或轮播；准备休眠期间，仅再短按电源键取消；设备忽略触摸和机身三个按键，不全刷。长按电源键仍打开电源菜单。无可用图片时显示简洁屏保。": "Choose a sleep screen in Settings → Power & sleep. Changes save immediately. Use a fixed image or rotate images. During sleep preparation, press power to cancel or hold it for the power menu. Touch and the three keys are ignored, including refresh. A simple screen appears if no image is usable.",
-  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Open this guide offline in Settings → Help. Swipe left or right or tap the footer to turn screens. {press} to refresh. Tap the top left to go back."
+  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Open this guide offline in Settings → Help. Swipe left or right or tap the footer to turn screens. {press} to refresh. Tap the top left to go back.",
+  "电量 {percent}%，请充电": "Battery {percent}%. Charge now.",
+  "电量过低": "Battery empty",
+  "充电后开机": "Charge, then turn on"
 }
