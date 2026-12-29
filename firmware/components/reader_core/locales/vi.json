@@ -1490,6 +1490,8 @@
   "左键": "Phím trái",
   "中键": "Phím giữa",
   "右键": "Phím phải",
+  "按中键": "Nhấn phím giữa",
+  "长按中键": "Giữ phím giữa",
   "回到主页": "Trang chủ",
   "不设置": "Chưa đặt",
   "无动作": "Không làm gì",
@@ -1516,12 +1518,12 @@
   "长按触发后，松手不再执行短按动作。": "Sau khi nhấn giữ, thả phím sẽ không kích hoạt thao tác nhấn nhanh.",
   "点屏幕右侧，或向左滑。": "Chạm bên phải hoặc vuốt sang trái.",
   "点屏幕左侧，或向右滑。": "Chạm bên trái hoặc vuốt sang phải.",
-  "快速模式可能减少灰阶或更易留下残影。长按中键可全刷当前画面。": "Chế độ nhanh có thể giảm mức xám hoặc để lại bóng mờ. Giữ phím giữa để làm mới toàn màn hình.",
-  "局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。长按中键可立即全刷。": "Chọn số trang làm mới một phần giữa hai lần làm mới toàn bộ. Chu kỳ càng ngắn, bóng mờ càng ít. Giữ phím giữa để làm mới toàn bộ ngay.",
+  "快速模式可能减少灰阶或更易留下残影。{press}可全刷当前画面。": "Chế độ nhanh có thể giảm mức xám hoặc để lại bóng mờ. {press} để làm mới toàn màn hình.",
+  "局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。{press}可立即全刷。": "Chọn số trang làm mới một phần giữa hai lần làm mới toàn bộ. Chu kỳ càng ngắn, bóng mờ càng ít. {press} để làm mới toàn bộ ngay.",
   "短按左键、中键、右键分别为「{left}」「{middle}」「{right}」。在「设置 → 阅读 → 按键」更改短按和长按动作。长按中键全刷。": "Nhấn nhanh từ trái sang phải: {left}, {middle}, {right}. Đổi thao tác nhấn nhanh và nhấn giữ ở Cài đặt → Đọc sách → Phím. Giữ phím giữa để làm mới toàn bộ.",
-  "画面有残影时，长按中键全刷当前画面。全刷不翻页、不关闭面板，也不确认、取消或退出传输。刷新时忽略重复请求。": "Giữ phím giữa để xóa bóng mờ. Làm mới toàn màn hình không lật trang, đóng bảng, xác nhận, hủy hay thoát chế độ truyền. Máy bỏ qua yêu cầu lặp lại khi đang làm mới.",
-  "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可长按中键全刷。": "Trong Cài đặt → Wi-Fi, chọn Thêm mạng. Chọn mạng gần đó và nhập mật khẩu. Máy chỉ lưu khi kết nối thành công, tối đa 5 mạng 2,4 GHz. Khi nhập, giữ phím giữa để làm mới toàn bộ.",
+  "画面有残影时，{press}全刷当前画面。全刷不翻页、不关闭面板，也不确认、取消或退出传输。刷新时忽略重复请求。": "{press} để xóa bóng mờ. Làm mới toàn màn hình không lật trang, đóng bảng, xác nhận, hủy hay thoát chế độ truyền. Máy bỏ qua yêu cầu lặp lại khi đang làm mới.",
+  "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可{press}全刷。": "Trong Cài đặt → Wi-Fi, chọn Thêm mạng. Chọn mạng gần đó và nhập mật khẩu. Máy chỉ lưu khi kết nối thành công, tối đa 5 mạng 2,4 GHz. {press} để làm mới toàn bộ khi nhập.",
   "短按电源键进入休眠，按电源键唤醒。机身三个按键不能唤醒设备。自动休眠时间可在「设置 → 电源与休眠」调整；保存失败时不会进入休眠。": "Nhấn nút nguồn để ngủ hoặc đánh thức máy. Ba phím khác không thể đánh thức máy. Chỉnh thời gian tự ngủ ở Cài đặt → Nguồn và chế độ ngủ. Nếu chưa lưu được, máy không ngủ.",
   "在「设置 → 电源与休眠」选择画面，点选后立即保存。自定义图片可固定或轮播；准备休眠期间，仅再短按电源键取消；设备忽略触摸和机身三个按键，不全刷。长按电源键仍打开电源菜单。无可用图片时显示简洁屏保。": "Chọn màn hình ngủ trong Cài đặt → Nguồn và chế độ ngủ. Máy lưu ngay. Dùng ảnh cố định hoặc luân phiên. Khi chuẩn bị ngủ, nhấn nhanh nút nguồn để hủy hoặc giữ để mở menu nguồn. Máy bỏ qua cảm ứng và ba phím, kể cả làm mới. Nếu không có ảnh phù hợp, máy hiện màn hình đơn giản.",
-  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。长按中键全刷，点左上角返回。": "Mở hướng dẫn ngoại tuyến ở Cài đặt → Hướng dẫn. Vuốt ngang hoặc chạm chân trang để chuyển màn hình. Giữ phím giữa để làm mới, chạm góc trên trái để quay lại."
+  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Mở hướng dẫn ngoại tuyến ở Cài đặt → Hướng dẫn. Vuốt ngang hoặc chạm chân trang để chuyển màn hình. {press} để làm mới, chạm góc trên trái để quay lại."
 }

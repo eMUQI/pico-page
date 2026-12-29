@@ -642,18 +642,22 @@ void ReaderApp::Impl::draw_help() {
     const auto& content = kHelpPages[help_page];
     header(tr(content.title), Back, tr("使用说明"));
     if (help_page == 2) { draw_help_demo(); return; }
-    const auto bindings = help_page == 1 ? trf(content.sections.front().body, {
-        {"left", key_action_name(settings.keys[KeyBinding::K1])},
-        {"middle", key_action_name(settings.keys[KeyBinding::K2])},
-        {"right", key_action_name(settings.keys[KeyBinding::K3])}}) : std::string{};
+    const auto body_text = [&](const char* source) {
+        const std::string_view body = source;
+        if (body.find("{left}") != body.npos)
+            return trf(source, {{"left", key_action_name(settings.keys[KeyBinding::K1])},
+                                {"middle", key_action_name(settings.keys[KeyBinding::K2])},
+                                {"right", key_action_name(settings.keys[KeyBinding::K3])}});
+        if (body.find("{press}") != body.npos) return trf(source, {{"press", refresh_press()}});
+        return std::string(tr(source));
+    };
     const int bottom = help_page == 0 ? 1030 : help_page == 1 ? 1086 : 1128;
     const auto lay_out = [&](int size, int line, int gap, bool draw) {
         int y = 136;
         for (const auto& section : content.sections) {
             if (draw) label(tr(section.title), page_left, y, 28, page_width, 1, true);
             y += 44;
-            const auto body = help_page == 1 && &section == &content.sections.front() ? bindings.c_str() : tr(section.body);
-            y += wrapped(body, page_left, y, page_width, size, draw, 1, line) + gap;
+            y += wrapped(body_text(section.body), page_left, y, page_width, size, draw, 1, line) + gap;
         }
         return y - gap;
     };

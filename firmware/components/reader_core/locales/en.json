@@ -1490,6 +1490,8 @@
   "左键": "Left key",
   "中键": "Middle key",
   "右键": "Right key",
+  "按中键": "Press the middle key",
+  "长按中键": "Hold the middle key",
   "回到主页": "Home",
   "不设置": "Not set",
   "无动作": "No action",
@@ -1516,12 +1518,12 @@
   "长按触发后，松手不再执行短按动作。": "After a long press, releasing the key does nothing.",
   "点屏幕右侧，或向左滑。": "Tap the right side or swipe left.",
   "点屏幕左侧，或向右滑。": "Tap the left side or swipe right.",
-  "快速模式可能减少灰阶或更易留下残影。长按中键可全刷当前画面。": "Fast mode may reduce gray levels or leave more ghosting. Hold the middle key for a full refresh.",
-  "局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。长按中键可立即全刷。": "Choose how many partial refreshes precede a full refresh. Shorter intervals clear ghosting more often. Hold the middle key for a full refresh.",
+  "快速模式可能减少灰阶或更易留下残影。{press}可全刷当前画面。": "Fast mode may reduce gray levels or leave more ghosting. {press} for a full refresh.",
+  "局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。{press}可立即全刷。": "Choose how many partial refreshes precede a full refresh. Shorter intervals clear ghosting more often. {press} for a full refresh.",
   "短按左键、中键、右键分别为「{left}」「{middle}」「{right}」。在「设置 → 阅读 → 按键」更改短按和长按动作。长按中键全刷。": "Short presses from left to right: {left}, {middle}, {right}. Change short and long presses in Settings → Reading → Keys. Hold the middle key for a full refresh.",
-  "画面有残影时，长按中键全刷当前画面。全刷不翻页、不关闭面板，也不确认、取消或退出传输。刷新时忽略重复请求。": "Hold the middle key to clear ghosting. A full refresh does not turn pages, close panels, confirm, cancel, or exit transfers. Repeated requests during a refresh are ignored.",
-  "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可长按中键全刷。": "In Settings → Wi-Fi, tap Add network. Select a nearby network and enter its password. It is saved only after connection. You can save up to five 2.4 GHz networks. Hold the middle key to refresh while typing.",
+  "画面有残影时，{press}全刷当前画面。全刷不翻页、不关闭面板，也不确认、取消或退出传输。刷新时忽略重复请求。": "{press} to clear ghosting. A full refresh does not turn pages, close panels, confirm, cancel, or exit transfers. Repeated requests during a refresh are ignored.",
+  "在「设置 → Wi-Fi」点「添加网络」，从附近的网络中选择，用屏幕键盘输入密码。连接成功后才保存。只支持 2.4 GHz 网络，最多保存 5 个。输入时仍可{press}全刷。": "In Settings → Wi-Fi, tap Add network. Select a nearby network and enter its password. It is saved only after connection. You can save up to five 2.4 GHz networks. {press} to refresh while typing.",
   "短按电源键进入休眠，按电源键唤醒。机身三个按键不能唤醒设备。自动休眠时间可在「设置 → 电源与休眠」调整；保存失败时不会进入休眠。": "Press power to sleep or wake. The other three keys cannot wake the device. Set auto sleep in Settings → Power & sleep. Save errors prevent sleep.",
   "在「设置 → 电源与休眠」选择画面，点选后立即保存。自定义图片可固定或轮播；准备休眠期间，仅再短按电源键取消；设备忽略触摸和机身三个按键，不全刷。长按电源键仍打开电源菜单。无可用图片时显示简洁屏保。": "Choose a sleep screen in Settings → Power & sleep. Changes save immediately. Use a fixed image or rotate images. During sleep preparation, press power to cancel or hold it for the power menu. Touch and the three keys are ignored, including refresh. A simple screen appears if no image is usable.",
-  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。长按中键全刷，点左上角返回。": "Open this guide offline in Settings → Help. Swipe left or right or tap the footer to turn screens. Hold the middle key to refresh. Tap the top left to go back."
+  "随时从「设置 → 使用说明」打开。本说明无需联网，可左右轻扫或点页脚翻屏。{press}全刷，点左上角返回。": "Open this guide offline in Settings → Help. Swipe left or right or tap the footer to turn screens. {press} to refresh. Tap the top left to go back."
 }

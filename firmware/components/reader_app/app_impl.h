@@ -2386,6 +2386,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     KeyBinding editing_key = KeyBinding::K1;
     const char* key_name(KeyBinding binding) const;
     const char* key_action_name(KeyAction action, bool hold = false) const;
+    const char* refresh_press() const {
+        return settings.keys[KeyBinding::K2] == KeyAction::Refresh ? tr("按中键") : tr("长按中键");
+    }
     void draw_key_settings();
     void draw_key_choice();
     void key_settings_control(int id);
@@ -2425,7 +2428,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (refresh_from_settings) draw_reading_settings();
         else if (!panel_background(752, false)) return;
         view = View::RefreshConfirm;
-        sheet(tr("改用快速刷新？"), {tr("快速模式可能减少灰阶或更易留下残影。长按中键可全刷当前画面。")},
+        sheet(tr("改用快速刷新？"), {trf("快速模式可能减少灰阶或更易留下残影。{press}可全刷当前画面。", {{"press", refresh_press()}})},
               tr("确认前保留当前刷新模式。"));
         actions({Back, trf("保持{mode}", {{"mode", refresh_name(edit_snapshot.config.settings)}})}, {RefreshAccept, tr("改用快速")});
     }
@@ -2453,7 +2456,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             hits.push_back({684 - edge - 2 * cell_width, y, cell_width, cell_height, IntervalMore});
             hits.push_back({684 - edge - cell_width, y, edge + cell_width, cell_height, IntervalMoreTen});
         }
-        const int bottom = note(tr("局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。长按中键可立即全刷。"), y + cell_height + 44);
+        const int bottom = note(trf("局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。{press}可立即全刷。", {{"press", refresh_press()}}), y + cell_height + 44);
         note(trf("可设为 0 至 {max} 页，0 表示不自动全刷。", {{"max", std::to_string(ReaderSettings::max_full_refresh_pages)}}), bottom + 16);
     }
     bool wifi_enabled() const {

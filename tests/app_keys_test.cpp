@@ -123,6 +123,23 @@ void reading_keys_test(const fs::path& root, const fs::path& fixtures, bool asyn
     driver.present();
 }
 
+void refresh_hint_test(const fs::path& root) {
+    const auto confirmation = [&](const char* name, const std::string& keys) {
+        write(root / name / "PicoPage/settings.toml", "schema_version=1\n" + keys);
+        ReaderApp app((root / name).string());
+        Driver driver{app};
+        assert(app.initialize()); driver.present();
+        driver.tap(Control::Settings); driver.present();
+        driver.tap(Control::Refresh); driver.present();
+        driver.tap(Control::RefreshFast); driver.present();
+        assert(app.view() == View::RefreshConfirm);
+        return app.canvas().pixels();
+    };
+    const auto unchanged = confirmation("default", "");
+    assert(confirmation("other-key", "[keys]\nk1='home'\n") == unchanged);
+    assert(confirmation("middle-key", "[keys]\nk2='toolbar'\n") != unchanged);
+}
+
 void edge_swipe_test(const fs::path& root, const fs::path& fixtures) {
     fs::create_directories(root / "Books");
     for (int i = 0; i < 12; ++i)
@@ -243,6 +260,7 @@ void run_app_keys_suite(const Context& ctx) {
     for (bool async : {false, true})
         reading_keys_test(ctx.card / (async ? "async" : "sync"), ctx.fixtures, async);
     protected_keys_test(ctx.card / "protected", ctx.fixtures);
+    refresh_hint_test(ctx.card / "hint");
     edge_swipe_test(ctx.card / "swipe", ctx.fixtures);
 }
 
