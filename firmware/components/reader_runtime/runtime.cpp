@@ -40,6 +40,7 @@ struct PresentedInputFrame {
 };
 std::optional<PresentedInputFrame> last_input_frame;
 constexpr std::int64_t portal_idle_us = 600'000'000;
+constexpr std::int64_t battery_shutdown_budget_us = 30'000'000;
 constexpr char manual_paused[] = "手动连接已暂停，点「立即连接」可恢复。";
 namespace diag = pico_page::diagnostics;
 namespace platform = pico_page::platform;
@@ -713,6 +714,7 @@ void pico_page::runtime::run() {
     bool network_busy = false, sleep_requested = false, refresh_only = false;
     pico_page::PowerRequest pending_power;
     bool power_prepared = false;
+    std::int64_t battery_deadline_us = 0;
     std::shared_ptr<std::atomic_bool> portal_stop;
     std::optional<pico_page::PortalStatus> deferred_portal_failure;
     std::uint64_t input_sequence = 0, physical_sequence = 0, physical_source = 0;
@@ -739,7 +741,7 @@ void pico_page::runtime::run() {
             app->view() != pico_page::View::PowerOff && !app->update_busy();
     };
     const auto begin_sleep = [&] {
-        if (!app->begin_sleep()) return;
+        if (pending_power.action != pico_page::PowerAction::None || !app->begin_sleep()) return;
         usb_start.reset();
         app->cancel_usb_start();
         sleep_requested = true;
@@ -764,6 +766,7 @@ void pico_page::runtime::run() {
                     ESP_LOGW(tag, "Sleep failed: %s", error.c_str());
             }
             if (sleep_input.kind == pico_page::platform::EventKind::Power) sleep_input = {};
+            if (slept && pico_page::platform::battery().depleted) return true;
             if (!slept) resume_input.begin();
             if (sleep_input.kind == pico_page::platform::EventKind::SdRemoved) return true;
             if (const auto issue = pico_page::platform::check_card_after_sleep()) app->card_unavailable(*issue);
@@ -803,6 +806,25 @@ void pico_page::runtime::run() {
         }
         const auto requested_power = app->take_power_request();
         if (requested_power.action != pico_page::PowerAction::None) { pending_power = requested_power; }
+        if (battery.depleted && !usb_mode && !power_prepared) {
+            if (!battery_deadline_us) battery_deadline_us = esp_timer_get_time() + battery_shutdown_budget_us;
+            pending_power = {pico_page::PowerAction::Shutdown, false, false, true};
+            if (sleep_requested && !app->pending_frame()) {
+                app->stop_wifi();
+                app->cancel_sleep();
+                sleep_requested = false;
+            }
+            if (network_busy && !app->pending_frame()) app->stop_wifi();
+            if (portal_stop) portal_stop->store(true);
+        } else if (!power_prepared) {
+            battery_deadline_us = 0;
+            if (pending_power.battery_depleted) pending_power = {};
+        }
+        if (battery_deadline_us && esp_timer_get_time() >= battery_deadline_us) {
+            ESP_LOGE(tag, "Battery shutdown overran its budget; cutting power");
+            if (!pico_page::platform::power_off(error)) ESP_LOGE(tag, "PMU power-off: %s", error.c_str());
+            battery_deadline_us += battery_shutdown_budget_us;
+        }
         const auto power_request = pending_power;
         if (power_request.action != pico_page::PowerAction::None && !usb_mode && !network_busy &&
             !physical_source && !pico_page::console::transfer_active()) {
@@ -813,7 +835,7 @@ void pico_page::runtime::run() {
                     app->stop_wifi();
                     power_prepared = true;
                 }
-                if (radio_active.load() || (power_request.install && app->pending_frame())) {
+                if (radio_active.load() || ((power_request.install || power_request.battery_depleted) && app->pending_frame())) {
                     vTaskDelay(pdMS_TO_TICKS(20));
                     continue;
                 }
@@ -844,6 +866,11 @@ void pico_page::runtime::run() {
                 if (power_request.action == pico_page::PowerAction::Restart) esp_restart();
                 if (!pico_page::platform::power_off(error)) {
                     ESP_LOGE(tag, "PMU power-off: %s", error.c_str());
+                    if (power_request.battery_depleted) {
+                        bool slept = false;
+                        while (!pico_page::platform::sleep(error, slept)) vTaskDelay(pdMS_TO_TICKS(1000));
+                        esp_restart();
+                    }
                     app->show_power_off_help();
                     present(*app);
                     pico_page::platform::finish_power(error);

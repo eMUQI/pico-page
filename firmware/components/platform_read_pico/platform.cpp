@@ -11,6 +11,7 @@
 #include "display_geometry.h"
 #include "panel_power.h"
 #include "touch_moves.h"
+#include "pico_page/battery_guard.h"
 #include "pico_page/power_key.h"
 #include "pico_page/changed_pixels_waveform.h"
 #include "esp_attr.h"
@@ -85,6 +86,8 @@ EpdiyHighlevelState display{};
 cst836u_handle_t touch = nullptr;
 sc7a20h_handle_t accelerometer = nullptr;
 Battery battery_state{};
+BatteryGuard battery_guard;
+std::uint16_t pmu_shutdown_event = 0;
 QueueHandle_t touch_events = nullptr;
 TouchMoves touch_moves;
 SemaphoreHandle_t touch_lock = nullptr;
@@ -284,6 +287,8 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
         battery_state.percent = snapshot->soc_permille / 10;
         battery_state.millivolts = snapshot->battery_mv;
         battery_state.charging = snapshot->charge_state == PMU_CHARGE_CHARGING;
+        battery_state.depleted = battery_guard.update(battery_state, esp_timer_get_time()) ||
+                                 snapshot->power_state == PMU_PWR_SHUTDOWN_PENDING;
         if (!snapshot->pending_events) return true;
         if (!snapshot->event_ok || snapshot->event.event_id == 0) {
             // id and type read as zero when the count or the event register could not be
@@ -301,6 +306,7 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
             return failure(error, "PMU event queue did not drain", ESP_ERR_TIMEOUT);
         }
         const auto type = snapshot->event.type;
+        if (type == PMU_EVT_SHUTDOWN_REQUESTED) pmu_shutdown_event = snapshot->event.event_id;
         const auto ack = read_pico_pmu_event_ack(snapshot->event.event_id);
         if (ack != ESP_OK) return failure(error, "PMU event acknowledgement", ack);
         PowerKey::Action action = PowerKey::Action::None;
@@ -312,6 +318,12 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
         wake_press = wake_press || type == PMU_EVT_KEY_DOWN || type == PMU_EVT_KEY_SHORT;
     }
     return true;
+}
+
+esp_err_t accept_pmu_shutdown() {
+    const std::uint8_t event[] = {static_cast<std::uint8_t>(pmu_shutdown_event),
+                                  static_cast<std::uint8_t>(pmu_shutdown_event >> 8)};
+    return read_pico_pmu_cmd(PMU_CMD_SHUTDOWN_READY, event, sizeof(event));
 }
 
 bool wake_lines_idle(gpio_num_t irq, bool& idle, std::string& error) {
@@ -674,7 +686,8 @@ bool power_off(std::string& error) {
         xSemaphoreGive(touch_lock);
         return false;
     }
-    const auto result = read_pico_pmu_power_off();
+    const auto result = snapshot->power_state == PMU_PWR_SHUTDOWN_PENDING ? accept_pmu_shutdown()
+                                                                          : read_pico_pmu_power_off();
     if (result != ESP_OK) {
         failure(error, "PMU power-off", result);
         restore_sleep_io_locked(error);
@@ -926,6 +939,7 @@ bool sleep(std::string& error, bool& entered_sleep) {
     auto result = gpio_config(&config);
     SleepUsbConsole usb_console;
     bool slept = false;
+    const bool depleted_before_sleep = battery_state.depleted;
     const auto idle_deadline = esp_timer_get_time() + 2'000'000;
     while (result == ESP_OK && esp_timer_get_time() < idle_deadline) {
         bool short_press = false;
@@ -970,6 +984,10 @@ bool sleep(std::string& error, bool& entered_sleep) {
                         power_key.cancel_sleep_press();
                         error = "Sleep cancelled by power key";
                     }
+                    break;
+                }
+                if (battery_state.depleted && !depleted_before_sleep) {
+                    slept = entered_sleep;
                     break;
                 }
             }

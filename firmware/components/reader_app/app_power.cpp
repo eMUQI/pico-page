@@ -11,7 +11,6 @@ namespace pico_page {
 namespace {
 
 constexpr int kSleepCoverWidth = 684, kSleepCoverHeight = 1040;
-constexpr int kSleepCoverLowBatteryPercent = 20;
 
 bool draw_default_sleep_cover(graphics::Canvas& canvas) {
     if (canvas.width() != kSleepCoverWidth || canvas.height() < kSleepCoverHeight) return false;
@@ -155,6 +154,65 @@ void ReaderApp::Impl::draw_power_off(bool manual) {
         facts.emplace_back(tr("开机"), tr("长按电源键"));
         draw_power_state(tr("已关机"), facts);
     }
+}
+
+void ReaderApp::Impl::track_battery_level() {
+    if (!battery_charging && !battery_percent) return;
+    int level = 100;
+    if (!battery_charging)
+        for (const int threshold : {low_battery_percent, 10, 5}) if (*battery_percent <= threshold) level = threshold;
+    if (level < battery_level) battery_notice_pending = true;
+    if (level == 100) {
+        battery_notice_pending = false;
+        if (!battery_notice.empty() && message == battery_notice) message.clear();
+    }
+    battery_level = level;
+}
+
+bool ReaderApp::Impl::save_for_power(std::string& unsaved) {
+    if (!persist()) {
+        unsaved = session.needs_save() ? tr("阅读位置") : tr("书签");
+        return false;
+    }
+    if (!power_reading) return true;
+    std::string detail;
+    if (store.save_last_book(book_path, detail) != StoreStatus::Ok) {
+        unsaved = tr("最近阅读记录");
+        return false;
+    }
+    last_recorded = book_path;
+    recent_save_failed = false;
+    return true;
+}
+
+void ReaderApp::Impl::release_power_work() {
+    cancel_sync();
+    drain_save(); abandon_content(); take_foreground_job();
+    stop_covers(); clear_prefetch(); stop_counting_job();
+}
+
+bool ReaderApp::Impl::prepare_battery_shutdown() {
+    if (display.busy() || usb_prepared || view == View::PowerOff || !statistics_worker_idle()) return false;
+    release_power_work();
+    power_reading = has_book() && session.visible_record() && card_available;
+    if (view == View::Sleeping) power_progress_saved = !session.needs_save();
+    else {
+        std::string unsaved;
+        power_progress_saved = save_for_power(unsaved);
+        if (power_progress_saved && !flush_statistics_for_handoff()) return false;
+        remember_position();
+    }
+    sleep_wait_footer.reset();
+    sleep_wait_restore_pending = false;
+    power_menu_wait.reset();
+    power_return.reset();
+    power_request = {};
+    std::vector<std::pair<std::string, std::string>> facts;
+    if (power_reading) facts.emplace_back(tr("阅读位置"), power_progress_saved ? tr("已保存") : tr("没有完整保存"));
+    facts.emplace_back(tr("充电后开机"), tr("长按电源键"));
+    draw_power_state(tr("电量过低"), facts);
+    overlay(true);
+    return true;
 }
 
 void ReaderApp::Impl::close_power_menu() {
@@ -403,7 +461,7 @@ void ReaderApp::Impl::draw_sleep() {
         view = View::Sleeping;
         return;
     }
-    const bool low_battery = battery_percent && *battery_percent <= kSleepCoverLowBatteryPercent && !battery_charging;
+    const bool low_battery = battery_low();
     const auto hint = std::string(tr("已休眠")) + " · " + (low_battery ? tr("电量低，请充电")
         : sleep_onboarding ? tr("按电源键继续引导") : sleep_origin == Origin::Settings ? tr("按电源键返回设置")
         : sleep_origin == Origin::Library || !card_available ? tr("按电源键返回书库") : tr("按电源键继续阅读"));
