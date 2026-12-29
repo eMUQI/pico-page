@@ -1,5 +1,7 @@
 # Pico Page
 
+**简体中文** · [English](README.en.md)
+
 **读自己的书，接着读下去。**
 
 为 Read Pico 4.7 英寸墨水屏阅读器开发的开源阅读固件。把 EPUB、TXT 放进 TF 卡即可离线阅读，也可以与 KOReader 精确接续同一本 EPUB 的阅读位置。

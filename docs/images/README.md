@@ -6,4 +6,4 @@
 
 ## 仓库首页配图
 
-[`readme-device-gallery.webp`](readme-device-gallery.webp) 依次展示书库、全屏正文、字号预览和 KOReader 位置比较。屏幕由桌面阅读器渲染，机身由[小纸 Pico 产品页](https://dot.mindreset.tech/product/read)的正面图制作，图片权利归 MindReset。同步使用演示数据。
+[中文版](readme-device-gallery.webp)和[英文版](readme-device-gallery-en.webp)配图依次展示书库、全屏正文、字号预览和 KOReader 位置比较。桌面阅读器按对应的界面语言渲染示例书籍，同步使用演示数据。机身由[小纸 Pico 产品页](https://dot.mindreset.tech/product/read)的正面图制作，机身图片权利归 MindReset。
