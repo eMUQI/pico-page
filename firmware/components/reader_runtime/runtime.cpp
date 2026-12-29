@@ -507,6 +507,15 @@ void network_worker(void *) {
         }
     }
 }
+pico_page::Input contact_input(platform::EventKind kind) {
+    using platform::EventKind;
+    using pico_page::Input;
+    if (kind == EventKind::K1) return Input::K1;
+    if (kind == EventKind::K2) return Input::K2;
+    if (kind == EventKind::K3) return Input::K3;
+    return Input::TouchCenter;
+}
+
 pico_page::platform::PageWaveform effect_waveform(pico_page::PageEffect effect) {
     using pico_page::PageEffect;
     using pico_page::platform::PageWaveform;
@@ -701,7 +710,7 @@ void pico_page::runtime::run() {
         requests && responses && portal_events && wifi_events && portal_emit_lock &&
         xTaskCreate(network_worker, "pico_network", 16384, nullptr, 3, nullptr) == pdPASS;
     bool usb_mode = false, usb_exit_requested = false;
-    bool network_busy = false, sleep_requested = false, physical_suppressed = false;
+    bool network_busy = false, sleep_requested = false, refresh_only = false;
     pico_page::PowerRequest pending_power;
     bool power_prepared = false;
     std::shared_ptr<std::atomic_bool> portal_stop;
@@ -723,7 +732,11 @@ void pico_page::runtime::run() {
         continuous_contact = false;
         released_tap.accept({pico_page::platform::EventKind::InputReset}, presentation_sequence);
         physical_source = physical_sequence = 0;
-        physical_suppressed = false;
+        refresh_only = false;
+    };
+    const auto sleep_key_enabled = [&] {
+        return !usb_mode && app->view() != pico_page::View::PowerMenu &&
+            app->view() != pico_page::View::PowerOff && !app->update_busy();
     };
     const auto begin_sleep = [&] {
         if (!app->begin_sleep()) return;
@@ -1028,10 +1041,11 @@ void pico_page::runtime::run() {
         const auto dispatch_tap = [&](const pico_page::platform::Event& tap,
                                       const pico_page::platform::Event& end,
                                       bool allow_refresh_tap = false) {
+            const auto source = contact_input(tap.kind);
             pico_page::AppInput input{
-                {physical_sequence, pico_page::Phase::Begin, pico_page::Input::TouchCenter},
+                {physical_sequence, pico_page::Phase::Begin, source},
                 tap.kind == EventKind::Touch, tap.x, tap.y, tap.time_us < settled_us && !allow_refresh_tap,
-                pico_page::input::long_press(tap, end)};
+                pico_page::input::long_press(tap, end, app->has_key_hold(source))};
             if (input.touch) {
                 const auto gesture = pico_page::input::released_gesture(tap, end);
                 using Gesture = pico_page::input::ReleasedGesture;
@@ -1042,10 +1056,8 @@ void pico_page::runtime::run() {
                     input.event.input = gesture == Gesture::Next ? pico_page::Input::Next : pico_page::Input::Previous;
                 } else input.touch_bounds = {end.min_x, end.min_y, end.max_x, end.max_y};
             }
-            if (tap.kind == EventKind::K1) input.event.input = pico_page::Input::K1;
-            if (tap.kind == EventKind::K2) input.event.input = pico_page::Input::K2;
-            if (tap.kind == EventKind::K3) input.event.input = pico_page::Input::K3;
-            if (input.queued && !app->keyboard_visible() && !app->accepts_queued_page_turn(input)) return;
+            if ((refresh_only || pico_page::console::transfer_active()) && !app->is_force_refresh(input)) return;
+            if (input.queued && !(input.touch && app->keyboard_visible()) && !app->accepts_queued_page_turn(input)) return;
 #ifdef CONFIG_PICO_PAGE_LEGACY_PERF_LOG
             const auto dispatched = esp_timer_get_time();
 #endif
@@ -1110,8 +1122,7 @@ void pico_page::runtime::run() {
             } else app->power_unavailable(usb_mode ? "请先弹出设备并结束 USB 传输。" : "请先结束网络或传输任务。");
             present(*app);
         } else if (event.kind == EventKind::Power) {
-            if (usb_mode || app->view() == pico_page::View::PowerMenu || app->view() == pico_page::View::PowerOff ||
-                app->update_busy()) continue;
+            if (!sleep_key_enabled()) continue;
             if (sleep_requested) {
                 app->cancel_sleep();
                 sleep_requested = false;
@@ -1128,29 +1139,19 @@ void pico_page::runtime::run() {
 #endif
             if (event.phase == pico_page::platform::EventPhase::Begin) {
                 physical_source = event.sequence;
-                physical_suppressed = pico_page::console::transfer_active() && event.kind != EventKind::K2;
-                if (physical_suppressed) {
-                    physical_sequence = 0;
-                    continue;
-                }
+                refresh_only = pico_page::console::transfer_active();
                 if (input_sequence == std::numeric_limits<std::uint64_t>::max()) {
                     ESP_LOGE(tag, "Input sequence exhausted");
                     continue;
                 }
                 physical_sequence = ++input_sequence;
-                if (event.kind == EventKind::Touch && event.time_us >= settled_us &&
+                if (!refresh_only && event.kind == EventKind::Touch && event.time_us >= settled_us &&
                     app->can_drag_selection_at(event.x, event.y)) {
                     continuous_contact = true;
                     dispatch_contact(pico_page::Phase::Begin, event.x, event.y);
                     present(*app);
                     continue;
                 }
-            } else if (physical_suppressed && physical_source == event.sequence) {
-                if (event.phase != pico_page::platform::EventPhase::Move) {
-                    physical_suppressed = false;
-                    physical_source = 0;
-                }
-                continue;
             } else if (!physical_sequence || physical_source != event.sequence) {
                 continue;
             }
@@ -1182,18 +1183,17 @@ void pico_page::runtime::run() {
             if (!physical_source) physical_sequence = 0;
             present(*app);
         }
-        if (event.kind == EventKind::None && physical_source && physical_sequence &&
-            !physical_suppressed && !usb_mode && !sleep_requested &&
-            !pico_page::console::transfer_active() &&
+        if (event.kind == EventKind::None && physical_source && physical_sequence && !sleep_requested &&
             !pico_page::platform::input_waiting_before(std::numeric_limits<std::int64_t>::max())) {
             const auto now = esp_timer_get_time();
             const auto held = released_tap.due(now, presentation_sequence);
             if (held && held->sequence == physical_source && held->time_us >= settled_us &&
-                app->can_long_press_at(held->x, held->y)) {
-                const pico_page::platform::Event end{EventKind::Touch, pico_page::platform::EventPhase::End,
+                (held->kind == EventKind::Touch ? !refresh_only && !usb_mode && app->can_long_press_at(held->x, held->y)
+                                                : app->has_key_hold(contact_input(held->kind)))) {
+                const pico_page::platform::Event end{held->kind, pico_page::platform::EventPhase::End,
                                                       held->sequence, held->x, held->y, now};
                 released_tap.accept(end, presentation_sequence);
-                if (app->view() == pico_page::View::Library) {
+                if (held->kind != EventKind::Touch || app->view() == pico_page::View::Library) {
                     dispatch_tap(*held, end);
                     physical_source = physical_sequence = 0;
                 } else {
@@ -1204,6 +1204,7 @@ void pico_page::runtime::run() {
                 present(*app);
             }
         }
+        if (app->take_sleep_request() && !sleep_requested && sleep_key_enabled()) begin_sleep();
         if (!usb_mode && pico_page::console::poll(*app, pico_page::platform::card_root(), input_sequence,
                                      !network_busy && !sleep_requested && !physical_source && !resume_input.active(),
                                      !sleep_requested && !physical_source && !resume_input.active())) {

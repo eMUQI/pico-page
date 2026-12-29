@@ -123,6 +123,69 @@ static void library_file_tests(const fs::path& root) {
     fs::remove_all(root / "PicoPage");
 }
 
+static void key_settings_tests(const fs::path& root) {
+    const FileStore store(root.string());
+    const auto global = root / "PicoPage/settings.toml";
+    put(global, "schema_version = 1\n");
+    std::string error;
+    auto snapshot = store.settings_snapshot();
+    auto values = snapshot.global_settings;
+    assert(values.keys == KeySettings{});
+    values.font_size_px = 42;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    const auto baseline = get(global);
+    assert(baseline.find("[keys]") == std::string::npos);
+
+    snapshot = store.settings_snapshot();
+    values.keys[KeyBinding::K2] = KeyAction::Toolbar;
+    values.keys[KeyBinding::K3Hold] = KeyAction::Sleep;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    const auto custom = get(global);
+    assert(custom.find("[keys]") != std::string::npos && custom.find("k2 = \"toolbar\"") != std::string::npos);
+    assert(custom.find("k3_hold = \"sleep\"") != std::string::npos);
+    assert(custom.find("k1") == std::string::npos && custom.find("k3 =") == std::string::npos);
+    snapshot = store.settings_snapshot();
+    assert(snapshot.config.diagnostics.empty() && snapshot.global_settings.keys == values.keys);
+    values.keys[KeyBinding::K1] = KeyAction::Sleep;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Invalid && get(global) == custom);
+    values.keys = {};
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok && get(global) == baseline);
+
+    const std::string entries = "[keys] # physical buttons\nk1 = 'sleep' # left\nk2 = 7\nk3 = 'none'\n"
+                                "k1_hold = 'bookmark'\nk3_hold = 'back'\n";
+    put(global, baseline + entries);
+    snapshot = store.settings_snapshot();
+    values = snapshot.global_settings;
+    assert(snapshot.config.diagnostics.empty() && get(global) == baseline + entries && values.font_size_px == 42);
+    assert(values.keys.invalid(KeyBinding::K1) && values.keys[KeyBinding::K1] == KeyAction::Previous);
+    assert(values.keys.invalid(KeyBinding::K2) && values.keys[KeyBinding::K2] == KeyAction::Refresh);
+    assert(values.keys.invalid(KeyBinding::K1Hold) && values.keys[KeyBinding::K1Hold] == KeyAction::None);
+    assert(!values.keys.invalid(KeyBinding::K3) && values.keys[KeyBinding::K3] == KeyAction::None);
+    assert(!values.keys.invalid(KeyBinding::K3Hold) && values.keys[KeyBinding::K3Hold] == KeyAction::Back);
+    values.font_size_px = 44;
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    assert(get(global).find(entries) != std::string::npos);
+    snapshot = store.settings_snapshot();
+    values.keys.set_invalid(KeyBinding::K2, false);
+    assert(store.apply_settings(snapshot, values, false, error) == StoreStatus::Ok);
+    assert(get(global).find("k2 =") == std::string::npos && store.load_settings().settings.keys == values.keys);
+
+    const std::string book = "Books/keys.epub";
+    put(root / book, "book");
+    const auto sidecar = root / (book + ".picopage/settings.toml");
+    snapshot = store.settings_snapshot(book);
+    values.keys = {};
+    assert(store.apply_settings(snapshot, values, true, error) == StoreStatus::Invalid && !fs::exists(sidecar));
+    put(sidecar, "schema_version = 1\n[keys]\nk1 = 'home'\n");
+    const auto config = store.load_settings(book);
+    assert(config.diagnostics.size() == 1 && config.diagnostics.front().field == "keys");
+    assert(config.settings.keys == snapshot.global_settings.keys);
+    assert(store.apply_settings(store.settings_snapshot(), values, false, error) == StoreStatus::Ok);
+    const auto restored = get(global);
+    assert(restored.find("[keys]") == std::string::npos && restored.find("# physical buttons") != std::string::npos);
+    assert(restored.find("# left") != std::string::npos && store.load_settings().settings.keys == KeySettings{});
+}
+
 static void timezone_settings_tests(const fs::path& root) {
     const FileStore store(root.string());
     const auto global = root / "PicoPage/settings.toml";
@@ -1150,6 +1213,7 @@ int main() {
     clock_sync_tests(root / "clock");
     library_file_tests(root / "library");
     timezone_settings_tests(root / "timezone");
+    key_settings_tests(root / "keys");
 
     fs::remove_all(root);
     std::cout << "store: committed recovery, configuration, cache and bookmark boundaries passed\n";

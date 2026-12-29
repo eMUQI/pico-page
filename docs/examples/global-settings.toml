@@ -27,6 +27,15 @@ margin_x_px = 36
 # Unified EPUB and TXT: false for left alignment, true for justified text.
 justify = false
 
+# Optional global overrides. Uncomment the header and the bindings to change.
+# Tap (k1, k2, k3): prev_page / next_page / refresh / toolbar / back / home / none.
+# Defaults from left to right: prev_page / refresh / next_page.
+# Hold (k1_hold, k3_hold): toolbar / back / home / sleep. Omit to leave unset.
+# Holding the middle key always refreshes the screen.
+# [keys]
+# k2 = "toolbar"
+# k3_hold = "sleep"
+
 [display]
 # Refresh presets: clear / balanced / fast.
 refresh_preset = "balanced"

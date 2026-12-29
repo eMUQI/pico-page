@@ -331,8 +331,104 @@ void ReaderApp::Impl::draw_reading_settings() {
     auto items = refresh_rows();
     items.push_back({DictionaryOpen, tr("离线词典"), "", settings.dictionary_enabled.empty() ? std::string(tr("未启用"))
         : trf("已启用 {count} 套", {{"count", std::to_string(settings.dictionary_enabled.size())}})});
+    items.push_back({KeysOpen, tr("按键"), "", values.keys == KeySettings{} ? tr("默认") : tr("已自定义")});
     rows(684, items);
     action({FullRefresh, tr("立即全刷")});
+}
+
+const char* ReaderApp::Impl::key_name(KeyBinding binding) const {
+    switch (binding) {
+    case KeyBinding::K1: case KeyBinding::K1Hold: return tr("左键");
+    case KeyBinding::K2: return tr("中键");
+    case KeyBinding::K3: case KeyBinding::K3Hold: return tr("右键");
+    }
+    return "";
+}
+
+const char* ReaderApp::Impl::key_action_name(KeyAction action, bool hold) const {
+    switch (action) {
+    case KeyAction::Previous: return tr("上一页");
+    case KeyAction::Next: return tr("下一页");
+    case KeyAction::Refresh: return tr("全刷");
+    case KeyAction::Toolbar: return tr("工具栏");
+    case KeyAction::Back: return tr("返回");
+    case KeyAction::Home: return tr("回到主页");
+    case KeyAction::None: return hold ? tr("不设置") : tr("无动作");
+    case KeyAction::Sleep: return tr("锁屏");
+    }
+    return "";
+}
+
+void ReaderApp::Impl::draw_key_settings() {
+    view = View::KeySettings;
+    hits.clear(); canvas.clear(); header(tr("按键"), Back, tr("阅读"));
+    const auto& keys = edit_snapshot.config.settings.keys;
+    const auto row = [&](KeyBinding binding) {
+        const auto name = key_action_name(keys[binding], is_hold(binding));
+        return Row{KeyBindingBase + static_cast<int>(binding), key_name(binding), "",
+                   keys.invalid(binding) ? trf("配置无效 · {default}", {{"default", name}}) : std::string(name)};
+    };
+    label(tr("短按"), page_left, 128, 24, page_width, muted);
+    rows(160, {row(KeyBinding::K1), row(KeyBinding::K2), row(KeyBinding::K3)});
+    label(tr("长按"), page_left, 472, 24, page_width, muted);
+    const int bottom = rows(504, {row(KeyBinding::K1Hold), {0, tr("中键"), "", tr("全刷")}, row(KeyBinding::K3Hold)});
+    const int end = note(tr("长按中键固定为全刷，随时可以清理残影。"), bottom + 32);
+    if (!message.empty()) note(notice(), end + 24);
+    if (keys != KeySettings{}) action({KeysReset, tr("恢复默认")});
+}
+
+void ReaderApp::Impl::draw_key_choice() {
+    view = View::KeyChoice;
+    hits.clear(); canvas.clear();
+    const bool hold = is_hold(editing_key);
+    header(trf(hold ? "长按{key}" : "短按{key}", {{"key", key_name(editing_key)}}), Back, tr("按键"));
+    const auto selected = edit_snapshot.config.settings.keys[editing_key];
+    const auto item = [&](KeyAction action, const char* description) {
+        return Choice{KeyActionBase + static_cast<int>(action), key_action_name(action, hold),
+                      description, selected == action};
+    };
+    const auto tools = item(KeyAction::Toolbar, tr("正文中打开，再按一次收起"));
+    const auto back = item(KeyAction::Back, tr("退回上一级，正文中回到书库"));
+    const auto home = item(KeyAction::Home, tr("直接回到书库首页"));
+    if (hold) {
+        choices(112, {item(KeyAction::None, tr("松手时执行短按动作")), tools, back, home,
+                      item(KeyAction::Sleep, tr("进入休眠，按电源键唤醒"))}, 124);
+    } else {
+        choices(112, {item(KeyAction::Previous, tr("正文向前翻页，列表向前翻屏")),
+                      item(KeyAction::Next, tr("正文向后翻页，列表向后翻屏")),
+                      item(KeyAction::Refresh, tr("清理残影，不翻页也不离开当前页")), tools, back, home,
+                      item(KeyAction::None, tr("防止握持时误触"))}, 124);
+    }
+    footer_bar(notice());
+}
+
+void ReaderApp::Impl::key_settings_control(int id) {
+    if (id == KeysOpen) {
+        message.clear();
+        draw_key_settings();
+    } else if (id >= KeyBindingBase && id < KeyBindingBase + static_cast<int>(key_bindings.size())) {
+        editing_key = key_bindings[id - KeyBindingBase];
+        draw_key_choice();
+    } else {
+        auto values = edit_snapshot.config.settings;
+        if (id == KeysReset) values.keys = {};
+        else {
+            const auto action = static_cast<KeyAction>(id - KeyActionBase);
+            if (!valid_key_action(editing_key, action)) return;
+            values.keys[editing_key] = action;
+            values.keys.set_invalid(editing_key, false);
+        }
+        if (values.keys == edit_snapshot.config.settings.keys || !bookmark_io_ready()) return;
+        std::string detail;
+        if (store.apply_settings(edit_snapshot, values, false, detail) == StoreStatus::Ok) {
+            settings.keys = values.keys;
+            message.clear();
+            if (!begin_settings_edit(true)) return;
+        } else message = tr("按键设置未保存，仍按原设置生效。请检查 TF 卡后重试。");
+        if (id == KeysReset) draw_key_settings();
+        else draw_key_choice();
+    }
+    overlay();
 }
 
 void ReaderApp::Impl::draw_settings() {
@@ -546,13 +642,18 @@ void ReaderApp::Impl::draw_help() {
     const auto& content = kHelpPages[help_page];
     header(tr(content.title), Back, tr("使用说明"));
     if (help_page == 2) { draw_help_demo(); return; }
+    const auto bindings = help_page == 1 ? trf(content.sections.front().body, {
+        {"left", key_action_name(settings.keys[KeyBinding::K1])},
+        {"middle", key_action_name(settings.keys[KeyBinding::K2])},
+        {"right", key_action_name(settings.keys[KeyBinding::K3])}}) : std::string{};
     const int bottom = help_page == 0 ? 1030 : help_page == 1 ? 1086 : 1128;
     const auto lay_out = [&](int size, int line, int gap, bool draw) {
         int y = 136;
         for (const auto& section : content.sections) {
             if (draw) label(tr(section.title), page_left, y, 28, page_width, 1, true);
             y += 44;
-            y += wrapped(tr(section.body), page_left, y, page_width, size, draw, 1, line) + gap;
+            const auto body = help_page == 1 && &section == &content.sections.front() ? bindings.c_str() : tr(section.body);
+            y += wrapped(body, page_left, y, page_width, size, draw, 1, line) + gap;
         }
         return y - gap;
     };
@@ -571,19 +672,17 @@ void ReaderApp::Impl::draw_help_demo() {
     if (help_page == 3) {
         help_regions(0, 0, 684, 1216);
         const char* names[] = {tr("上一页"), tr("打开工具"), tr("下一页")};
-        const char* keys[] = {"K1", tr("K2 全刷"), "K3"};
         for (int i = 0; i < 3; ++i) {
             const int x = i == 0 ? 0 : i == 1 ? 205 : 479, width = i == 1 ? 274 : 205;
             const bool selected = help_zone == HelpPrevious + i;
-            label_center(names[i], x, 362, width, 28, selected ? 15 : 1);
-            label_center(keys[i], x, 408, width, 24, selected ? 15 : muted);
+            label_center(names[i], x, 384, width, 28, selected ? 15 : 1);
         }
         constexpr int card_top = 600, card_height = 188;
         canvas.fill_rect(page_left, card_top, page_width, card_height, 15);
         outline(page_left, card_top, page_width, card_height);
         label_center(tr("点按示例 · 不改变阅读位置"), page_left, card_top + 28, page_width, 28, 1, true);
         label_center(tr("点任一区域，查看对应操作"), page_left, card_top + 80, page_width, 24, muted);
-        label_center(tr("按 K1 / K3 或左右轻扫离开"), page_left, card_top + 120, page_width, 24, muted);
+        label_center(tr("左右轻扫离开示例"), page_left, card_top + 120, page_width, 24, muted);
         const char* positions[] = {tr("第 12 / 340 页"), "3.53%", tr("第 2 / 10 章"), tr("第一章 从一页开始"), ""};
         label(positions[help_position], page_left, 1156, 24, 476, help_zone == HelpPosition ? 15 : 1);
         const char* devices[] = {"84%", "12:00", ""};
@@ -602,20 +701,24 @@ void ReaderApp::Impl::draw_help_demo() {
         hits.push_back({zone_left - 34, y, 684 - zone_left + 34, zone_height, id});
     }
     note(tr("点示意图或说明，查看对应区域"), 646);
-    constexpr int keys_top = 716, keys_height = 84, key_pitch = 96;
+    constexpr int keys_top = 716, keys_height = 84;
+    const int key_pitch = std::max(96, text_width(key_name(KeyBinding::K2), 28) + 40);
     rule(keys_top + keys_height - 2);
     for (int i = 0; i < 3; ++i) {
-        const auto name = "K" + std::to_string(i + 1);
+        const auto name = key_name(key_bindings[i]);
         const int x = page_left + i * key_pitch, width = text_width(name, 28);
         const bool selected = help_key == HelpKey1 + i;
         label(name, x, keys_top + 23, 28, width + 4, 1, selected);
         if (selected) rule(keys_top + keys_height - 2, 1, x, width);
         hits.push_back({i ? x - 24 : 0, keys_top, i ? key_pitch : page_left + key_pitch - 24, keys_height, HelpKey1 + i});
     }
-    const char* description = help_key == HelpKey2 ? tr("所有可交互页面：立即全刷。") :
-        help_key == HelpKey1 ? tr("正文：上一页。书库、目录、书签、说明：上一屏。") : tr("正文：下一页。书库、目录、书签、说明：下一屏。");
-    const int bottom = 824 + paragraph(description, 824);
-    note(help_key == HelpKey2 ? tr("休眠准备时忽略 K2，不全刷。") : tr("工具、排版和键盘中不翻动正文。"), bottom + 8);
+    const auto tap = settings.keys[key_bindings[help_key - HelpKey1]];
+    const auto hold = help_key == HelpKey2 ? KeyAction::Refresh :
+        settings.keys[help_key == HelpKey1 ? KeyBinding::K1Hold : KeyBinding::K3Hold];
+    const int bottom = 824 + paragraph(trf("短按：{tap}。长按：{hold}。", {
+        {"tap", key_action_name(tap)}, {"hold", key_action_name(hold, true)}}), 824);
+    note(hold == KeyAction::None ? tr("未设置长按时，松手执行短按动作。") :
+         tr("长按触发后，松手不再执行短按动作。"), bottom + 8);
     footer_bar("", help_page, kHelpPages.size());
 }
 

@@ -56,7 +56,9 @@ enum class View {
     LanguageSettings,
     LanguageTimezoneSettings,
     TimezoneSettings,
-    Statistics
+    Statistics,
+    KeySettings,
+    KeyChoice
 };
 enum class PageEffect { Off, Ripple, Diagonal, TouchPosition };
 enum class PowerAction { None, Shutdown, Restart };
@@ -207,6 +209,9 @@ class ReaderApp {
     void input(const AppInput &event);
     /** True when a held touch can select reading text, open an image or open a library book's details here. */
     bool can_long_press_at(int x, int y) const;
+    bool has_key_hold(Input input) const;
+    bool is_force_refresh(const AppInput& input) const;
+    bool take_sleep_request();
     /** True only for visible selection handles; no file or font access is performed. */
     bool can_drag_selection_at(int x, int y) const;
     /** Checks whether a released input can chain the current reading page turn. The runtime validates its frame timing. */

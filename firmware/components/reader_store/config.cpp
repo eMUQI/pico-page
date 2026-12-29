@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 
 namespace pico_page {
 bool valid_dictionary_id(const std::string& path) {
@@ -38,6 +39,34 @@ namespace {
 constexpr std::size_t config_limit = 32768;
 constexpr char timezone_field[] = "system.timezone";
 constexpr char timezone_requirement[] = "expected a supported fixed UTC offset";
+constexpr std::initializer_list<const char*> key_names = {"k1", "k2", "k3", "k1_hold", "k3_hold"};
+constexpr std::pair<KeyAction, std::string_view> key_actions[] = {
+    {KeyAction::Previous, "prev_page"}, {KeyAction::Next, "next_page"}, {KeyAction::Refresh, "refresh"},
+    {KeyAction::Toolbar, "toolbar"}, {KeyAction::Back, "back"}, {KeyAction::Home, "home"},
+    {KeyAction::None, "none"}, {KeyAction::Sleep, "sleep"}
+};
+
+const char* key_name(KeyBinding binding) {
+    static_assert(key_names.size() == std::size(key_bindings));
+    return key_names.begin()[static_cast<std::size_t>(binding)];
+}
+
+void read_keys(toml_datum_t table, KeySettings& keys) {
+    for (const auto binding : key_bindings) {
+        const auto value = toml_get(table, key_name(binding));
+        if (value.type == TOML_UNKNOWN) continue;
+        const auto name = value.type == TOML_STRING
+            ? std::string_view(value.u.str.ptr, value.u.str.len) : std::string_view{};
+        const auto action = std::find_if(std::begin(key_actions), std::end(key_actions),
+                                         [name](const auto& entry) { return entry.second == name; });
+        if (action == std::end(key_actions) || !valid_key_action(binding, action->first) ||
+            (is_hold(binding) && action->first == KeyAction::None)) {
+            keys.set_invalid(binding, true);
+        } else {
+            keys[binding] = action->first;
+        }
+    }
+}
 
 bool allowed_fields(toml_datum_t table, std::initializer_list<const char*> allowed,
                     const std::string& prefix, ConfigDiagnostic& diagnostic) {
@@ -80,7 +109,8 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         return false;
     }
     if (!(book ? allowed_fields(table, {"schema_version", "reader", "display"}, "", diagnostic)
-               : allowed_fields(table, {"schema_version", "reader", "display", "library", "power", "network", "dictionary", "onboarding", "system", "statistics"}, "", diagnostic)) ||
+               : allowed_fields(table, {"schema_version", "reader", "display", "library", "power", "network", "dictionary", "onboarding", "system", "statistics", "keys"}, "", diagnostic)) ||
+        !allowed_fields(toml_get(table, "keys"), key_names, "keys", diagnostic) ||
         !allowed_fields(toml_get(table, "reader"), {"font", "font_weight", "original_weight_adjustment", "font_size_px", "line_height", "margin_x_px", "paragraph_gap_lines", "indent_chars", "justify", "fullscreen_reading", "original_epub", "txt_reflow"}, "reader", diagnostic) ||
         !allowed_fields(toml_get(table, "display"), {"refresh_preset", "balanced_full_refresh_pages", "fast_full_refresh_pages"}, "display", diagnostic) ||
         !allowed_fields(toml_get(table, "library"), {"roots", "view", "sort", "folders"}, "library", diagnostic) ||
@@ -91,6 +121,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         !allowed_fields(toml_get(table, "network"), {"wifi_enabled"}, "network", diagnostic) ||
         !allowed_fields(toml_get(table, "power"), {"auto_sleep_minutes", "sleep_screen", "sleep_image", "sleep_overlay"}, "power", diagnostic)) return false;
 
+    if (!book) read_keys(toml_get(table, "keys"), settings.keys);
     auto value = toml_seek(table, "system.language");
     diagnostic.field = "system.language";
     diagnostic.detail = "expected zh-Hans, zh-Hant, en or vi";
@@ -590,6 +621,13 @@ bool patch_value(std::string& source, const std::string& field,
             const auto indentation = source.find_first_not_of(" \t", line) - line;
             source.erase(line + indentation, end - line - indentation);
         }
+        if (!replacement && section == "keys" && table.u.tab.size == 1 && (table.flag & TOML_FLAG_STDEXPR)) {
+            const auto header = line_offset(source, table.lineno);
+            if (header == std::string::npos || header >= line) return false;
+            const auto marker = source.find_first_of("#\n", header);
+            if (marker == std::string::npos || marker >= line) return false;
+            source.erase(header, marker - header + (source[marker] == '\n' ? 1 : 0));
+        }
         return true;
     };
     success = edit();
@@ -647,7 +685,7 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         return StoreStatus::Missing;
     }
     if (values.library_roots != effective.library_roots ||
-        (book_only && (values.language != effective.language ||
+        (book_only && (values.keys != effective.keys || values.language != effective.language ||
                        values.timezone_offset_minutes != effective.timezone_offset_minutes ||
                        values.library_view != effective.library_view ||
                        values.library_sort != effective.library_sort ||
@@ -659,7 +697,7 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
                        values.onboarding_in_progress != effective.onboarding_in_progress ||
                        values.auto_sleep_minutes != effective.auto_sleep_minutes || values.sleep_screen != effective.sleep_screen || values.sleep_image != effective.sleep_image ||
                        values.sleep_overlay != effective.sleep_overlay))) {
-        error = "library.roots is read-only; library.view, library.sort, library.folders, power, network, statistics and dictionary fields are global only";
+        error = "library.roots is read-only; only reader and display fields can be set per book";
         return StoreStatus::Invalid;
     }
     const auto* zone = clock_time::timezone(values.timezone_offset_minutes);
@@ -683,6 +721,30 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
     const auto inherited = setting_values(global, !book_only);
     auto expected_values = reset ? inherited : desired;
     bool changed = false;
+    if (!book_only && values.keys != global.keys) {
+        const KeySettings defaults;
+        for (const auto binding : key_bindings) {
+            if (values.keys.invalid(binding)) continue;
+            const auto action = values.keys[binding];
+            if (values.keys != defaults && action == global.keys[binding] && !global.keys.invalid(binding)) continue;
+            const auto field = std::string("keys.") + key_name(binding);
+            std::optional<std::string> replacement;
+            if (action != defaults[binding]) {
+                const auto entry = std::find_if(std::begin(key_actions), std::end(key_actions),
+                                                [action](const auto& item) { return item.first == action; });
+                if (entry == std::end(key_actions) || !valid_key_action(binding, action)) {
+                    error = field + ": unsupported key action";
+                    return StoreStatus::Invalid;
+                }
+                replacement = quoted(entry->second);
+            }
+            if (!patch_value(source, field, replacement)) {
+                error = path + ": cannot preserve this TOML syntax while editing " + field;
+                return StoreStatus::Invalid;
+            }
+            changed = true;
+        }
+    }
     for (std::size_t index = 0; index < desired.size(); ++index) {
         if (reset && desired[index].first == "reader.original_epub") {
             expected_values[index].second = previous[index].second;
@@ -710,7 +772,7 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         error = path + ": the edited configuration did not validate";
         return StoreStatus::Invalid;
     }
-    if (setting_values(checked, !book_only) != expected_values) {
+    if (checked.keys != values.keys || setting_values(checked, !book_only) != expected_values) {
         error = path + ": the edited configuration differs from the requested values";
         return StoreStatus::Invalid;
     }

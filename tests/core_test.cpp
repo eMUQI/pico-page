@@ -20,7 +20,58 @@ struct Recorder final : DisplayBackend {
     }
 };
 
+static void key_mapping_test() {
+    struct Case {
+        Context context;
+        bool pages;
+        Action toolbar;
+        Action back;
+        Action home;
+    };
+    const Case cases[] = {
+        {Context::Reading, true, Action::OpenTools, Action::Back, Action::Home},
+        {Context::Tools, false, Action::Close, Action::Close, Action::Home},
+        {Context::Typography, false, Action::Close, Action::Close, Action::Home},
+        {Context::Contents, true, Action::Close, Action::Close, Action::Home},
+        {Context::Library, true, Action::None, Action::Back, Action::Home},
+        {Context::LibraryRoot, true, Action::None, Action::Back, Action::Home},
+        {Context::List, true, Action::None, Action::Back, Action::Home},
+        {Context::Other, false, Action::None, Action::Back, Action::Home},
+        {Context::Conflict, false, Action::None, Action::None, Action::None},
+        {Context::Confirmation, false, Action::None, Action::None, Action::None},
+        {Context::Transfer, true, Action::None, Action::None, Action::None}
+    };
+    for (const auto& row : cases) {
+        KeySettings keys;
+        const auto check = [&](KeyAction action, Action expected) {
+            keys[KeyBinding::K1] = keys[KeyBinding::K2] = keys[KeyBinding::K3] = action;
+            for (auto key : {Input::K1, Input::K2, Input::K3}) {
+                CHECK(map_input(row.context, key, keys) == expected);
+                CHECK(map_input(row.context, key, keys, true) == (key == Input::K2 ? Action::ForceRefresh : expected));
+                CHECK(map_input(Context::Sleeping, key, keys, true) == Action::None);
+            }
+            if (valid_key_action(KeyBinding::K1Hold, action) && action != KeyAction::None) {
+                keys[KeyBinding::K1Hold] = keys[KeyBinding::K3Hold] = action;
+                CHECK(map_input(row.context, Input::K1, keys, true) == expected);
+                CHECK(map_input(row.context, Input::K3, keys, true) == expected);
+                keys[KeyBinding::K1Hold] = keys[KeyBinding::K3Hold] = KeyAction::None;
+            }
+        };
+        check(KeyAction::Previous, row.pages ? Action::PreviousPage : Action::None);
+        check(KeyAction::Next, row.pages ? Action::NextPage : Action::None);
+        check(KeyAction::Refresh, Action::ForceRefresh);
+        check(KeyAction::None, Action::None);
+        check(KeyAction::Toolbar, row.toolbar);
+        check(KeyAction::Back, row.back);
+        check(KeyAction::Home, row.home);
+        keys[KeyBinding::K1Hold] = KeyAction::Sleep;
+        CHECK(map_input(row.context, Input::K1, keys, true) == Action::Sleep);
+        CHECK(map_input(row.context, Input::Next, keys) == (row.pages ? Action::NextPage : Action::None));
+    }
+}
+
 int main() {
+    key_mapping_test();
     {
         using namespace pico_page::platform;
         using namespace pico_page::input;
@@ -166,6 +217,30 @@ int main() {
         CHECK(taps.accept({EventKind::Touch, EventPhase::End, 7, 300, 400, 1000 + kLongPressUs}, 2));
         CHECK(!taps.due(1001 + kLongPressUs, 2));
         CHECK(!taps.accept({EventKind::Touch, EventPhase::End, 7, 300, 400, 1002 + kLongPressUs}, 2));
+    }
+    {
+        using namespace pico_page::platform;
+        using namespace pico_page::input;
+        for (const auto key : {EventKind::K1, EventKind::K2, EventKind::K3}) {
+            ReleasedTap taps;
+            const Event down{key, EventPhase::Begin, 1, 100, 1300, 1000};
+            Event up{key, EventPhase::End, 1, 155, 1300, down.time_us + kLongPressUs - 1};
+            CHECK(!taps.accept(down, 1));
+            CHECK(!taps.due(up.time_us, 1) && !long_press(down, up, true));
+            ++up.time_us;
+            CHECK(!taps.due(up.time_us, 2));
+            const auto held = taps.due(up.time_us, 1);
+            CHECK(held && held->kind == key && long_press(*held, up, true));
+            CHECK(taps.accept(up, 1));
+            up.time_us += kLongPressUs;
+            CHECK(!taps.due(up.time_us, 1) && !taps.accept(up, 1));
+            CHECK(!taps.accept(down, 2));
+            const auto released = taps.accept(up, 2);
+            CHECK(released && !long_press(*released, up, false) && long_press(*released, up, true));
+            CHECK(!taps.accept(down, 3));
+            CHECK(!taps.accept({key, EventPhase::Cancel, 1}, 3));
+            CHECK(!taps.due(up.time_us, 3) && !taps.accept(up, 3));
+        }
     }
     {
         using namespace pico_page::platform;

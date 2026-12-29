@@ -224,6 +224,7 @@ add_executable(app_test
     tests/app_lock_screen_test.cpp
     tests/app_typography_test.cpp
     tests/app_navigation_test.cpp
+    tests/app_keys_test.cpp
     tests/app_txt_test.cpp
     tests/app_sync_test.cpp
     tests/app_bookmarks_test.cpp
@@ -243,6 +244,7 @@ foreach(entry
     "txt:100"
     "dictionary:90"
     "navigation:85"
+    "keys:10"
     "lock_screen:70"
     "bookmarks:65"
     "typography:60"

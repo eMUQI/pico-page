@@ -306,7 +306,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void start_onboarding(bool from_help);
     void start_practice();
     void finish_onboarding();
-    void onboarding_input(const AppInput& input);
+    void onboarding_input(const AppInput& input, Action action);
     void draw_turn_regions(int x, int y, int width, int height, int selected, std::uint8_t divider = 1);
     std::size_t help_page = help_contents;
     int help_zone = HelpTools, help_key = HelpKey2, help_position = 0, help_device = 0;
@@ -333,6 +333,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     bool request_power_menu();
     PowerAction power_selected = PowerAction::None;
     PowerRequest power_request;
+    bool sleep_requested_by_key = false;
     bool power_save_failed = false;
     bool power_progress_saved = false, power_reading = false;
     void draw_power_menu();
@@ -868,6 +869,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_dictionary();
     void finish_dictionary(ContentJob& job);
     void dictionary_control(int id, bool by_scalar = false);
+    void release_dictionary_lookup();
     void close_dictionary();
     std::optional<dictionary::Selection> dictionary_range_step(int id, bool by_scalar) const;
     std::pair<int, int> dictionary_bounds(bool full) const;
@@ -2381,6 +2383,12 @@ struct ReaderApp::Impl final : DisplayBackend {
         return true;
     }
     void draw_reading_settings();
+    KeyBinding editing_key = KeyBinding::K1;
+    const char* key_name(KeyBinding binding) const;
+    const char* key_action_name(KeyAction action, bool hold = false) const;
+    void draw_key_settings();
+    void draw_key_choice();
+    void key_settings_control(int id);
     int draw_refresh_choices(int y, int height);
     std::vector<Row> refresh_rows() const;
     void draw_refresh() {
@@ -2417,7 +2425,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (refresh_from_settings) draw_reading_settings();
         else if (!panel_background(752, false)) return;
         view = View::RefreshConfirm;
-        sheet(tr("改用快速刷新？"), {tr("快速模式可能减少灰阶或更易留下残影。可随时按 K2 全刷当前画面。")},
+        sheet(tr("改用快速刷新？"), {tr("快速模式可能减少灰阶或更易留下残影。长按中键可全刷当前画面。")},
               tr("确认前保留当前刷新模式。"));
         actions({Back, trf("保持{mode}", {{"mode", refresh_name(edit_snapshot.config.settings)}})}, {RefreshAccept, tr("改用快速")});
     }
@@ -2445,7 +2453,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             hits.push_back({684 - edge - 2 * cell_width, y, cell_width, cell_height, IntervalMore});
             hits.push_back({684 - edge - cell_width, y, edge + cell_width, cell_height, IntervalMoreTen});
         }
-        const int bottom = note(tr("局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。按 K2 可立即全刷。"), y + cell_height + 44);
+        const int bottom = note(tr("局部刷新指定页数后，下一页全刷。间隔越短，清理残影越频繁。长按中键可立即全刷。"), y + cell_height + 44);
         note(trf("可设为 0 至 {max} 页，0 表示不自动全刷。", {{"max", std::to_string(ReaderSettings::max_full_refresh_pages)}}), bottom + 16);
     }
     bool wifi_enabled() const {
@@ -3302,31 +3310,9 @@ struct ReaderApp::Impl final : DisplayBackend {
     void apply_refresh(int id);
     bool store_refresh(const ReaderSettings &values);
     void save_interval();
-    Context context() const {
-        switch (view) {
-        case View::Reading:
-            return Context::Reading;
-        case View::Tools:
-            return Context::Tools;
-        case View::Contents:
-        case View::OrganizeMove:
-        case View::Help:
-        case View::TimezoneSettings:
-        case View::Update:
-        case View::DictionarySettings:
-            return Context::Contents;
-        case View::Typography:
-            return Context::Typography;
-        case View::Confirmation:
-            return Context::Confirmation;
-        case View::Sleeping:
-            return Context::Sleeping;
-        case View::Library:
-            return folder.empty() ? Context::LibraryRoot : Context::Library;
-        default:
-            return Context::Tools;
-        }
-    }
+    Context input_context() const;
+    Action input_action(const AppInput& input) const;
+    void navigate(Action action);
     enum class StatisticsPage { Overview, Year, Month, Day, Books, Book, Settings, ClearBook, ClearAll };
     struct StatisticsCacheEntry {
         StatisticsQuery query;

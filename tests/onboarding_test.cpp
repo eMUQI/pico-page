@@ -55,6 +55,15 @@ int main(int argc, char** argv) {
     char temp[] = "/tmp/pico-onboarding-XXXXXX"; assert(mkdtemp(temp)); const fs::path base(temp);
     const fs::path shots = argc > 1 ? argv[1] : temp;
     fs::create_directories(shots);
+    {
+        const auto root = base / "mapped";
+        put(root / "PicoPage/settings.toml", "schema_version=1\nonboarding.in_progress=true\n[keys]\nk1='back'\nk2='home'\nk3='toolbar'\n");
+        ReaderApp app(root.string()); Driver d{app};
+        assert(app.initialize() && app.view() == View::Onboarding); d.present();
+        for (const auto key : {Input::K1, Input::K2, Input::K3}) d.input(key);
+        d.input(Input::Next, false, 683, 500); d.input(Input::Previous, false, 0, 500);
+        assert(!app.pending_frame() && app.view() == View::Onboarding);
+    }
     for (bool async : {false, true}) {
         const auto root = base / (async ? "async" : "sync"); fs::create_directories(root / "Books");
         FileStore store(root.string()); assert(store.needs_onboarding());

@@ -3,6 +3,7 @@
 #include "pico_page/clock_time.h"
 #include "pico_page/record.h"
 #include "pico_page/i18n.h"
+#include "pico_page/keys.h"
 #include "pico_page/statistics_store.h"
 
 #include <ctime>
@@ -110,6 +111,7 @@ bool valid_library_name(const std::string& name);
 bool valid_dictionary_id(const std::string& path);
 
 struct ReaderSettings {
+    KeySettings keys;
     i18n::Language language = i18n::Language::SimplifiedChinese;
     int timezone_offset_minutes = clock_time::default_offset_minutes;
     StatisticsOptions statistics;
@@ -366,7 +368,8 @@ public:
 
     /**
      * Apply built-in defaults, global settings, then optional book overrides.
-     * Each invalid layer is ignored as a whole and reported without rewriting.
+     * An invalid key action falls back individually and is marked in keys.
+     * Other invalid settings reject the entire layer without rewriting it.
      * A missing layer is normal. Font availability is resolved by the renderer.
      */
     ConfigResult load_settings(const std::string& book_path = "") const;
@@ -376,11 +379,11 @@ public:
     SettingsSnapshot settings_snapshot(const std::string& book_path = "") const;
 
     /**
-     * Applies changed reader/display and global power/network values to one layer after comparing both
+     * Applies changed settings to one layer after comparing both
      * source snapshots. Invalid source layers or unsafe TOML edits are rejected.
      * Existing comments and untouched fields are preserved. Book changes equal
      * to global values remove the corresponding override. library.roots is
-     * read-only through this API; library.view, sort and folders are global only.
+     * read-only through this API. Only reader and display fields can be set per book.
      * Refresh the snapshot after every successful save.
      */
     StoreStatus apply_settings(const SettingsSnapshot& snapshot, const ReaderSettings& values,

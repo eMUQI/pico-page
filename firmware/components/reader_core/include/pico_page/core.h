@@ -1,16 +1,18 @@
 #pragma once
 
+#include "pico_page/keys.h"
 #include "pico_page/record.h"
 #include <optional>
 
 namespace pico_page {
 
 enum class Context { Reading, Tools, Typography, Contents, Library, LibraryRoot,
-                     Conflict, Confirmation, Transfer, Sleeping };
-enum class Input { K1, K2, K3, TouchCenter, Previous, Next };
+                     Conflict, Confirmation, Transfer, Sleeping, List, Other };
+enum class Input { K1, K2, K3, TouchCenter, Previous, Next, SwipeBack };
 enum class Action { None, PreviousPage, NextPage, ForceRefresh, OpenTools, Close,
-                    CancelPreview, KeepLocal, Cancel, EndTransfer, Wake };
-Action map_input(Context context, Input input);
+                    Back, Home, Sleep, Wake };
+bool has_key_hold(Input input, const KeySettings& keys);
+Action map_input(Context context, Input input, const KeySettings& keys = {}, bool hold = false);
 
 enum class CardIssue { Removed, NotInserted, NoFilesystem, Unreadable };
 

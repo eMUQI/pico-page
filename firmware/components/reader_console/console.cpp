@@ -156,6 +156,8 @@ const char *view_name(View view) {
     case View::LanguageTimezoneSettings: return "language_timezone_settings";
     case View::TimezoneSettings: return "timezone_settings";
     case View::InputSettings: return "input_settings";
+    case View::KeySettings: return "key_settings";
+    case View::KeyChoice: return "key_choice";
     case View::BookManagement: return "book_management";
     case View::OrganizeMove: return "organize_move";
     case View::OrganizeDelete: return "organize_delete";
@@ -540,6 +542,7 @@ void execute(ReaderApp &app, const char *root, std::uint64_t &sequence, bool act
                 return;
             }
         } else if (word == "swipe") {
+            event.x = app.canvas().width() / 2;
             event.y = app.canvas().height() / 2;
             if ((first != "left" && first != "right") ||
                 (!input.empty() && (!number(input, event.y) || event.y < 0 || event.y >= app.canvas().height()))) {

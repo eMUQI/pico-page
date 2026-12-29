@@ -128,8 +128,8 @@ void ReaderApp::Impl::draw_practice(const std::string& finish) {
     } else if (onboarding_tools_open) {
         title = tr("收起工具栏"); hint = tr("点工具栏以外的任意位置。");
     } else switch (onboarding_task) {
-    case OnboardingTask::Next: title = tr("翻到下一页"); hint = tr("点屏幕右侧、向左滑，或按 K3。"); break;
-    case OnboardingTask::Previous: title = tr("翻回上一页"); hint = tr("点屏幕左侧、向右滑，或按 K1。"); break;
+    case OnboardingTask::Next: title = tr("翻到下一页"); hint = tr("点屏幕右侧，或向左滑。"); break;
+    case OnboardingTask::Previous: title = tr("翻回上一页"); hint = tr("点屏幕左侧，或向右滑。"); break;
     case OnboardingTask::OpenTools: title = tr("打开工具栏"); hint = tr("点屏幕中间。目录、排版和同步都在工具栏里。"); break;
     default: title = tr("练习完成"); hint = tr("可以继续练习，或点「下一步」。"); break;
     }
@@ -158,13 +158,18 @@ void ReaderApp::Impl::draw_practice(const std::string& finish) {
         label_center(last ? std::string(tr("最后一页，再往后翻进入下一步")) :
                      trf("第 {page} / {total} 页", {{"page", std::to_string(onboarding_page + 1)}, {"total", std::to_string(kPracticePageCount)}}),
                      0, 1088, 684, 24, muted);
-        label_center(tr("K1 上一页　K2 全刷　K3 下一页"), 0, 1136, 684, 24, muted);
+        for (const auto binding : {KeyBinding::K1, KeyBinding::K2, KeyBinding::K3}) {
+            const auto action = settings.keys[binding];
+            if (action != KeyAction::Previous && action != KeyAction::Next && action != KeyAction::Refresh) continue;
+            const int x = static_cast<int>(binding) * 228;
+            label_center(key_name(binding), x, 1132, 228, 24, muted);
+            label_center(key_action_name(action), x, 1168, 228, 24, muted);
+        }
     }
 }
 
-void ReaderApp::Impl::onboarding_input(const AppInput& input) {
+void ReaderApp::Impl::onboarding_input(const AppInput& input, Action action) {
     if (input.queued) return;
-    if (!input.touch && input.event.input == Input::K2) { force_refresh(); return; }
     int hit_id = 0;
     if (input.touch)
         for (const auto& hit : hits) if (hit.contains(input.x, input.y)) { hit_id = hit.id; break; }
@@ -181,7 +186,6 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input) {
         }
     }
     if (hit_id == OnboardingFinish) { finish_onboarding(); return; }
-    const auto action = input.touch ? Action::None : map_input(Context::Reading, input.event.input);
     if (onboarding_step == OnboardingStep::Language) {
         if (onboarding_from_help && hit_id == Back) { finish_onboarding(); return; }
         if (hit_id != OnboardingNext && action != Action::NextPage) return;

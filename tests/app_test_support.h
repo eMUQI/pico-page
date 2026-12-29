@@ -152,6 +152,7 @@ void run_app_dictionary_suite(const Context& ctx);
 void run_app_sleep_suite(const Context& ctx);
 void run_app_lock_screen_suite(const Context& ctx);
 void run_app_typography_suite(const Context& ctx);
+void run_app_keys_suite(const Context& ctx);
 void run_app_navigation_suite(const Context& ctx, std::string_view filter = {});
 void run_app_txt_suite(const Context& ctx);
 void run_app_sync_suite(const Context& ctx);
