@@ -32,7 +32,7 @@ Pico Page is open-source firmware for the Read Pico, a 4.7-inch e-paper reader. 
 
 ## Get started
 
-You'll need a Read Pico, a FAT-formatted microSD (TF) card, a USB data cable, and a computer running Chrome or Edge.
+You'll need a Read Pico, a FAT32-formatted microSD (TF) card, a USB data cable, and a computer running Chrome or Edge.
 
 > [!WARNING]
 > Installation erases the device's internal flash, including the existing firmware, partition table, and internal settings. Files on the microSD card are unaffected. Before you install or reinstall Pico Page, read the recovery instructions on the installation page and back up any data you want to keep.
