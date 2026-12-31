@@ -231,6 +231,12 @@ void private_books_are_not_listed() {
     assert(card.store.commit_statistics(card.writer, card.original, {{1, 20, 7000}}) == ok);
     assert(card.store.commit_statistics(card.writer, other, {{2, 20, 9000}}) == ok);
     const auto id = card.id(card.original);
+    const auto summary = card.root / "PicoPage/data/statistics/books/1";
+    for (const auto* slot : {"summary.0.tmp", "summary.1.tmp"}) fs::create_directory(summary / slot);
+    assert(card.store.move_library_item(card.original.path, "Private/story.txt", language) != ok);
+    assert(fs::exists(card.root / card.original.path) && !fs::exists(card.root / "Private/story.txt"));
+    assert(!fs::exists(card.root / "PicoPage/data/library-move.txt") && card.report({0, -1, -2, 0, 0, 5}).books.size() == 2);
+    for (const auto* slot : {"summary.0.tmp", "summary.1.tmp"}) fs::remove(summary / slot);
     assert(card.store.move_library_item(card.original.path, "Private/story.txt", language) == ok);
     auto report = card.report({20, 20, 20, 0, 0, 5});
     assert(report.total_ms == 16000 && report.day_ms[0] == 16000 && report.book_count == 1 && report.matching_books == 1 &&

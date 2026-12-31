@@ -431,7 +431,8 @@ public:
      * Moves or renames one book together with its .picopage companion, or one folder. Never replaces
      * an existing item: NameInUse reports that the book or its companion name is taken. Last-opened
      * paths and positions cached in language follow the item, except that a move below
-     * kPrivateLibraryRoot removes last-opened paths and hides the book in statistics lists. PicoPage/data/library-move.txt names
+     * kPrivateLibraryRoot removes last-opened paths and hides the book in statistics lists; it fails before
+     * moving anything when statistics cannot be updated. PicoPage/data/library-move.txt names
      * the pair until every part is in place. The caller first closes the book and its asynchronous work.
      */
     StoreStatus move_library_item(const std::string& from, const std::string& to, i18n::Language language) const;
@@ -568,8 +569,8 @@ private:
     int current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,
                                     std::uint64_t recorded_signature, std::string& bound_content) const;
     void rename_opened_paths(const std::string& from, const std::string& to) const;
-    void follow_private_move(const std::string& from, const std::string& to) const;
-    void rebind_moved_statistics(const std::string& book_path) const;
+    StoreStatus rebind_moved_books(const std::string& located, const std::string& target) const;
+    StoreStatus rebind_moved_statistics(const std::string& located, const std::string& target) const;
     std::uint64_t position_signature(const std::string& path, const ReadingRecord& record) const;
     std::string root_;
 };

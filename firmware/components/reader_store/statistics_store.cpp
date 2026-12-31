@@ -641,21 +641,29 @@ StoreStatus FileStore::finish_statistics_cleanup(std::uint64_t book_id, const st
     return status == ok ? remove_statistics_files(root_, book_id, false, stop) : status;
 }
 
-void FileStore::rebind_moved_statistics(const std::string& book_path) const {
-    Catalog catalog;
+StoreStatus FileStore::rebind_moved_statistics(const std::string& located, const std::string& target) const {
     Snapshot binding;
     std::string content;
     std::uint64_t id = 0;
-    if (read_marker(root_, book_path, binding, content, id) != ok || catalog.read(root_) != ok ||
-        (id >> 32) != catalog.generation || !static_cast<std::uint32_t>(id) || static_cast<std::uint32_t>(id) > catalog.count) return;
+    auto status = read_marker(root_, located, binding, content, id);
+    if (status != ok) return status == missing ? ok : status;
+    Catalog catalog;
+    status = catalog.read(root_);
+    if (status == ok && ((id >> 32) != catalog.generation || !static_cast<std::uint32_t>(id) ||
+                         static_cast<std::uint32_t>(id) > catalog.count)) return ok;
     Book book;
-    if (book.read(root_, id) != ok || book.source.content_id != content || book.source.path == book_path) return;
-    Snapshot previous_binding;
-    std::uint64_t previous_id = 0;
-    const auto previous = read_marker(root_, book.source.path, previous_binding, content, previous_id);
-    if (previous != missing && (previous != ok || previous_id == id)) return;
-    book.source.path = book_path;
-    book.save(root_);
+    if (status == ok) status = book.read(root_, id);
+    if (status != ok) return status == StoreStatus::IoError ? status : ok;
+    if (book.source.content_id != content || book.source.path == target) return ok;
+    if (book.source.path != located) {
+        Snapshot other_binding;
+        std::uint64_t other_id = 0;
+        status = read_marker(root_, book.source.path, other_binding, content, other_id);
+        if (status != ok && status != missing) return status;
+        if (status == ok && other_id == id) return ok;
+    }
+    book.source.path = target;
+    return book.save(root_);
 }
 
 int FileStore::current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,
