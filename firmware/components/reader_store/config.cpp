@@ -370,9 +370,9 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
             if (!string_value(value.u.arr.elem[index], path)) return false;
             if (path.front() == '/') path.erase(0, 1);
             if (!store_internal::relative_path(path)) return false;
-            roots.push_back(std::move(path));
+            if (!is_private_library_path(path)) roots.push_back(std::move(path));
         }
-        settings.library_roots = std::move(roots);
+        if (!roots.empty()) settings.library_roots = std::move(roots);
     }
     return true;
 }

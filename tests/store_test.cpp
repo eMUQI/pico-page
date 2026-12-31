@@ -66,7 +66,7 @@ static void library_file_tests(const fs::path& root) {
     assert(store.move_library_item("Private/甲.epub", "Books/小说/甲.epub", language) == StoreStatus::Ok);
     assert(store.save_last_book("Books/b.txt", error) == StoreStatus::Ok);
     assert(store.save_last_book("Books/小说/甲.epub", error) == StoreStatus::Ok);
-    for (const auto* path : {"Private", "Private/a.txt"}) assert(is_private_library_path(path));
+    for (const auto* path : {"Private", "Private/a.txt", "private/a.txt"}) assert(is_private_library_path(path));
     for (const auto* path : {"", "Privately/a.txt", "Books/Private/a.txt"}) assert(!is_private_library_path(path));
 
     assert(store.move_library_item("Books/小说", "Books/小说/内", language) == StoreStatus::Invalid);
@@ -614,6 +614,11 @@ int main() {
     assert(config.settings.library_roots == std::vector<std::string>{"Books"});
     assert(config.settings.paragraph_gap_lines == 0 && config.settings.indent_chars == 2);
     assert(config.settings.original_weight_adjustment == 0 && !config.settings.justify);
+    put(global, "schema_version=1\n[library]\nroots=['/private','Shelf','Private/Novels']\n");
+    assert(store.load_settings().settings.library_roots == std::vector<std::string>{"Shelf"});
+    put(global, "schema_version=1\n[library]\nroots=['Private']\n");
+    assert(store.load_settings().settings.library_roots == ReaderSettings{}.library_roots);
+    put(global, global_text);
     std::string error;
     auto snapshot = store.settings_snapshot(book);
     auto preview = snapshot.config.settings;

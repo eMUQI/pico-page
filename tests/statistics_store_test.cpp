@@ -240,6 +240,12 @@ void private_books_are_not_listed() {
     assert(card.store.move_library_item("Books/folder", "Private/folder", language) == ok);
     assert(card.report({0, -1, -2, 0, 0, 5}).books.empty() && card.report().total_ms == 16000);
     assert(card.store.move_library_item("Private/folder", "Books/folder", language) == ok);
+    const std::string levels = "/1/2/3/4/5/6/7/8/9/10";
+    fs::create_directories(card.root / ("Books/tree" + levels));
+    assert(card.store.move_library_item(other.path, "Books/tree" + levels + "/other.txt", language) == ok);
+    assert(card.store.move_library_item("Books/tree", "Private/tree", language) == ok);
+    assert(card.report({0, -1, -2, 0, 0, 5}).books.empty());
+    assert(card.store.move_library_item("Private/tree", "Books/tree", language) == ok);
     assert(card.store.move_library_item("Private/story.txt", card.original.path, language) == ok);
     assert(card.report({0, -1, -2, 0, 0, 5}).books.size() == 2 && card.id(card.original) == id);
 }

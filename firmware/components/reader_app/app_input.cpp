@@ -750,9 +750,6 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (i >= library_listing.entries.size())
             return;
         const auto entry = library_listing.entries[i];
-        if (entry.directory && is_private_library_path(entry.path) && !is_private_library_path(folder)) {
-            ask_passcode(PasscodeStep::OpenShelf); overlay(); return;
-        }
         if (entry.directory) {
             folder = entry.path;
             library_page = 0;

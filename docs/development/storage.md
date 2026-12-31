@@ -28,7 +28,7 @@ TF 根目录/
     └── cache/                        # 可重建数据：covers/、positions/、pages/、pages-original/、lockscreens/、dictionaries/、update-v2.json
 ```
 
-默认扫描 `Books/`，不存在时由 store 创建；自定义扫描根（`library.roots`，最多 16 项）不自动创建。单一扫描根的内容直接显示在书库首页，多个扫描根时显示各根目录入口。扫描跳过产品数据、临时文件、缓存和以 `.picopage` 结尾的伴随目录，后缀不区分大小写。`sample.picopage.epub` 等书名和 `archive.picopage.2026` 等文件夹名正常显示。目录不可读不等于空书库。移动书籍时必须一并移动同名的 `.picopage/` 目录。
+默认扫描 `Books/`，不存在时由 store 创建；自定义扫描根（`library.roots`，最多 16 项）不自动创建。指向 `Private/` 或其子文件夹的扫描根不生效，没有其他扫描根时使用 `Books/`。单一扫描根的内容直接显示在书库首页，多个扫描根时显示各根目录入口。扫描跳过产品数据、临时文件、缓存和以 `.picopage` 结尾的伴随目录，后缀不区分大小写。`sample.picopage.epub` 等书名和 `archive.picopage.2026` 等文件夹名正常显示。目录不可读不等于空书库。移动书籍时必须一并移动同名的 `.picopage/` 目录。
 
 ## 2. 数据等级
 

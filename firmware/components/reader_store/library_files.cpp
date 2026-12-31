@@ -44,21 +44,22 @@ bool desktop_metadata(const std::string& name) {
            strcasecmp(name.c_str(), "Thumbs.db") == 0 || strcasecmp(name.c_str(), "desktop.ini") == 0;
 }
 
-void visit_books(const std::string& root, const std::string& path, unsigned depth,
-                 const std::function<void(const std::string&)>& visit) {
-    constexpr unsigned depth_limit = 8;
-    DIR* entries = depth > depth_limit ? nullptr : opendir((root + "/" + path).c_str());
-    if (!entries) return;
-    std::vector<std::string> folders;
-    while (const auto* entry = readdir(entries)) {
-        const std::string name(entry->d_name);
-        if (entry->d_type != DT_DIR || name.front() == '.') continue;
-        const auto child = path + "/" + name;
-        if (ends_with_ignoring_case(name, companion_suffix)) visit(child.substr(0, child.size() - std::strlen(companion_suffix)));
-        else folders.push_back(child);
+void visit_books(const std::string& root, const std::string& path, const std::function<void(const std::string&)>& visit) {
+    std::vector<std::string> pending{path};
+    while (!pending.empty()) {
+        const auto folder = std::move(pending.back());
+        pending.pop_back();
+        DIR* entries = opendir((root + "/" + folder).c_str());
+        if (!entries) continue;
+        while (const auto* entry = readdir(entries)) {
+            const std::string name(entry->d_name);
+            if (entry->d_type != DT_DIR || name.front() == '.') continue;
+            const auto child = folder + "/" + name;
+            if (ends_with_ignoring_case(name, companion_suffix)) visit(child.substr(0, child.size() - std::strlen(companion_suffix)));
+            else pending.push_back(child);
+        }
+        closedir(entries);
     }
-    closedir(entries);
-    for (const auto& folder : folders) visit_books(root, folder, depth + 1, visit);
 }
 
 StoreStatus remove_bookless_folder(const std::string& absolute) {
@@ -125,7 +126,8 @@ std::optional<LibraryMove> read_move_record(const std::string& root) {
 
 bool is_private_library_path(std::string_view path) {
     constexpr std::string_view root(kPrivateLibraryRoot);
-    return path.substr(0, root.size()) == root && (path.size() == root.size() || path[root.size()] == '/');
+    return path.size() >= root.size() && strncasecmp(path.data(), root.data(), root.size()) == 0 &&
+           (path.size() == root.size() || path[root.size()] == '/');
 }
 
 bool valid_library_name(const std::string& name) {
@@ -195,7 +197,7 @@ void FileStore::follow_private_move(const std::string& from, const std::string& 
     if (is_private_library_path(from) == is_private_library_path(to)) return;
     const auto rebind = [this](const std::string& book_path) { rebind_moved_statistics(book_path); };
     rebind(to);
-    visit_books(root_, to, 0, rebind);
+    visit_books(root_, to, rebind);
 }
 
 void FileStore::finish_library_move() const {
