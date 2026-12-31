@@ -702,6 +702,7 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
     fs::copy_file(font, local_font);
     for (int i = 0; i < 6; ++i)
         fs::create_hard_link(local_font, root / ("Fonts/Picker" + std::to_string(i) + ".ttf"));
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[keys]\nk1='next_page'\nk3='prev_page'\n");
     use_unified_footer_layout(root);
     ReaderApp app(root.string(), "font-picker-image", true, true); Driver d{app};
     assert(app.initialize()); d.present(); opened(app, "Books/book.epub"); d.present(); d.complete_content();
@@ -715,8 +716,7 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
     assert(app.view() == View::Typography && !app.content_busy());
     const auto pixels = app.canvas().pixels();
     const auto decodes = graphics::image_decode_count();
-    auto browse = [&](int control) {
-        d.tap(control);
+    const auto present_list = [&] {
         assert(app.view() == View::Typography && !app.content_busy());
         assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Overlay);
         d.present();
@@ -724,7 +724,24 @@ static void font_picker_image_test(const fs::path& root, const fs::path& fixture
         assert(std::equal(pixels.begin(), pixels.begin() + 400 * app.canvas().stride(), app.canvas().pixels().begin()));
         assert(app.saved_record() == saved && read(root / "Books/book.epub.picopage/progress.json") == progress);
     };
-    browse(Control::Next); d.refresh(); browse(Control::Prev); browse(Control::Next);
+    d.tap(Control::Next); present_list();
+    const auto last = app.canvas().pixels();
+    d.refresh();
+    d.tap(Control::Prev); present_list();
+    assert(app.canvas().pixels() == pixels);
+    d.swipe(false, 10);
+    assert(!app.pending_frame());
+    d.swipe(true, 670); present_list();
+    assert(app.canvas().pixels() == last);
+    d.key(Input::K1);
+    assert(!app.pending_frame());
+    d.key(Input::K3); present_list();
+    assert(app.canvas().pixels() == pixels);
+    d.key(Input::K1); present_list();
+    assert(app.canvas().pixels() == last);
+    d.swipe(false, 10); present_list();
+    assert(app.canvas().pixels() == pixels);
+    d.tap(Control::Next); present_list();
     d.tap(Control::FontEntryBase + 6);
     assert(app.view() == View::Loading && app.content_busy());
     shot("typography-image-fonts", app);
