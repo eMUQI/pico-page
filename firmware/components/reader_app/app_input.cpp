@@ -1345,7 +1345,7 @@ Context ReaderApp::Impl::input_context() const {
     case View::Tools: return Context::Tools;
     case View::Contents:
     case View::Dictionary: return Context::Contents;
-    case View::Typography: return Context::Typography;
+    case View::Typography: return font_picker_open ? Context::Contents : Context::Typography;
     case View::Refresh:
     case View::RefreshInterval:
     case View::PageEffects: return refresh_from_settings ? Context::Other : Context::Tools;
@@ -1380,8 +1380,8 @@ Action ReaderApp::Impl::input_action(const AppInput& input) const {
     auto source = input.event.input;
     if (inward_swipe(source, input.x, canvas.width())) {
         if (view == View::Onboarding && onboarding_step != OnboardingStep::Practice) return Action::None;
-        if (context == Context::Other || context == Context::Tools ||
-            (context == Context::Typography && !font_picker_open)) source = Input::SwipeBack;
+        if (context == Context::Other || context == Context::Tools || context == Context::Typography)
+            source = Input::SwipeBack;
     }
     const auto action = map_input(context, source, settings.keys, input.long_press);
     if ((action == Action::OpenTools || action == Action::Close || action == Action::Back || action == Action::Home) &&
