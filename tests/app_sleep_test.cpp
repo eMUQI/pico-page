@@ -706,6 +706,7 @@ void run_battery_checks(const Context& ctx) {
         const auto root = ctx.card / ("Battery-" + name);
         fs::create_directories(root / "Books");
         fs::copy_file(ctx.fixtures / book, root / "Books/book.epub");
+        fs::last_write_time(root / "Books/book.epub", fs::last_write_time(ctx.fixtures / book));
         use_unified_footer_layout(root);
         return root;
     };

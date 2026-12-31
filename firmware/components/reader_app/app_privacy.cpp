@@ -73,20 +73,11 @@ void ReaderApp::Impl::ask_passcode(PasscodeStep goal) {
 
 void ReaderApp::Impl::draw_unreadable_passcode() {
     header(tr("锁屏密码"), 0);
-    int y = headline(tr("无法读取密码文件"), 140) + 12;
-    y = note(tr("设备暂时不能使用，书籍和阅读进度不受影响。"), y) + 24;
-    const char* steps[] = {tr("取出 TF 卡，在电脑上打开"), tr("删除 PicoPage 中以 lock.toml 开头的文件"),
-                           tr("插回 TF 卡，重启后重新设置密码")};
-    int number = 0;
-    for (const auto* step : steps) {
-        const int left = page_left + 40, width = page_right - left;
-        const int height = paragraph(step, 0, 28, 1, left, width, false), row = std::max(88, height + 36);
-        label(std::to_string(++number), page_left, y + (row - height) / 2 + 4, 28, 32, muted);
-        paragraph(step, y + (row - height) / 2, 28, 1, left, width);
-        y += row;
-        if (number < static_cast<int>(std::size(steps))) rule(y - 2);
-    }
-    action({PowerMenu, tr("关机 / 重启")});
+    const LibraryProblem problem{tr("无法读取密码文件"), tr("设备暂时不能使用，书籍和阅读进度不受影响。"),
+                                 {tr("取出 TF 卡，在电脑上打开"), tr("删除 PicoPage 中以 lock.toml 开头的文件"),
+                                  tr("插回 TF 卡，重启后重新设置密码")}, PowerMenu, tr("关机 / 重启")};
+    draw_library_problem(problem, 140);
+    action({problem.action, problem.action_label});
 }
 
 void ReaderApp::Impl::draw_passcode() {

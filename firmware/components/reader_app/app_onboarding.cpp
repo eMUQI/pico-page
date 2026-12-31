@@ -72,6 +72,13 @@ void ReaderApp::Impl::draw_onboarding() {
         action({OnboardingNext, tr("继续")});
         return;
     }
+    if (onboarding_step == OnboardingStep::Card) {
+        const auto problem = library_problem();
+        header("", Back, tr("语言"));
+        draw_library_problem(problem, 140);
+        actions({OnboardingNext, tr("先学操作")}, {problem.action, problem.action_label});
+        return;
+    }
     if (onboarding_step == OnboardingStep::Welcome) {
         chevron(page_left, 52, false);
         label(tr("语言"), page_left + 24, 34, 28, 200);
@@ -81,8 +88,8 @@ void ReaderApp::Impl::draw_onboarding() {
         graphics::Font subtitle;
         const bool styled = subtitle.open_memory(kOnboardingFont, sizeof(kOnboardingFont));
         title_lines(styled ? subtitle : ui, tr("花一分钟，学会翻页和打开工具。"), page_left, 448, page_width, 32, false, 2);
-        const char* lessons[] = {tr("翻页"), tr("打开工具")};
-        for (int i = 0; i < 2; ++i) {
+        const char* lessons[] = {tr("翻页"), tr("打开工具"), tr("日常使用")};
+        for (int i = 0; i < 3; ++i) {
             label(std::to_string(i + 1), page_left, 584 + i * 64, 28, 30, muted);
             label(lessons[i], page_left + 40, 584 + i * 64, 28, page_width - 40);
         }
@@ -92,12 +99,29 @@ void ReaderApp::Impl::draw_onboarding() {
         return;
     }
     const bool practice = onboarding_step == OnboardingStep::Practice;
-    label(practice ? "1 / 2" : "2 / 2", page_left, 34, 28, 120);
+    label(practice ? "1 / 3" : onboarding_step == OnboardingStep::Tools ? "2 / 3" : "3 / 3", page_left, 34, 28, 120);
     rule(102, 1, 0, 684);
     if (practice) {
         draw_practice(finish);
         return;
     }
+    if (onboarding_step == OnboardingStep::Daily) {
+        const std::pair<const char*, const char*> reminders[] = {
+            {tr("休眠与关机"), tr("短按电源键休眠，再按一次唤醒。长按可关机或重启。")},
+            {tr("取放 TF 卡"), tr("设备不支持热插拔。先关机再取卡，插回后再开机。书籍、设置和阅读进度都在卡上。")},
+            {tr("用 USB 传书"), tr("传完后，先在电脑上安全弹出 TF 卡，再在设备上退出并重启。弹出前不要拔线。")},
+        };
+        int y = headline(tr("日常使用"), 136) + 36;
+        for (std::size_t i = 0; i < std::size(reminders); ++i) {
+            if (i) { rule(y); y += 30; }
+            y += paragraph(reminders[i].first, y, 28);
+            y = note(reminders[i].second, y + 4) + 28;
+        }
+        note(tr("更多操作见「设置」里的「使用说明」。"), y + 24);
+        action({OnboardingFinish, finish});
+        return;
+    }
+    header_action(OnboardingFinish, onboarding_from_help ? finish : tr("跳过"));
     const int intro_bottom = note(tr("点屏幕中间打开工具栏，点工具栏以外的地方收起。"), headline(tr("工具栏里有什么"), 136) + 12);
     const int ids[] = {Contents, Typography, Sync, Refresh};
     const char* names[] = {tr("目录"), tr("排版"), tr("同步"), tr("刷新")};
@@ -114,8 +138,7 @@ void ReaderApp::Impl::draw_onboarding() {
         title_lines(descriptions[i], description_left, middle - height / 2, page_right - description_left, 24, false, 2, muted);
         if (i < 3) rule(y + row_height - 2);
     }
-    note(tr("更多操作见「设置」里的「使用说明」。"), list_top + 4 * row_height + 44);
-    action({OnboardingFinish, finish});
+    action({OnboardingNext, tr("下一步")});
 }
 
 void ReaderApp::Impl::draw_practice(const std::string& finish) {
@@ -176,7 +199,13 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input, Action action) {
     if (onboarding_step == OnboardingStep::Language) {
         if (const auto language = language_for_action(hit_id)) {
             if (!card_available) {
-                message = tr("语言设置未保存，请检查 TF 卡后重试。");
+                if (onboarding_from_help) message = tr("语言设置未保存，请检查 TF 卡后重试。");
+                else {
+                    if (*language == settings.language) return;
+                    settings.language = *language;
+                    clear_library_labels();
+                    message.clear();
+                }
                 draw_onboarding(); overlay(); return;
             }
             const auto snapshot = store.settings_snapshot();
@@ -190,12 +219,20 @@ void ReaderApp::Impl::onboarding_input(const AppInput& input, Action action) {
         if (onboarding_from_help && hit_id == Back) { finish_onboarding(); return; }
         if (hit_id != OnboardingNext && action != Action::NextPage) return;
         message.clear();
-        onboarding_step = OnboardingStep::Welcome;
+        onboarding_step = card_available || onboarding_from_help ? OnboardingStep::Welcome : OnboardingStep::Card;
+    } else if (onboarding_step == OnboardingStep::Card) {
+        if (hit_id == PowerMenu) { request_power_menu(); return; }
+        if (hit_id == Back || action == Action::PreviousPage) onboarding_step = OnboardingStep::Language;
+        else if (hit_id == OnboardingNext || action == Action::NextPage) onboarding_step = OnboardingStep::Welcome;
+        else return;
     } else if (onboarding_step == OnboardingStep::Welcome) {
         if (hit_id == Back || action == Action::PreviousPage) onboarding_step = OnboardingStep::Language;
         else if (hit_id == OnboardingStart || action == Action::NextPage) start_practice();
         else return;
     } else if (onboarding_step == OnboardingStep::Tools) {
+        if (hit_id != OnboardingNext && action != Action::NextPage) return;
+        onboarding_step = OnboardingStep::Daily;
+    } else if (onboarding_step == OnboardingStep::Daily) {
         if (action == Action::NextPage) finish_onboarding();
         return;
     } else if (hit_id == OnboardingNext) {
