@@ -158,5 +158,6 @@ void run_app_txt_suite(const Context& ctx);
 void run_app_sync_suite(const Context& ctx);
 void run_app_bookmarks_suite(const Context& ctx);
 void run_app_organize_suite(const Context& ctx);
+void run_app_privacy_suite(const Context& ctx);
 
 }

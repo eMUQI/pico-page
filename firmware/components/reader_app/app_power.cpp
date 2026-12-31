@@ -173,7 +173,7 @@ bool ReaderApp::Impl::save_for_power(std::string& unsaved) {
     }
     if (!power_reading) return true;
     std::string detail;
-    if (store.save_last_book(book_path, detail) != StoreStatus::Ok) {
+    if (!is_private_library_path(book_path) && store.save_last_book(book_path, detail) != StoreStatus::Ok) {
         unsaved = tr("最近阅读记录");
         return false;
     }
@@ -236,7 +236,7 @@ void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
     ContentJob::Request request;
     request.kind = ContentJob::Kind::LockScreen; request.root = root;
     request.sleep_image = settings.sleep_image; request.generation = counting_generation;
-    request.sleep_overlay = settings.sleep_overlay;
+    request.sleep_overlay = sleep_overlays_page();
     request.lock_screen_prepare = !sleeping; request.preview = sleeping;
     request.lock_screen_shown = custom_rotation_shown;
     if (!sleeping) {
@@ -250,7 +250,7 @@ void ReaderApp::Impl::prepare_custom_sleep(bool sleeping) {
         custom_notice_pending = false; custom_rotation_name.clear();
         if (std::chrono::steady_clock::now() >= *custom_sleep_deadline) { custom_notice = tr("休眠图片准备超时"); return; }
     }
-    if (sleeping && settings.sleep_overlay) {
+    if (sleeping && request.sleep_overlay) {
 #ifdef ESP_PLATFORM
         if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 342U * 1216 + 768U * 1024 ||
             heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 342U * 1216) {
@@ -350,22 +350,27 @@ void ReaderApp::Impl::draw_power(const std::string& preview_notice) {
         const int hit_left = i ? x - 14 : 0, hit_right = i == 3 ? 684 : x + pitch - 14;
         hits.push_back({hit_left, thumbnail_top - 8, hit_right - hit_left, 344, style_actions[i]});
     }
+    const bool custom = draft.sleep_screen == "custom", describes_style = !custom && !cover_chosen;
+    const std::string restriction = settings.sleep_hide_book ? tr("「隐私」已隐藏书籍，休眠时不显示封面、书名和正文。") :
+        !lock_required() ? "" :
+        draft.sleep_screen == "reading" ? tr("已开启锁屏密码，休眠时不保留正文，改用简洁屏保。") :
+        custom && draft.sleep_overlay ? tr("已开启锁屏密码，休眠时不叠加当前画面。") : "";
     int y = 671;
-    if (draft.sleep_screen == "custom")
+    if (custom)
         y = rows(543, {{SleepChoose, tr("图片"), "", draft.sleep_image.empty() ? std::string(tr("按文件名轮播")) : draft.sleep_image},
                        {SleepOverlay, tr("叠加当前画面"), "", "", draft.sleep_overlay ? Row::Trail::On : Row::Trail::Off},
                        {SleepPreview, tr("预览")}}) + 28;
     else if (cover_chosen) {
         radio(SleepFramedCover, tr("封面与进度"), page_left, 543, column_width, 88, !filled_cover_chosen);
         radio(SleepCover, tr("铺满屏幕"), second_column, 543, column_width, 88, filled_cover_chosen);
-    } else note(draft.sleep_screen == "reading" ? tr("保留当前正文，并显示休眠提示。") : tr("显示书名、阅读位置与唤醒提示。"), 567);
+    } else note(!restriction.empty() ? restriction : draft.sleep_screen == "reading" ? tr("保留当前正文，并显示休眠提示。") : tr("显示书名、阅读位置与唤醒提示。"), 567);
     label(tr("自动休眠"), page_left, y, 24, page_width, muted);
     stepper(y + 32, tr("无操作后"), draft.auto_sleep_minutes
                 ? trf("{minutes} 分钟", {{"minutes", std::to_string(draft.auto_sleep_minutes)}}) : std::string(tr("关闭")),
             SleepLess, SleepMore, draft.auto_sleep_minutes > 0, draft.auto_sleep_minutes < 240);
-    if (preview_notice.empty()) note(tr("按电源键唤醒；保存失败时不进入休眠。"), y + 132);
-    else paragraph(preview_notice, y + 132, 24);
-    rows(y + (draft.sleep_screen == "custom" ? 186 : 218), {{PowerMenu, tr("关机 / 重启")}});
+    if (!preview_notice.empty()) paragraph(preview_notice, y + 132, 24);
+    else note(describes_style || restriction.empty() ? std::string(tr("按电源键唤醒；保存失败时不进入休眠。")) : restriction, y + 132);
+    rows(y + (custom ? 186 : 218), {{PowerMenu, tr("关机 / 重启")}});
 }
 
 bool ReaderApp::Impl::save_power_settings() {
@@ -466,9 +471,9 @@ void ReaderApp::Impl::draw_sleep() {
     const bool low_battery = battery_low();
     const auto hint = std::string(tr("已休眠")) + " · " + (low_battery ? tr("电量低，请充电")
         : sleep_onboarding ? tr("按电源键继续引导") : sleep_origin == Origin::Settings ? tr("按电源键返回设置")
-        : sleep_origin == Origin::Library || !card_available ? tr("按电源键返回书库") : tr("按电源键继续阅读"));
+        : sleep_origin == Origin::Library || !card_available ? tr("按电源键返回书库") : is_private_library_path(book_path) ? tr("按电源键唤醒") : tr("按电源键继续阅读"));
     const auto& metadata = document.metadata();
-    if (show_page && settings.sleep_screen == "reading") {
+    if (show_page && settings.sleep_screen == "reading" && sleep_keeps_page()) {
         if (!render_body(offset)) return;
         constexpr int strip_top = 1080;
         clear_below(strip_top);

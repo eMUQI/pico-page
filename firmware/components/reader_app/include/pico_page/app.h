@@ -58,7 +58,9 @@ enum class View {
     TimezoneSettings,
     Statistics,
     KeySettings,
-    KeyChoice
+    KeyChoice,
+    PrivacySettings,
+    Passcode
 };
 enum class PageEffect { Off, Ripple, Diagonal, TouchPosition };
 enum class PowerAction { None, Shutdown, Restart };
@@ -194,6 +196,8 @@ class ReaderApp {
     bool initialize();
 #ifndef ESP_PLATFORM
     void set_statistics_clock_for_test(std::function<StatisticsClock()> source);
+    /** Ends the wait that follows repeated wrong passcodes. */
+    void end_passcode_wait_for_test();
     /** Bounds of the first enabled control with this id on the current screen. */
     std::optional<RefreshRegion> control_bounds_for_test(int id) const;
     /** Bounds of an on-screen key by label; "\n" names the confirm key and "\b" the backspace key. */

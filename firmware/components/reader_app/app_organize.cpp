@@ -35,7 +35,7 @@ bool ReaderApp::Impl::organizer_selected(const std::string& path) const {
 }
 
 std::string ReaderApp::Impl::folder_label(const std::string& path) const {
-    return path == library_home_root ? std::string(tr("书库")) : basename(path);
+    return path == library_home_root ? std::string(tr("书库")) : path == kPrivateLibraryRoot ? std::string(tr("私密书架")) : basename(path);
 }
 
 const app_detail::Entry* ReaderApp::Impl::listed_entry(const std::string& path) const {
@@ -87,7 +87,7 @@ void ReaderApp::Impl::close_organizer() {
 
 void ReaderApp::Impl::draw_organizer(bool decode, bool& undecoded) {
     const auto count = organizer.selected.size();
-    header(tr("整理"), Back, folder.empty() ? std::string(tr("书库")) : basename(folder), 420);
+    header(tr("整理"), Back, folder.empty() ? std::string(tr("书库")) : folder_label(folder), 420);
     const bool all = count == library_listing.entries.size();
     header_action(OrganizeAll, all ? tr("取消全选") : tr("全选"));
     strip(116, 76, count ? trf("已选 {count} 项", {{"count", std::to_string(count)}}) : std::string(tr("点选书或文件夹")),
@@ -320,6 +320,10 @@ void ReaderApp::Impl::relocate_edited_items(const LibraryEditWork& work) {
         if (item.status != StoreStatus::Ok) continue;
         relocate_path(last_book, item); relocate_path(last_recorded, item);
         for (auto& source : statistics_sources) if (!item.moved_to.empty()) relocate_path(source.second.path, item);
+        if (is_private_library_path(last_book)) {
+            std::string detail;
+            last_book = last_recorded = store.load_last_book(detail).value_or("");
+        }
         covers.erase(std::remove_if(covers.begin(), covers.end(), [&](const auto& cover) { return inside_folder(cover.path, item.path); }), covers.end());
     }
 }
@@ -362,7 +366,7 @@ void ReaderApp::Impl::leave_organizer() {
     organizer = {};
     library_resume_labels.reset();
     scan_library();
-    if (from_details && !path.empty()) inspect_book(path, true);
+    if (from_details && !path.empty() && is_private_library_path(path) == is_private_library_path(folder)) inspect_book(path, true);
     else draw_library();
     overlay();
 }
@@ -431,6 +435,7 @@ bool ReaderApp::Impl::organizer_control(int id) {
     case OrganizeMove: {
         auto work = std::make_shared<LibraryEditWork>();
         work->roots = settings.library_roots;
+        if (passcode_state == passcode::State::Ready) work->roots.push_back(kPrivateLibraryRoot);
         begin_library_edit(std::move(work));
         return true;
     }

@@ -142,7 +142,9 @@ enum Control {
     OrganizeOpen = 58300, OrganizeAll, OrganizeNewFolder, OrganizeMove, OrganizeRename, OrganizeDelete,
     OrganizeConfirm, OrganizeDone, DetailMove, DetailRename,
     OrganizeFolderBase = 59000, OrganizeNameBase = 59200,
-    KeysOpen = 60000, KeyBindingBase, KeyActionBase = 60010, KeysReset = 60020, LibraryHome
+    KeysOpen = 60000, KeyBindingBase, KeyActionBase = 60010, KeysReset = 60020, LibraryHome,
+    PrivacySettings = 60100, PrivacyHideBook, PrivacyLock, PrivacyShelf, PrivacyChange,
+    PasscodeBackspace, PasscodeDigitBase = 60110
 };
 static_assert(ContentsBookmarks < EntryBase);
 

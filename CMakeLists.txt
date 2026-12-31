@@ -234,7 +234,8 @@ add_executable(app_test
     tests/app_txt_test.cpp
     tests/app_sync_test.cpp
     tests/app_bookmarks_test.cpp
-    tests/app_organize_test.cpp)
+    tests/app_organize_test.cpp
+    tests/app_privacy_test.cpp)
 add_dependencies(app_test document_fixtures_target dictionary_fixtures_target)
 target_link_libraries(app_test PRIVATE reader_app reader_input)
 target_compile_options(app_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
@@ -255,7 +256,8 @@ foreach(entry
     "bookmarks:65"
     "typography:60"
     "sync:60"
-    "organize:40")
+    "organize:40"
+    "privacy:30")
     string(REPLACE ":" ";" pair "${entry}")
     list(GET pair 0 suite)
     list(GET pair 1 cost)
@@ -294,6 +296,11 @@ add_executable(provision_test tests/provision_test.cpp)
 target_link_libraries(provision_test PRIVATE reader_sync)
 target_compile_options(provision_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME provision COMMAND provision_test)
+
+add_executable(passcode_test tests/passcode_test.cpp)
+target_link_libraries(passcode_test PRIVATE reader_sync)
+target_compile_options(passcode_test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME passcode COMMAND passcode_test)
 
 add_executable(update_test tests/update_test.cpp)
 target_link_libraries(update_test PRIVATE reader_sync)

@@ -55,6 +55,20 @@ static void library_file_tests(const fs::path& root) {
     assert(store.recalled_position("Books/小说/甲.epub", language) == std::make_pair(std::string("第一章"), std::string("12%")));
     assert(store.load_last_book(error) == std::optional<std::string>("Books/小说/甲.epub"));
 
+    fs::create_directories(root / "Private");
+    assert(store.move_library_item("Books/小说/甲.epub", "Private/甲.epub", language) == StoreStatus::Ok);
+    assert(store.load_last_book(error) == std::optional<std::string>("Books/b.txt"));
+    assert(store.load_recent_books(error).size() == 1 && get(recent).find("Private") == std::string::npos);
+    assert(get(root / "Private/甲.epub.picopage/bookmarks.json") == "marks a");
+    assert(store.move_library_item("Books/b.txt", "Private/b.txt", language) == StoreStatus::Ok);
+    assert(!store.load_last_book(error) && error.empty() && !fs::exists(last) && store.load_recent_books(error).empty());
+    assert(store.move_library_item("Private/b.txt", "Books/b.txt", language) == StoreStatus::Ok);
+    assert(store.move_library_item("Private/甲.epub", "Books/小说/甲.epub", language) == StoreStatus::Ok);
+    assert(store.save_last_book("Books/b.txt", error) == StoreStatus::Ok);
+    assert(store.save_last_book("Books/小说/甲.epub", error) == StoreStatus::Ok);
+    for (const auto* path : {"Private", "Private/a.txt", "private/a.txt"}) assert(is_private_library_path(path));
+    for (const auto* path : {"", "Privately/a.txt", "Books/Private/a.txt"}) assert(!is_private_library_path(path));
+
     assert(store.move_library_item("Books/小说", "Books/小说/内", language) == StoreStatus::Invalid);
     assert(store.move_library_item("Books/小说", "Books/读完", language) == StoreStatus::Ok);
     const auto books = store.load_recent_books(error);
@@ -600,6 +614,11 @@ int main() {
     assert(config.settings.library_roots == std::vector<std::string>{"Books"});
     assert(config.settings.paragraph_gap_lines == 0 && config.settings.indent_chars == 2);
     assert(config.settings.original_weight_adjustment == 0 && !config.settings.justify);
+    put(global, "schema_version=1\n[library]\nroots=['/private','Shelf','Private/Novels']\n");
+    assert(store.load_settings().settings.library_roots == std::vector<std::string>{"Shelf"});
+    put(global, "schema_version=1\n[library]\nroots=['Private']\n");
+    assert(store.load_settings().settings.library_roots == ReaderSettings{}.library_roots);
+    put(global, global_text);
     std::string error;
     auto snapshot = store.settings_snapshot(book);
     auto preview = snapshot.config.settings;
@@ -842,9 +861,14 @@ int main() {
     assert(store.load_settings().settings.fast_full_refresh_pages == 3 && get(global).find("# idle") != std::string::npos);
     const auto reading_sleep = get(global);
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
+    preview.sleep_hide_book = true;
+    assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
+    snapshot = store.settings_snapshot(); assert(snapshot.config.settings.sleep_hide_book && get(global).find("sleep_hide_book = true") != std::string::npos);
+    preview.sleep_hide_book = false;
     preview.sleep_screen = ReaderSettings{}.sleep_screen;
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
-    assert(store.load_settings().settings.sleep_screen == ReaderSettings{}.sleep_screen && get(global).find("sleep_screen") == std::string::npos);
+    assert(store.load_settings().settings.sleep_screen == ReaderSettings{}.sleep_screen && get(global).find("sleep_screen") == std::string::npos &&
+           get(global).find("sleep_hide_book") == std::string::npos);
     put(global, reading_sleep);
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
     preview.library_view = "grid";

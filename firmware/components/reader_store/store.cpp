@@ -453,6 +453,10 @@ bool publish(const std::string& root, const std::string& temporary, const std::s
     return sync_directory(root + "/" + target.substr(0, target.rfind('/')));
 }
 
+bool private_name(const std::string& name) {
+    return name == "network.toml" || name == "sync.toml" || name == "lock.toml";
+}
+
 StoreStatus private_file_status(const std::string& root, const std::string& path) {
     const auto status = store_internal::safe_path(root, path);
     if (status != StoreStatus::Ok) return status;
@@ -783,7 +787,7 @@ StoreStatus commit_file(const std::string& root, const std::string& path,
         }
         return StoreStatus::Ok;
     };
-    const bool credentials = path == "PicoPage/network.toml" || path == "PicoPage/sync.toml";
+    const bool credentials = path.rfind("PicoPage/", 0) == 0 && private_name(path.substr(9));
     if (credentials) {
         if (safe_path(root, path + ".swap") != StoreStatus::Missing) return failed("credential recovery required");
         const auto pending = private_file_status(root, path + ".tmp");
@@ -1482,7 +1486,7 @@ StoreStatus FileStore::visit_cache_entries(const std::string& directory, std::si
 StoreStatus FileStore::save_private(const std::string& name, const std::string& bytes,
                                     std::string& error) const {
     error.clear();
-    if (name != "network.toml" && name != "sync.toml") return StoreStatus::UnsafePath;
+    if (!private_name(name)) return StoreStatus::UnsafePath;
     const auto path = "PicoPage/" + name;
     std::string current;
     const auto status = store_internal::read_file(root_, path, 8192, current);
@@ -1496,7 +1500,7 @@ StoreStatus FileStore::save_private(const std::string& name, const std::string& 
 }
 
 StoreStatus FileStore::remove_private(const std::string& name) const {
-    if (name != "network.toml" && name != "sync.toml") return StoreStatus::UnsafePath;
+    if (!private_name(name)) return StoreStatus::UnsafePath;
     const auto path = "PicoPage/" + name;
     bool removed = false;
     for (const auto& file : {path + ".swap", path + ".tmp", path}) {
@@ -1665,21 +1669,31 @@ void FileStore::rename_opened_paths(const std::string& from, const std::string& 
     const auto renamed = [&](const std::string& path) {
         return path == from || path.compare(0, from.size() + 1, from + "/") == 0 ? to + path.substr(from.size()) : path;
     };
-    const std::string last_path = "PicoPage/data/last-book.txt";
     std::string bytes, error;
-    if (store_internal::read_file(root_, last_path, 1026, bytes) == StoreStatus::Ok) {
-        const auto path = bytes.substr(0, bytes.find_last_not_of("\r\n") + 1), next = renamed(path);
-        if (next != path) store_internal::commit_file(root_, last_path, bytes, next + "\n", 1026, error);
-    }
     std::vector<RecentBook> records, updated;
-    if (store_internal::read_file(root_, recent_path, recent_limit, bytes) != StoreStatus::Ok || !parse_recent(bytes, records)) return;
-    for (auto& record : records) {
-        record.path = renamed(record.path);
-        if (store_internal::relative_path(record.path) && std::none_of(updated.begin(), updated.end(), [&](const auto& item) { return item.path == record.path; }))
-            updated.push_back(record);
+    if (store_internal::read_file(root_, recent_path, recent_limit, bytes) == StoreStatus::Ok && parse_recent(bytes, records)) {
+        for (auto& record : records) {
+            record.path = renamed(record.path);
+            if (store_internal::relative_path(record.path) && !is_private_library_path(record.path) &&
+                std::none_of(updated.begin(), updated.end(), [&](const auto& item) { return item.path == record.path; }))
+                updated.push_back(record);
+        }
+        const auto next = encode_recent(updated);
+        if (next != bytes) store_internal::commit_file(root_, recent_path, bytes, next, recent_limit, error);
     }
-    const auto next = encode_recent(updated);
-    if (next != bytes) store_internal::commit_file(root_, recent_path, bytes, next, recent_limit, error);
+    const std::string last_path = "PicoPage/data/last-book.txt";
+    if (store_internal::read_file(root_, last_path, 1026, bytes) != StoreStatus::Ok) return;
+    const auto path = bytes.substr(0, bytes.find_last_not_of("\r\n") + 1);
+    auto next = renamed(path);
+    if (is_private_library_path(next)) {
+        if (updated.empty()) {
+            for (const auto* suffix : {"", ".bak"}) unlink((root_ + "/" + last_path + suffix).c_str());
+            sync_directory(root_ + "/PicoPage/data");
+            return;
+        }
+        next = updated.front().path;
+    }
+    if (next != path) store_internal::commit_file(root_, last_path, bytes, next + "\n", 1026, error);
 }
 
 std::optional<std::string> FileStore::load_last_book(std::string& error) const {

@@ -15,6 +15,7 @@
 #include "pico_page/host_work_probe.h"
 #include "pico_page/app.h"
 #include "pico_page/document.h"
+#include "pico_page/passcode.h"
 #include "pico_page/provision.h"
 #include "pico_page/store.h"
 #include "pico_page/update.h"
@@ -347,6 +348,40 @@ struct ReaderApp::Impl final : DisplayBackend {
     enum class Origin : std::uint8_t { Reading, Library, Settings };
     Origin error_origin = Origin::Library, sleep_origin = Origin::Library, loading_origin = Origin::Library;
     bool sleep_destination_captured = false;
+    passcode::Record passcode_record;
+    passcode::State passcode_state = passcode::State::Missing;
+    passcode::Attempts passcode_attempts;
+    enum class PasscodeStep : std::uint8_t { Unlock, OpenShelf, EnableLock, DisableLock, Change, Choose, Repeat };
+    struct PasscodeEntry {
+        PasscodeStep goal = PasscodeStep::Unlock, step = PasscodeStep::Unlock;
+        std::string digits, chosen;
+        const char* notice = "";
+        bool dirty = false, waiting = false;
+    } passcode_entry;
+    bool locked = false, home_pending = false, home_first_boot = false, shelf_from_library = false;
+    bool lock_required() const;
+    bool in_private_shelf() const;
+    bool opens_private_shelf(int x, int y);
+    void return_to_shelf_origin();
+    bool sleep_keeps_page() const;
+    bool sleep_overlays_page() const { return settings.sleep_overlay && sleep_keeps_page(); }
+    void draw_privacy();
+    void privacy_control(int id);
+    void ask_passcode(PasscodeStep goal);
+    void draw_passcode();
+    void draw_unreadable_passcode();
+    bool passcode_key(const AppInput& input);
+    void flush_passcode();
+    void submit_passcode();
+    bool store_passcode(const passcode::Record& record);
+    void finish_passcode(bool saved);
+    void leave_private_shelf();
+    void close_private_book();
+    void draw_empty_private_shelf(int top);
+    void show_home();
+    void capture_sleep_destination();
+    void finish_unlock();
+    void resume_after_sleep();
     bool sleep_waiting_for_worker = false;
     bool usb_prepared = false, usb_active = false, usb_confirm = false;
     UsbTransferAction usb_action = UsbTransferAction::None;
@@ -695,6 +730,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return tr("返回书库");
     }
     void return_to_origin(Origin origin, bool full = false) {
+        if (locked) { ask_passcode(PasscodeStep::Unlock); overlay(full); return; }
         if (view == View::Error && error_onboarding_help) {
             error_onboarding_help = false; help_page = help_contents; draw_help(); overlay(full); return;
         }
@@ -955,7 +991,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (panel && body_canvas) canvas = *body_canvas;
         else if (panel || view == View::Error) canvas.fill_rect(0, 104, 684, 1112, 15);
         const int top = view == View::TextEntry ? keyboard_top :
-            view == View::StorageSettings || view == View::BookManagement || view == View::OrganizeDelete ? 1080 :
+            view == View::StorageSettings || view == View::BookManagement || view == View::OrganizeDelete || view == View::Passcode ? 1080 :
             panel || view == View::Reading || view == View::Error ? footer_top : footer_zone;
         content_loading = true;
         view = View::Loading;
@@ -1102,6 +1138,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::unique_ptr<graphics::Canvas> sleep_cover_image;
     bool sleep_screen_shows_book() const {
         return card_available && has_book() && (session.visible_record() || session.saved_record()) &&
+            !settings.sleep_hide_book && !is_private_library_path(book_path) &&
             (sleep_origin == Origin::Reading || !sleep_uses_cover());
     }
     bool sleep_uses_cover() const {
@@ -1179,18 +1216,21 @@ struct ReaderApp::Impl final : DisplayBackend {
         poll_save();
         if (save_job) { save_job->wait(); poll_save(); }
     }
+    bool recent_record_due() const {
+        return !recent_save_failed && last_recorded != book_path && !is_private_library_path(book_path);
+    }
     void schedule_save() {
         if (!card_available) return;
         if (!async_content) { if (!persist()) error(message); return; }
         if (save_job) return;
         saving_request = session.request_save();
-        if (!saving_request && (!session.visible_record() || last_recorded == book_path || recent_save_failed)) return;
+        if (!saving_request && (!session.visible_record() || !recent_record_due())) return;
         pause_covers();
         ContentJob::Request request;
         request.kind = ContentJob::Kind::SaveProgress; request.root = root; request.relative_path = book_path;
         request.record = saving_request ? saving_request->record : *session.visible_record();
         if (!saving_request) request.progress_save_policy = ProgressSavePolicy::ReuseConfirmed;
-        request.save_last_book = !recent_save_failed && last_recorded != book_path;
+        request.save_last_book = recent_record_due();
         save_job = std::make_unique<ContentJob>(std::move(request));
         if (counting_job) counting_job->cancel();
         poll_save();
@@ -1626,9 +1666,11 @@ struct ReaderApp::Impl final : DisplayBackend {
                 store.create_top_level_directory(directory, error_number);
             }
         }
-        draw_library();
-        update_boot();
-        if (first_boot && view == View::Library) start_onboarding(false);
+        home_first_boot = first_boot;
+        if (card_available) passcode_state = passcode::load(root, passcode_record);
+        home_pending = lock_required();
+        if (home_pending) ask_passcode(PasscodeStep::Unlock);
+        else show_home();
         overlay(true);
         return true;
     }
@@ -2861,7 +2903,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void preview_lock_screen() {
 #ifdef ESP_PLATFORM
-        if (draft.sleep_overlay && (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 342U * 1216 + 768U * 1024 ||
+        if (sleep_overlays_page() && (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < 342U * 1216 + 768U * 1024 ||
             heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 342U * 1216)) {
             draw_power(tr("预览内存不足，请稍后重试。")); overlay(); return;
         }
@@ -2871,9 +2913,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (cover_job) cover_job->cancel();
         ContentJob::Request request;
         request.kind = ContentJob::Kind::LockScreenPreview; request.root = root;
-        request.sleep_image = draft.sleep_image; request.sleep_overlay = draft.sleep_overlay;
+        request.sleep_image = draft.sleep_image; request.sleep_overlay = sleep_overlays_page();
         request.generation = foreground_generation;
-        if (draft.sleep_overlay) request.lock_background = std::make_shared<graphics::Canvas>(canvas);
+        if (request.sleep_overlay) request.lock_background = std::make_shared<graphics::Canvas>(canvas);
         pending_content = std::move(request);
         loading(tr("正在准备图片预览"));
     }

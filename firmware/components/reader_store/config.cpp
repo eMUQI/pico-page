@@ -39,6 +39,7 @@ namespace {
 constexpr std::size_t config_limit = 32768;
 constexpr char timezone_field[] = "system.timezone";
 constexpr char timezone_requirement[] = "expected a supported fixed UTC offset";
+constexpr char hide_book_field[] = "power.sleep_hide_book";
 constexpr std::initializer_list<const char*> key_names = {"k1", "k2", "k3", "k1_hold", "k3_hold"};
 constexpr std::pair<KeyAction, std::string_view> key_actions[] = {
     {KeyAction::Previous, "prev_page"}, {KeyAction::Next, "next_page"}, {KeyAction::Refresh, "refresh"},
@@ -119,7 +120,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         !allowed_fields(toml_get(table, "onboarding"), {"done", "in_progress"}, "onboarding", diagnostic) ||
         !allowed_fields(toml_get(table, "statistics"), {"enabled", "minimum_seconds", "maximum_seconds", "language"}, "statistics", diagnostic) ||
         !allowed_fields(toml_get(table, "network"), {"wifi_enabled"}, "network", diagnostic) ||
-        !allowed_fields(toml_get(table, "power"), {"auto_sleep_minutes", "sleep_screen", "sleep_image", "sleep_overlay"}, "power", diagnostic)) return false;
+        !allowed_fields(toml_get(table, "power"), {"auto_sleep_minutes", "sleep_screen", "sleep_image", "sleep_overlay", "sleep_hide_book"}, "power", diagnostic)) return false;
 
     if (!book) read_keys(toml_get(table, "keys"), settings.keys);
     auto value = toml_seek(table, "system.language");
@@ -303,6 +304,13 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         if (value.type != TOML_BOOLEAN) return false;
         settings.sleep_overlay = value.u.boolean;
     }
+    value = toml_seek(table, hide_book_field);
+    if (value.type != TOML_UNKNOWN) {
+        diagnostic.field = hide_book_field;
+        diagnostic.detail = "expected a boolean";
+        if (value.type != TOML_BOOLEAN) return false;
+        settings.sleep_hide_book = value.u.boolean;
+    }
     value = toml_seek(table, "power.sleep_image");
     if (value.type != TOML_UNKNOWN) {
         diagnostic.field = "power.sleep_image";
@@ -362,9 +370,9 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
             if (!string_value(value.u.arr.elem[index], path)) return false;
             if (path.front() == '/') path.erase(0, 1);
             if (!store_internal::relative_path(path)) return false;
-            roots.push_back(std::move(path));
+            if (!is_private_library_path(path)) roots.push_back(std::move(path));
         }
-        settings.library_roots = std::move(roots);
+        if (!roots.empty()) settings.library_roots = std::move(roots);
     }
     return true;
 }
@@ -454,6 +462,7 @@ SettingValues setting_values(const ReaderSettings& values, bool global = false) 
         fields.emplace_back("power.sleep_screen", quoted(values.sleep_screen));
         fields.emplace_back("power.sleep_image", quoted(values.sleep_image));
         fields.emplace_back("power.sleep_overlay", values.sleep_overlay ? "true" : "false");
+        fields.emplace_back(hide_book_field, values.sleep_hide_book ? "true" : "false");
     }
     return fields;
 }
@@ -696,7 +705,8 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
                        values.onboarding_done != effective.onboarding_done ||
                        values.onboarding_in_progress != effective.onboarding_in_progress ||
                        values.auto_sleep_minutes != effective.auto_sleep_minutes || values.sleep_screen != effective.sleep_screen || values.sleep_image != effective.sleep_image ||
-                       values.sleep_overlay != effective.sleep_overlay))) {
+                       values.sleep_overlay != effective.sleep_overlay ||
+                       values.sleep_hide_book != effective.sleep_hide_book))) {
         error = "library.roots is read-only; only reader and display fields can be set per book";
         return StoreStatus::Invalid;
     }
@@ -751,9 +761,10 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
             continue;
         }
         if (!reset && desired[index].second == previous[index].second) continue;
-        const bool default_sleep_screen = !book_only && desired[index].first == "power.sleep_screen" &&
-            values.sleep_screen == ReaderSettings{}.sleep_screen;
-        const auto replacement = reset || default_sleep_screen || (book_only && desired[index].second == inherited[index].second)
+        const bool restores_default = !book_only &&
+            ((desired[index].first == "power.sleep_screen" && values.sleep_screen == ReaderSettings{}.sleep_screen) ||
+             (desired[index].first == hide_book_field && !values.sleep_hide_book));
+        const auto replacement = reset || restores_default || (book_only && desired[index].second == inherited[index].second)
             ? std::optional<std::string>{} : std::optional<std::string>{desired[index].second};
         if (!patch_value(source, desired[index].first, replacement)) {
             error = path + ": cannot preserve this TOML syntax while editing " + desired[index].first;

@@ -127,6 +127,7 @@ void ReaderApp::Impl::open_statistics_book() {
         else ++it;
     }
     ++statistics_book;
+    if (is_private_library_path(book_path)) return;
     if (book_path.size() > 1024 || document.metadata().book_id.empty()) {
         statistics_save_failed = true;
         return;

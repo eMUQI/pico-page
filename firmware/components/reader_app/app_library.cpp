@@ -299,9 +299,10 @@ void ReaderApp::Impl::draw_library_header() {
         auto& font = library_text_font();
         const auto slash = folder.find_last_of('/');
         const auto parent = slash == std::string::npos ? "" : folder.substr(0, slash);
-        const bool parent_is_library = folder_root || parent.empty() || parent == library_home_root;
-        header(basename(folder), Back, parent_is_library ? tr("书库") : basename(parent), page_right, &font,
-               parent_is_library ? nullptr : &font);
+        if (folder == kPrivateLibraryRoot) { header(folder_label(folder), Back, shelf_from_library ? tr("书库") : tr("隐私")); return; }
+        const bool parent_is_root = folder_root || parent.empty() || parent == library_home_root || parent == kPrivateLibraryRoot;
+        header(basename(folder), Back, !parent_is_root ? basename(parent) : parent == kPrivateLibraryRoot ? folder_label(parent) : std::string(tr("书库")),
+               page_right, &font, parent_is_root ? nullptr : &font);
         return;
     }
     const auto statistics = statistics_entry(false), import = tr("传书"), settings_label = tr("设置");
@@ -472,6 +473,7 @@ void ReaderApp::Impl::draw_library_commands(int top, bool scanning) {
     const char* sort_label = library_sort == "recent" && (scanning || library_listing.recent) ? tr("最近阅读 ⇅") :
         library_sort == "name_desc" ? tr("文件名 ↓") : tr("文件名 ↑");
     std::vector<Tab> commands{{LibrarySort, sort_label}, {LibraryList, tr("列表"), !library_grid}, {LibraryGrid, tr("卡片"), library_grid}};
+    if (is_private_library_path(folder)) commands.erase(commands.begin());
     if (!scanning && (!folder.empty() || !library_home_root.empty())) commands.insert(commands.begin(), {OrganizeOpen, tr("整理")});
     constexpr int command_gap = 24;
     int caption_width = page_width;
@@ -527,6 +529,7 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
         action({problem.action, problem.action_label}, action_y);
     } else if (library_listing.entries.empty() && !library_listing.omitted_entry) {
         if (!resume && folder.empty()) draw_first_use(action_y);
+        else if (folder == kPrivateLibraryRoot) draw_empty_private_shelf(140);
         else {
             const int y = headline(folder.empty() ? tr("书库里还没有书") : tr("这个文件夹是空的"), content_top + 24) + 12;
             note(folder.empty() ? trf("把 EPUB 或 TXT 放入{path}，或使用「传书」。", {{"path", library_location()}})
@@ -619,7 +622,7 @@ void ReaderApp::Impl::redraw_detail_statistics_row() {
 void ReaderApp::Impl::draw_details() {
     view = View::BookDetails;
     detail_statistics_redraw = false;
-    hits.clear(); canvas.clear(); header(tr("书籍详情"), Back, tr("书库"));
+    hits.clear(); canvas.clear(); header(tr("书籍详情"), Back, is_private_library_path(folder) ? tr("私密书架") : tr("书库"));
     auto& font = library_text_font();
     constexpr int cover_top = 140, text_left = 216, width = page_right - text_left;
     const auto title = detail_metadata.title.empty() || detail_metadata.title == basename(detail_path)
