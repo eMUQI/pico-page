@@ -254,7 +254,7 @@ esp_err_t observe_card() {
     mounted = result == ESP_OK && info.mounted;
     const bool confirmed_absent = info.detect_error == ESP_OK && !info.present;
     card_issue = mounted ? pico_page::CardIssue::Removed : confirmed_absent ? pico_page::CardIssue::NotInserted :
-        info.needs_format ? pico_page::CardIssue::NoFilesystem : pico_page::CardIssue::Unreadable;
+        info.needs_format && result == ESP_FAIL ? pico_page::CardIssue::NoFilesystem : pico_page::CardIssue::Unreadable;
     mount_error = mounted ? "" : confirmed_absent ? "TF card not inserted" :
         std::string("TF card unavailable: ") + esp_err_to_name(result);
     return info.detect_error;

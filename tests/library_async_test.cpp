@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <dirent.h>
 #include <filesystem>
 #include <fstream>
@@ -277,6 +278,12 @@ extern "C" DIR* __wrap_opendir(const char* path) {
     if (std::string_view(path).find("/Books/Pending") != std::string_view::npos) ++child_directory_opens;
     card.access(path);
     return __real_opendir(path);
+}
+
+extern "C" std::time_t __wrap_time(std::time_t* result) {
+    constexpr std::time_t fixed_time = 1'800'000'000;
+    if (result) *result = fixed_time;
+    return fixed_time;
 }
 
 int main() {

@@ -294,7 +294,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::optional<TypographyPreview> typography_preview;
     std::size_t typography_preview_offset = 0;
     bool typography_preview_failed = false;
-    enum class OnboardingStep { Language, Welcome, Practice, Tools };
+    enum class OnboardingStep { Language, Card, Welcome, Practice, Tools, Daily };
     enum class OnboardingTask { Next, Previous, OpenTools, CloseTools, Done };
     OnboardingStep onboarding_step = OnboardingStep::Language;
     OnboardingTask onboarding_task = OnboardingTask::Next;
@@ -676,7 +676,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         const char* action_label = "";
     };
     LibraryProblem library_problem() const;
-    void draw_library_problem(int top, int action_y);
+    void draw_library_problem(const LibraryProblem& problem, int top);
     CardIssue card_issue = CardIssue::Removed;
     reading_footer::Position footer_position = reading_footer::Position::Pages;
     reading_footer::Device footer_device = reading_footer::Device::Battery;

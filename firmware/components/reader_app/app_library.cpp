@@ -20,9 +20,11 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
     if (!card_available) {
         switch (card_issue) {
         case CardIssue::NotInserted:
-            return {tr("没有检测到 TF 卡"), tr("书籍、设置和阅读进度都保存在 TF 卡上。"), {tr("插入 TF 卡"), tr("重启设备")}, PowerMenu, tr("关机 / 重启")};
+            return {tr("没有检测到 TF 卡"), tr("书籍、设置和阅读进度都保存在 TF 卡上。"), {tr("插入 FAT32 格式的 TF 卡，不支持 exFAT"), tr("重启设备")}, PowerMenu, tr("关机 / 重启")};
         case CardIssue::NoFilesystem:
-            return {tr("无法识别 TF 卡"), tr("卡上没有可识别的文件系统。"), {tr("在电脑上检查这张卡"), tr("插回设备后重启")}, PowerMenu, tr("关机 / 重启")};
+            return {tr("无法识别 TF 卡"), tr("需要 FAT32 格式，不支持 exFAT。容量较大的新卡通常是 exFAT，使用前要重新格式化。"),
+                    {tr("关机后取出 TF 卡，在电脑上备份卡里的文件"), tr("把卡格式化为 FAT32，卡上的文件会全部清除"), tr("插回设备后开机")},
+                    PowerMenu, tr("关机 / 重启")};
         case CardIssue::Unreadable:
             return {tr("TF 卡无法读取"), tr("重启后设备才能重新读取 TF 卡。"), {tr("取出 TF 卡，重新插好"), tr("重启设备"), tr("仍然无法读取时，在电脑上检查这张卡")},
                     PowerMenu, tr("关机 / 重启")};
@@ -53,8 +55,7 @@ ReaderApp::Impl::LibraryProblem ReaderApp::Impl::library_problem() const {
     }
 }
 
-void ReaderApp::Impl::draw_library_problem(int top, int action_y) {
-    const auto problem = library_problem();
+void ReaderApp::Impl::draw_library_problem(const LibraryProblem& problem, int top) {
     int y = headline(problem.title, top) + 12;
     y = note(problem.summary, y) + 24;
     const bool numbered = problem.steps.size() > 1;
@@ -66,7 +67,6 @@ void ReaderApp::Impl::draw_library_problem(int top, int action_y) {
         y += row;
         if (i + 1 < problem.steps.size()) rule(y - 2);
     }
-    action({problem.action, problem.action_label}, action_y);
 }
 
 void ReaderApp::Impl::adopt_library_listing(LibraryListing listing, const ReaderSettings& options) {
@@ -522,7 +522,9 @@ void ReaderApp::Impl::draw_library(bool decode, bool keep_cover_attempts) {
     const int content_top = library_content_top();
     const int action_y = *notice_text.c_str() ? paged_action_top : action_top;
     if (!card_available || library_scan_failed()) {
-        draw_library_problem(resume ? content_top + 24 : 140, action_y);
+        const auto problem = library_problem();
+        draw_library_problem(problem, resume ? content_top + 24 : 140);
+        action({problem.action, problem.action_label}, action_y);
     } else if (library_listing.entries.empty() && !library_listing.omitted_entry) {
         if (!resume && folder.empty()) draw_first_use(action_y);
         else {
