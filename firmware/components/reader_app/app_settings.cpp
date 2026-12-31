@@ -117,17 +117,20 @@ void ReaderApp::Impl::font_picker_control(int id) {
 }
 
 
-void ReaderApp::Impl::change_epub_layout() {
-    if (txt_name(book_path)) return;
-    draft.original_epub = !draft.original_epub;
-    reset_overrides = false;
+void ReaderApp::Impl::prepare_typography_preview() {
     typography_preview.reset();
     typography_preview_failed = false;
-    if (draft.original_epub == settings.original_epub) { draw_typography(); return; }
+    const bool reload = async_content && !confirmed_page_loaded();
+    if (!reload && draft.original_epub == settings.original_epub) { draw_typography(); return; }
 
     Anchor anchor;
-    if (!chapter.anchor_at(static_cast<std::uint32_t>(offset), anchor)) {
-        typography_preview_failed = true;
+    auto preview_index = chapter_index;
+    if (reload) {
+        const auto record = session.visible_record() ? session.visible_record() : session.saved_record();
+        if (record) anchor = record->anchor;
+        typography_preview_failed = !record || !document.chapter_index_for(anchor.resource, preview_index);
+    } else typography_preview_failed = !chapter.anchor_at(static_cast<std::uint32_t>(offset), anchor);
+    if (typography_preview_failed) {
         draw_typography(false);
         return;
     }
@@ -136,6 +139,7 @@ void ReaderApp::Impl::change_epub_layout() {
         std::uint32_t position = 0;
         std::string detail;
         TypographyPreview prepared;
+        prepared.chapter_index = preview_index;
         const auto holds = [&](const Chapter& candidate) { return candidate.offset_for(anchor, position); };
         if (find_content(store, document, chapter_index, preview, detail,
                          draft.original_epub ? ChapterLoad::Original : ChapterLoad::Reading, holds, {}, &prepared.cache)) {
@@ -158,7 +162,7 @@ void ReaderApp::Impl::change_epub_layout() {
     request.kind = ContentJob::Kind::Chapter; request.target = ContentJob::Target::Anchor;
     request.root = root; request.path = root + "/" + book_path; request.identity = document.metadata();
     request.book_index = verified_reader_index();
-    request.chapter = chapter_index; request.anchor = std::move(anchor);
+    request.chapter = preview_index; request.anchor = std::move(anchor);
     request.chapter_session = chapter_session;
     request.layout.original_epub = draft.original_epub; request.preview = true;
     request.generation = foreground_generation;
@@ -174,14 +178,15 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
     hits.clear();
     canvas.clear();
     load_fonts(&draft);
-    const auto spec = reading_layout(draft, false);
+    const auto spec = reading_layout(draft, link_return.has_value());
     const bool mode_changed = draft.original_epub != settings.original_epub;
-    const bool preview_ready = !mode_changed || typography_preview.has_value();
-    const Chapter& source = typography_preview && mode_changed ? typography_preview->chapter : chapter;
-    auto start = mode_changed ? typography_preview_offset : offset;
+    const bool preview_ready = !typography_preview_failed && (!mode_changed || typography_preview.has_value());
+    const Chapter& source = typography_preview ? typography_preview->chapter : chapter;
+    auto start = typography_preview ? typography_preview_offset : offset;
     if (preview_ready && spec.original_epub) start = restore_readable_offset(source, start);
-    const bool reuse_body = !mode_changed && body_reusable(start, spec);
+    const bool reuse_body = preview_ready && !typography_preview && body_reusable(start, spec);
     const auto preview = reuse_body ? page : !preview_ready ? graphics::Page{} : plan_page(source, start, spec);
+    bool valid_preview = preview_ready && preview.error.empty() && preview.end > preview.start;
     if (reuse_body) {
         canvas = *body_canvas;
     } else if (!preview_ready) {
@@ -197,8 +202,8 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
             loading_cancel = hits.back();
         }
     } else {
-        if (!preview.error.empty() || preview.end <= preview.start || !draw_page_content(preview, spec, false, &fonts_for(source)))
-            text(tr("预览暂不可用"), 36, 96, 28);
+        valid_preview = valid_preview && draw_page_content(preview, spec, false, &fonts_for(source));
+        if (!valid_preview) text(tr("预览暂不可用"), 36, 96, 28);
     }
     const auto preview_notice = font_fallback ? tr("所选字体不可用，预览使用替代字体。")
         : weight_unavailable ? tr(kWeightUnavailableNotice)
@@ -262,10 +267,10 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
     const auto fullscreen = draft.fullscreen_reading ? tr("开") : tr("关");
     open_cell(page_left, 0, half, FontChoice, tr("字体"), font_name(draft.font));
     step_cell(second, 0, tr("字号"), std::to_string(draft.font_size_px) + " px", FontSizeLess, FontSizeMore,
-              draft.font_size_px > 28, draft.font_size_px < 56);
+              draft.font_size_px > font_size_px_range.minimum, draft.font_size_px < font_size_px_range.maximum);
     const auto margin_cell = [&](int x, int row) {
         step_cell(x, row, tr("页边距"), std::to_string(draft.margin_x_px) + " px", MarginLess, MarginMore,
-                  draft.margin_x_px > 24, draft.margin_x_px < 52);
+                  draft.margin_x_px > margin_px_range.minimum, draft.margin_x_px < margin_px_range.maximum);
     };
     if (spec.original_epub) {
         const int adjustment = draft.original_weight_adjustment;
@@ -279,10 +284,12 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
         step_cell(page_left, 1, tr("字重"), weight_name(draft.font_weight), FontWeightLess, FontWeightMore,
                   !lightest, draft.font_weight != "bold");
         step_cell(second, 1, tr("行距"), decimal(draft.line_height), LineHeightLess, LineHeightMore,
-                  draft.line_height > 1.35001, draft.line_height < 1.64999);
+                  hundredths(draft.line_height) > line_height_percent_range.minimum,
+                  hundredths(draft.line_height) < line_height_percent_range.maximum);
         margin_cell(page_left, 2);
         step_cell(second, 2, tr("段距"), decimal(draft.paragraph_gap_lines) + tr(" 行"), GapLess, GapMore,
-                  draft.paragraph_gap_lines > 0.00001, draft.paragraph_gap_lines < 0.99999);
+                  hundredths(draft.paragraph_gap_lines) > gap_percent_range.minimum,
+                  hundredths(draft.paragraph_gap_lines) < gap_percent_range.maximum);
         step_cell(page_left, 3, tr("首行缩进"), std::to_string(draft.indent_chars) + tr(" 字"), IndentLess, IndentMore,
                   draft.indent_chars > 0, draft.indent_chars < 2, false);
         constexpr int narrow = 126, third = page_right - narrow;
@@ -292,13 +299,12 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
 
     const bool faces_usable = !font_fallback && !weight_unavailable;
     const bool layout_mode_changed = mode_changed || draft.txt_reflow != settings.txt_reflow;
-    const bool mode_preview_valid = !layout_mode_changed || (preview_ready && preview.error.empty() && preview.end > preview.start);
-    const bool appliable = faces_usable && mode_preview_valid;
+    const bool appliable = faces_usable && valid_preview;
     const auto apply_button = [&](int id, const std::string& title, int x, bool enabled, bool filled) {
         if (enabled) button(id, title, x, panel_action_top, half, action_height, filled);
         else disabled_button(title, x, panel_action_top, half, action_height);
     };
-    apply_button(Scope, tr("设为阅读默认"), page_left, faces_usable && !layout_mode_changed, false);
+    apply_button(Scope, tr("设为阅读默认"), page_left, appliable && !layout_mode_changed, false);
     apply_button(Apply, appliable ? tr("应用到此书") : tr("无法应用"), second, appliable && changed, true);
     draw_toolbar(Typography);
 }

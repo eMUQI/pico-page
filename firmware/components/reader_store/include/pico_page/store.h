@@ -169,6 +169,7 @@ struct SettingsSnapshot {
     std::string book_path;
     std::optional<std::string> global_source;
     std::optional<std::string> book_source;
+    bool has_typography_overrides = false;
 };
 
 /** A single-owner staged resource import; destruction attempts to remove its remaining staging file.
@@ -395,7 +396,10 @@ public:
     StoreStatus apply_settings(const SettingsSnapshot& snapshot, const ReaderSettings& values,
                                bool book_only, std::string& error) const;
 
-    /** Removes reader/display book overrides, retaining their comments and schema. */
+    /** Restores typography while retaining the book's EPUB layout mode and refresh settings. */
+    StoreStatus clear_book_typography(const SettingsSnapshot& snapshot, std::string& error) const;
+
+    /** Removes reader/display book overrides except the EPUB layout mode, retaining comments and schema. */
     StoreStatus clear_book_settings(const SettingsSnapshot& snapshot, std::string& error) const;
 
     /** Saves the last path, then updates bounded recent history after successful page presentation.

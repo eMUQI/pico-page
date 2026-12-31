@@ -95,7 +95,12 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
     const float scale = spec.font_px / 16.f;
     int top = spec.top;
     auto cursor = start;
-    while (cursor < source.text.size() && top < bottom) {
+    struct PageBreak {
+        std::size_t end, lines, glyphs, images;
+        int top;
+    };
+    std::optional<PageBreak> keep_start;
+    while (cursor < source.text.size() && (top < bottom || keep_start)) {
         if (stop && stop()) { page.error = "Layout cancelled"; break; }
         const auto block = std::lower_bound(source.blocks.begin(), source.blocks.end(), cursor,
             [](const TextBlock& item, std::size_t offset) { return item.end <= offset; });
@@ -104,7 +109,12 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
         const bool page_started = page.end > page.start;
         const auto block_start = readable_offset(source, block->begin, true);
         const bool first_line = cursor == block_start;
-        if (first_line && page_started && style.break_before == css::Break::Always) break;
+        if (first_line && page_started && style.break_before == css::Break::Always) {
+            keep_start.reset();
+            break;
+        }
+        const bool keep_with_next = block->kind == BlockKind::Heading || style.break_after == css::Break::Avoid;
+        const PageBreak before_block{page.end, page.lines.size(), page.glyphs.size(), page.images.size(), top};
         const auto length = [&](float value, unsigned bit, int width) {
             return value * (style.box_percentages & bit ? width / 100.f : scale);
         };
@@ -195,20 +205,30 @@ graphics::Page plan_author_content(graphics::Font& font, const Chapter& source, 
             if (!section.error.empty()) { page.error = std::move(section.error); break; }
             if (section.end <= cursor) break;
             const bool complete = section.end == block->end;
-            const bool keep_with_next = block->kind == BlockKind::Heading || style.break_after == css::Break::Avoid;
-            if (page_started && first_line &&
-                ((!complete && (keep_with_next || style.break_inside == css::Break::Avoid)) ||
-                 (complete && keep_with_next && std::next(block) != source.blocks.end() &&
-                  section.next_top + after + spec.line_height > bottom))) break;
+            if (page_started && first_line && !complete &&
+                (keep_with_next || style.break_inside == css::Break::Avoid)) break;
             page.lines.insert(page.lines.end(), section.lines.begin(), section.lines.end());
             page.glyphs.insert(page.glyphs.end(), section.glyphs.begin(), section.glyphs.end());
             page.end = section.end;
             top = section.next_top;
-            if (!complete) break;
+            if (!complete) {
+                keep_start.reset();
+                break;
+            }
         }
         top += after;
+        if (page_started && first_line && keep_with_next && style.break_after != css::Break::Always) {
+            if (!keep_start) keep_start = before_block;
+        } else keep_start.reset();
         if (style.break_after == css::Break::Always) break;
         cursor = readable_offset(source, page.end, true);
+    }
+    if (keep_start && cursor < source.text.size() && page.error.empty()) {
+        page.end = keep_start->end;
+        page.lines.resize(keep_start->lines);
+        page.glyphs.resize(keep_start->glyphs);
+        page.images.resize(keep_start->images);
+        top = keep_start->top;
     }
     page.next_top = top;
     return page;
@@ -288,7 +308,10 @@ graphics::Page plan_page_rows(graphics::Font& font, const Chapter& source, std::
         graphics::LayoutSpec part = spec;
         if (heading) {
             part.font_px = std::min(96, std::max(spec.font_px + 2, (spec.font_px * 23 + 10) / 20));
-            part.line_height = (spec.line_height * part.font_px + spec.font_px - 1) / spec.font_px;
+            if (!font.set_pixel_size(part.font_px)) { page.error = font.error(); break; }
+            const auto metrics = font.metrics();
+            part.line_height = std::max((spec.line_height * part.font_px + spec.font_px - 1) / spec.font_px,
+                                        metrics.ascender + metrics.descender);
             part.indent_chars = 0;
             part.paragraph_gap = 0;
             part.justify = false;

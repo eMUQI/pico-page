@@ -899,12 +899,11 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             return;
         reset_contents_jump();
         draft = edit_snapshot.config.settings;
-        typography_preview.reset();
-        typography_preview_failed = false;
         font_picker_open = false;
         reset_overrides = false;
         book_scope = true;
-        draw_typography();
+        prepare_typography_preview();
+        if (content_loading) return;
         break;
     case Refresh:
         refresh_from_settings = view == View::Settings;
@@ -1239,8 +1238,10 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         break;
     case EpubLayoutUnified:
     case EpubLayoutOriginal:
-        if (draft.original_epub == (id == EpubLayoutOriginal)) return;
-        change_epub_layout();
+        if (txt_name(book_path) || draft.original_epub == (id == EpubLayoutOriginal)) return;
+        draft.original_epub = id == EpubLayoutOriginal;
+        reset_overrides = false;
+        prepare_typography_preview();
         if (content_loading) return;
         break;
     case TxtKeepLineBreaks:
@@ -1254,7 +1255,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         const bool original = draft.original_epub;
         draft = edit_snapshot.global_settings;
         draft.original_epub = original;
-        reset_overrides = original == settings.original_epub;
+        reset_overrides = original == settings.original_epub && edit_snapshot.has_typography_overrides;
         draw_typography();
         break;
     }
@@ -1285,16 +1286,15 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             const int first = light_available(draft) ? 0 : 1;
             draft.font_weight = weights[std::clamp(static_cast<int>(at - weights.begin()) + direction, first, 3)];
         } else if (parameter == Gap)
-            draft.paragraph_gap_lines =
-                std::clamp(draft.paragraph_gap_lines + direction * .2, 0., 1.);
+            draft.paragraph_gap_lines = gap_percent_range.adjust(hundredths(draft.paragraph_gap_lines), direction) / 100.;
         else if (parameter == Indent)
             draft.indent_chars = std::clamp(draft.indent_chars + direction, 0, 2);
         else if (parameter == FontSize)
-            draft.font_size_px = std::clamp(draft.font_size_px + direction * 2, 28, 56);
+            draft.font_size_px = font_size_px_range.adjust(draft.font_size_px, direction);
         else if (parameter == LineHeight)
-            draft.line_height = std::clamp(draft.line_height + direction * .05, 1.35, 1.65);
+            draft.line_height = line_height_percent_range.adjust(hundredths(draft.line_height), direction) / 100.;
         else
-            draft.margin_x_px = std::clamp(draft.margin_x_px + direction * 4, 24, 52);
+            draft.margin_x_px = margin_px_range.adjust(draft.margin_x_px, direction);
         if (draft.font_weight == "light" && !light_available(draft)) draft.font_weight = "regular";
         draw_typography();
         break;
