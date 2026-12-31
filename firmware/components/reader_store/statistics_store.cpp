@@ -641,6 +641,23 @@ StoreStatus FileStore::finish_statistics_cleanup(std::uint64_t book_id, const st
     return status == ok ? remove_statistics_files(root_, book_id, false, stop) : status;
 }
 
+void FileStore::rebind_moved_statistics(const std::string& book_path) const {
+    Catalog catalog;
+    Snapshot binding;
+    std::string content;
+    std::uint64_t id = 0;
+    if (read_marker(root_, book_path, binding, content, id) != ok || catalog.read(root_) != ok ||
+        (id >> 32) != catalog.generation || !static_cast<std::uint32_t>(id) || static_cast<std::uint32_t>(id) > catalog.count) return;
+    Book book;
+    if (book.read(root_, id) != ok || book.source.content_id != content || book.source.path == book_path) return;
+    Snapshot previous_binding;
+    std::uint64_t previous_id = 0;
+    const auto previous = read_marker(root_, book.source.path, previous_binding, content, previous_id);
+    if (previous != missing && (previous != ok || previous_id == id)) return;
+    book.source.path = book_path;
+    book.save(root_);
+}
+
 int FileStore::current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,
                                            std::uint64_t recorded_signature, std::string& bound_content) const {
     if (store_internal::safe_path(root_, source.path) != ok) return -1;
@@ -686,7 +703,8 @@ StoreStatus FileStore::query_statistics(const StatisticsQuery& query, Statistics
         if (status != ok) return status == missing ? invalid : status;
         if (!book.total) continue;
         if (!add(result.total_ms, book.total) || !add(result.unknown_ms, book.unknown)) return invalid;
-        ++result.book_count;
+        const bool listed = query.book_id || !is_private_library_path(book.source.path);
+        if (listed) ++result.book_count;
         StatisticsBook row;
         row.id = book.id;
         row.total_ms = book.total;
@@ -722,7 +740,7 @@ StoreStatus FileStore::query_statistics(const StatisticsQuery& query, Statistics
         if (row.first_day >= 0 && (result.first_day < 0 || row.first_day < result.first_day))
             result.first_day = row.first_day;
         result.last_day = std::max(result.last_day, row.last_day);
-        if (query.selected_day != -2 && !row.selected_day_ms) continue;
+        if (!listed || (query.selected_day != -2 && !row.selected_day_ms)) continue;
         if (result.matching_books++ < query.offset || result.books.size() >= query.limit) continue;
         row.path = book.source.path;
         row.title = book.source.title;

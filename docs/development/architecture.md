@@ -67,7 +67,7 @@ host 构建逐个编译契约公共头文件；`architecture` 测试约束应用
 | `reader_layout` | 字形、换行、段落、分页、命中区域 | HTTP、持久化或面板控制 |
 | `reader_session` | 当前书、期望与已显示位置、短历史、排版会话 | 持有 GUI 控件、绕过 store 写文件 |
 | `reader_store` | 普通文件权威、提交、书库扫描、可重建索引、同步记录 | 决定哪个冲突进度获胜 |
-| `reader_sync` | 身份与位置编解码、协议、冲突策略 | 网络回包直接切页；上传未保存位置 |
+| `reader_sync` | 身份与位置编解码、协议、冲突策略、网络凭据与锁屏密码 | 网络回包直接切页；上传未保存位置 |
 | `reader_ui` | 页面、控件、状态呈现、语义输入 | 直接访问 SD、NVS、HTTP 或 EPD |
 
 `reader_app/app.cpp` 保留公开 API，`app_impl.h` 定义唯一的 `ReaderApp::Impl` 状态；实现按功能分到 `app_*.cpp`，它们是同一组件的翻译单元，不是独立任务或状态所有者。

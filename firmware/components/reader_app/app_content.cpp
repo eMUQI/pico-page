@@ -246,11 +246,12 @@ ReaderApp::Impl::Origin ReaderApp::Impl::origin_for(View source) const {
         return help_from_settings ? Origin::Settings : Origin::Library;
     case View::Settings: case View::WifiSettings: case View::PowerSettings: case View::StorageSettings:
     case View::LanguageSettings: case View::LanguageTimezoneSettings: case View::TimezoneSettings:
-    case View::KeySettings: case View::KeyChoice:
+    case View::KeySettings: case View::KeyChoice: case View::PrivacySettings:
     case View::InputSettings: case View::SyncSettings: case View::LockScreens:
     case View::About: case View::Update: case View::LockScreenPreview:
         return Origin::Settings;
     case View::TextEntry: return entry.is_library_name() ? Origin::Library : Origin::Settings;
+    case View::Passcode: return locked ? sleep_origin : shelf_from_library ? Origin::Library : Origin::Settings;
     case View::DictionarySettings:
         return dictionary_settings_from_lookup ? body_origin : Origin::Settings;
     case View::Error: return error_origin;
@@ -777,7 +778,7 @@ void ReaderApp::Impl::poll_counting_job() {
                 !!result.image, result.retryable_failure(), result.error.c_str());
 #endif
         if (result.cursor_saved && request.lock_screen_shown == custom_rotation_shown) custom_rotation_shown.clear();
-        if (settings.sleep_screen != "custom" || request.sleep_image != settings.sleep_image || request.sleep_overlay != settings.sleep_overlay) return;
+        if (settings.sleep_screen != "custom" || request.sleep_image != settings.sleep_image || request.sleep_overlay != sleep_overlays_page()) return;
         if (request.preview && custom_sleep_attempted && sleep_cover_deadline) {
             custom_sleep_image = std::move(job->result.image);
             custom_rotation_name = settings.sleep_image.empty() && custom_sleep_image ? result.lock_screen : "";

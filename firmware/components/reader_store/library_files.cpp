@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <dirent.h>
+#include <functional>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -40,6 +42,23 @@ bool book_name(const std::string& name) {
 bool desktop_metadata(const std::string& name) {
     return name.compare(0, 2, "._") == 0 || strcasecmp(name.c_str(), ".DS_Store") == 0 ||
            strcasecmp(name.c_str(), "Thumbs.db") == 0 || strcasecmp(name.c_str(), "desktop.ini") == 0;
+}
+
+void visit_books(const std::string& root, const std::string& path, unsigned depth,
+                 const std::function<void(const std::string&)>& visit) {
+    constexpr unsigned depth_limit = 8;
+    DIR* entries = depth > depth_limit ? nullptr : opendir((root + "/" + path).c_str());
+    if (!entries) return;
+    std::vector<std::string> folders;
+    while (const auto* entry = readdir(entries)) {
+        const std::string name(entry->d_name);
+        if (entry->d_type != DT_DIR || name.front() == '.') continue;
+        const auto child = path + "/" + name;
+        if (ends_with_ignoring_case(name, companion_suffix)) visit(child.substr(0, child.size() - std::strlen(companion_suffix)));
+        else folders.push_back(child);
+    }
+    closedir(entries);
+    for (const auto& folder : folders) visit_books(root, folder, depth + 1, visit);
 }
 
 StoreStatus remove_bookless_folder(const std::string& absolute) {
@@ -104,6 +123,11 @@ std::optional<LibraryMove> read_move_record(const std::string& root) {
 }
 }
 
+bool is_private_library_path(std::string_view path) {
+    constexpr std::string_view root(kPrivateLibraryRoot);
+    return path.substr(0, root.size()) == root && (path.size() == root.size() || path[root.size()] == '/');
+}
+
 bool valid_library_name(const std::string& name) {
     if (name.empty() || name.size() > kMaxLibraryNameBytes || name.front() == '.' || name.front() == ' ' ||
         name.back() == '.' || name.back() == ' ' || name.find_first_of("\"*/:<>?\\|") != std::string::npos ||
@@ -157,6 +181,7 @@ StoreStatus FileStore::move_library_item(const std::string& from, const std::str
         return StoreStatus::IoError;
     }
     rename_opened_paths(from, to);
+    follow_private_move(from, to);
     discard_move_record(root_);
     for (const auto& [path, position] : positions)
         if (const auto record = store_internal::position_cache_record(root_, path)) {
@@ -166,6 +191,13 @@ StoreStatus FileStore::move_library_item(const std::string& from, const std::str
     return StoreStatus::Ok;
 }
 
+void FileStore::follow_private_move(const std::string& from, const std::string& to) const {
+    if (is_private_library_path(from) == is_private_library_path(to)) return;
+    const auto rebind = [this](const std::string& book_path) { rebind_moved_statistics(book_path); };
+    rebind(to);
+    visit_books(root_, to, 0, rebind);
+}
+
 void FileStore::finish_library_move() const {
     if (!present(root_, move_record_path)) return;
     const auto move = read_move_record(root_);
@@ -173,6 +205,7 @@ void FileStore::finish_library_move() const {
         const auto companion = move->from + companion_suffix, target = move->to + companion_suffix;
         if (present(root_, companion) && !present(root_, target) && !rename_item(root_, companion, target)) return;
         rename_opened_paths(move->from, move->to);
+        follow_private_move(move->from, move->to);
     }
     discard_move_record(root_);
 }

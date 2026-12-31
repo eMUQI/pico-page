@@ -28,6 +28,7 @@ set(app_sources
     app_organize.cpp
     app_onboarding.cpp
     app_power.cpp
+    app_privacy.cpp
     app_reading.cpp
     app_settings.cpp
     app_statistics.cpp

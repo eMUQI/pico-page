@@ -243,6 +243,7 @@ void ReaderApp::input(const AppInput &event) {
     if (reading && !impl_->pending) impl_->resume_statistics();
 }
 #ifndef ESP_PLATFORM
+void ReaderApp::end_passcode_wait_for_test() { impl_->passcode_attempts.succeed(); }
 std::optional<RefreshRegion> ReaderApp::control_bounds_for_test(int id) const {
     for (const auto& hit : impl_->hits)
         if (hit.id == id) return RefreshRegion{hit.x, hit.y, hit.w, hit.h};
@@ -260,6 +261,7 @@ bool ReaderApp::can_long_press_at(int x, int y) const {
     if (impl_->image_at(x, y)) return true;
     if (impl_->view == View::Reading && !impl_->image_viewing && y < impl_->reading_touch_bottom() &&
         graphics::text_hit(impl_->page, x, y)) return true;
+    if (impl_->opens_private_shelf(x, y)) return true;
     return impl_->view == View::Library && std::any_of(impl_->hits.begin(), impl_->hits.end(), [&](const auto& hit) {
         return hit.contains(x, y) && (hit.id == Tools || (!impl_->organizer.active && hit.id >= EntryBase && hit.id < TocBase &&
                !impl_->library_listing.entries[static_cast<std::size_t>(hit.id - EntryBase)].directory));
@@ -346,7 +348,7 @@ void ReaderApp::complete_frame(bool success, bool full_clean) {
         impl_->confirmed_link_return = impl_->link_return;
         impl_->confirmed_sync_return = impl_->sync_return;
         impl_->save_failed = false;
-        if (!impl_->async_content && !impl_->recent_save_failed && impl_->last_recorded != impl_->book_path) {
+        if (!impl_->async_content && impl_->recent_record_due()) {
             std::string error;
             if (impl_->store.save_last_book(impl_->book_path, error) != StoreStatus::Ok) {
                 impl_->recent_save_failed = true;
@@ -622,7 +624,7 @@ WifiTargets ReaderApp::upload_targets() const {
     return impl_->card_available ? impl_->wifi_targets(problem) : WifiTargets{};
 }
 bool ReaderApp::keyboard_visible() const {
-    return impl_->view == View::TextEntry || (impl_->view == View::Contents && impl_->contents_jump_open &&
+    return impl_->view == View::TextEntry || impl_->view == View::Passcode || (impl_->view == View::Contents && impl_->contents_jump_open &&
                                             impl_->contents_jump_accepts_queued_keys);
 }
 bool ReaderApp::prepare_portal(bool station) {
@@ -826,9 +828,7 @@ bool ReaderApp::begin_sleep() {
     impl_->pause_statistics();
     impl_->statistics_sleep_flushed = false;
     impl_->sleep_waiting_for_worker = false;
-    impl_->sleep_onboarding = impl_->view == View::Onboarding;
-    impl_->sleep_origin = impl_->origin_for(impl_->view);
-    impl_->sleep_destination_captured = true;
+    impl_->capture_sleep_destination();
     impl_->show_wait_notice(impl_->tr("正在准备休眠，按电源键取消"));
     return true;
 }
@@ -884,11 +884,7 @@ bool ReaderApp::prepare_sleep() {
     }
     if (impl_->network_worker_id || impl_->portal_live || impl_->usb_prepared || impl_->view == View::Portal || impl_->view == View::PowerMenu || impl_->view == View::PowerOff) return false;
     if (impl_->display.busy() || impl_->active_network) return false;
-    if (!impl_->sleep_destination_captured) {
-        impl_->sleep_onboarding = impl_->view == View::Onboarding;
-        impl_->sleep_origin = impl_->origin_for(impl_->view);
-        impl_->sleep_destination_captured = true;
-    }
+    if (!impl_->sleep_destination_captured) impl_->capture_sleep_destination();
     if (impl_->counting_job) {
         const auto kind = impl_->counting_job->request.kind;
         impl_->sleep_waiting_for_cover = kind == ContentJob::Kind::SleepCover;
@@ -969,16 +965,19 @@ void ReaderApp::wake(bool slept) {
     impl_->custom_notice_pending = slept && impl_->settings.sleep_screen == "custom" && !impl_->custom_notice.empty();
     if (slept) impl_->sleep_wifi_target.reset();
     else cancel_sleep();
-    if (impl_->sleep_onboarding) {
-        impl_->draw_onboarding(); impl_->overlay(true);
-    } else if (impl_->card_available && impl_->sleep_origin == Impl::Origin::Reading && impl_->has_book()) {
-        if (impl_->async_content) { impl_->statistics_resume_open = true; impl_->open(impl_->book_path); }
-        else impl_->recover_body();
-    } else {
-        impl_->return_to_origin(impl_->sleep_origin, true);
+    if (impl_->lock_required()) {
+        impl_->ask_passcode(Impl::PasscodeStep::Unlock); impl_->overlay(true);
+        return;
     }
+    if (impl_->in_private_shelf()) {
+        impl_->leave_private_shelf();
+        impl_->sleep_origin = Impl::Origin::Library;
+    }
+    impl_->resume_after_sleep();
 }
 void ReaderApp::card_unavailable(CardIssue issue) {
+    const bool conceals_book = impl_->locked ||
+        (impl_->view == View::Sleeping && (impl_->lock_required() || impl_->in_private_shelf()));
     const bool had_card = std::exchange(impl_->card_available, false);
     impl_->sleep_destination_captured = false;
     impl_->sleep_waiting_for_worker = false;
@@ -1003,6 +1002,12 @@ void ReaderApp::card_unavailable(CardIssue issue) {
     impl_->clear_prefetch();
     impl_->release_counting();
     impl_->card_issue = issue;
+    if (conceals_book) {
+        impl_->close_current_book();
+        impl_->folder.clear();
+        impl_->locked = impl_->home_pending = false;
+        impl_->view = View::Library;
+    }
     if (impl_->usb_prepared) { show_usb_transfer(false, impl_->tr("TF 卡已移除。请退出 USB 传输，插回 TF 卡后重启。")); return; }
     impl_->cancel_sync();
     impl_->covers.clear();
@@ -1028,7 +1033,7 @@ void ReaderApp::card_unavailable(CardIssue issue) {
 bool ReaderApp::save_due() const {
     return impl_->card_available && !impl_->portal_live && impl_->view != View::PowerMenu && impl_->view != View::PowerOff &&
            !impl_->usb_prepared && !impl_->display.busy() && (impl_->session.needs_save() ||
-           (impl_->async_content && !impl_->recent_save_failed && impl_->session.visible_record() && impl_->last_recorded != impl_->book_path)) &&
+           (impl_->async_content && impl_->session.visible_record() && impl_->recent_record_due())) &&
            !impl_->save_failed && !impl_->save_job;
 }
 void ReaderApp::save_progress() {
@@ -1140,6 +1145,7 @@ void ReaderApp::poll_background(bool cancel) {
     impl_->run_statistics(!cancel, false);
     if (!cancel) impl_->poll_dictionary_panel();
     if (!cancel) impl_->flush_entry();
+    if (!cancel) impl_->flush_passcode();
     if (!cancel && impl_->custom_notice_pending &&
         (impl_->view != View::Library || !impl_->library_listing_dirty) &&
         !impl_->sleep_cover_deadline && !impl_->display.busy() && !impl_->content_loading &&

@@ -221,6 +221,29 @@ void file_identity_and_clear() {
     assert(card.report({30, 30}).day_ms[0] == 0);
 }
 
+void private_books_are_not_listed() {
+    Card card;
+    const auto language = i18n::Language::SimplifiedChinese;
+    auto other = card.original;
+    other.path = "Books/folder/other.txt"; other.content_id = "other-sha"; other.title = "Other";
+    fs::create_directories(card.root / "Books/folder"); fs::create_directories(card.root / "Private");
+    std::ofstream(card.root / other.path) << "two";
+    assert(card.store.commit_statistics(card.writer, card.original, {{1, 20, 7000}}) == ok);
+    assert(card.store.commit_statistics(card.writer, other, {{2, 20, 9000}}) == ok);
+    const auto id = card.id(card.original);
+    assert(card.store.move_library_item(card.original.path, "Private/story.txt", language) == ok);
+    auto report = card.report({20, 20, 20, 0, 0, 5});
+    assert(report.total_ms == 16000 && report.day_ms[0] == 16000 && report.book_count == 1 && report.matching_books == 1 &&
+           report.books.size() == 1 && report.books[0].title == "Other");
+    report = card.report({0, -1, -2, id, 0, 1});
+    assert(report.books.size() == 1 && report.books[0].path == "Private/story.txt" && report.books[0].total_ms == 7000);
+    assert(card.store.move_library_item("Books/folder", "Private/folder", language) == ok);
+    assert(card.report({0, -1, -2, 0, 0, 5}).books.empty() && card.report().total_ms == 16000);
+    assert(card.store.move_library_item("Private/folder", "Books/folder", language) == ok);
+    assert(card.store.move_library_item("Private/story.txt", card.original.path, language) == ok);
+    assert(card.report({0, -1, -2, 0, 0, 5}).books.size() == 2 && card.id(card.original) == id);
+}
+
 void single_book_clear_with_unacknowledged_records() {
     Card card;
     auto other = card.original;
@@ -470,6 +493,7 @@ int main() {
     global_settings();
     totals_and_replay();
     file_identity_and_clear();
+    private_books_are_not_listed();
     single_book_clear_with_unacknowledged_records();
     interrupted_registration();
     interrupted_batch();

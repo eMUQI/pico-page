@@ -15,6 +15,7 @@ TF 根目录/
 │           ├── progress.json         # 本地阅读位置
 │           ├── bookmarks.json        # 本地书签
 │           └── settings.toml         # 本书覆盖项
+├── Private/                          # 私密书架，设置密码时创建
 ├── Fonts/                            # 用户字体及许可证
 ├── LockScreens/                      # 自定义休眠图片
 ├── Dictionaries/                     # StarDict 词典
@@ -22,6 +23,7 @@ TF 根目录/
     ├── settings.toml                 # 全局配置
     ├── network.toml                  # Wi-Fi 凭据，明文
     ├── sync.toml                     # KOReader 同步账户，明文
+    ├── lock.toml                     # 密码的加盐摘要与锁屏开关
     ├── data/                         # 最近书籍、最近列表、上次校时、轮播记录
     └── cache/                        # 可重建数据：covers/、positions/、pages/、pages-original/、lockscreens/、dictionaries/、update-v2.json
 ```
@@ -35,15 +37,15 @@ TF 根目录/
 | 原始内容 | 用户文件，删除须明确确认 | EPUB、TXT、字体、图片、词典 |
 | 用户记录 | 不可重建，不随清缓存删除 | 设置、进度、书签、最近阅读、校时记录、轮播记录 |
 | 可重建数据 | 只放在 `PicoPage/cache/`，可随时删除 | 封面、分页、章节、锁屏、词典索引、更新状态 |
-| 私密数据 | 单独管理，不进 Git 或诊断导出 | `network.toml`、`sync.toml` |
+| 私密数据 | 单独管理，不进 Git 或诊断导出 | `network.toml`、`sync.toml`、`lock.toml` |
 
 缓存可以使用二进制格式，但不能保存唯一一份设置或进度。
 
 ## 3. 提交与恢复
 
-设备替换 `network.toml` 和 `sync.toml` 时不留长期备份。先写入并同步 `.tmp`，读回核对后将原主文件改名为 `.swap`，再将 `.tmp` 改名为主文件。发布失败或读回不符时尝试回滚。只有读回一致且清理完 `.swap` 才确认保存成功。主动移除时依次删除 `.swap`、`.tmp` 和主文件，任何一步失败都停止。
+设备替换 `network.toml`、`sync.toml` 和 `lock.toml` 时不留长期备份。先写入并同步 `.tmp`，读回核对后将原主文件改名为 `.swap`，再将 `.tmp` 改名为主文件。发布失败或读回不符时尝试回滚。只有读回一致且清理完 `.swap` 才确认保存成功。主动移除时依次删除 `.swap`、`.tmp` 和主文件，任何一步失败都停止。
 
-启动时分别检查两份私密配置。只有 `.swap` 与主文件并存时，校验主文件，保留有效主文件并删除 `.swap`。主文件缺失且 `.swap` 与 `.tmp` 并存时，校验 `.swap`，通过后将它恢复为主文件并清理 `.tmp`。校验沿用各自的长度、TOML、版本和字段规则。只有 `.swap`、三个文件齐全或候选校验失败时，保留文件并报告异常。存在 `.swap` 时拒绝再次保存。没有 `.swap` 时清理残留的 `.tmp`，不把它作为配置。
+启动时分别检查三份私密配置。只有 `.swap` 与主文件并存时，校验主文件，保留有效主文件并删除 `.swap`。主文件缺失且 `.swap` 与 `.tmp` 并存时，校验 `.swap`，通过后将它恢复为主文件并清理 `.tmp`。校验沿用各自的长度、TOML、版本和字段规则。只有 `.swap`、三个文件齐全或候选校验失败时，保留文件并报告异常。存在 `.swap` 时拒绝再次保存。没有 `.swap` 时清理残留的 `.tmp`，不把它作为配置。
 
 需要保留备份的用户记录使用以下协议：
 
@@ -73,6 +75,8 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 移动、重命名、新建文件夹和删除由内容 worker 通过 `FileStore` 执行，操作前主应用提交进度并停止其他文件任务。只接受书库路径中的 EPUB、TXT 和文件夹，拒绝 `PicoPage/` 和伴随目录；新名称须能由 FAT 原样保存，最长 `kMaxLibraryNameBytes` 字节。
 
+书籍移入 `Private/` 时，从上次打开和最近阅读记录中移除；上次打开的书改为剩余记录中最近的一本，没有时删除记录。移入和移出时更新统计中的书籍路径，统计查询按该路径不列出私密书，时长保留在总数中。
+
 移动或重命名一本书涉及原书和伴随目录两次 `rename`。提交前把源路径和目标路径写入 `PicoPage/data/library-move.txt`，完成后删除：
 
 1. 核对源文件存在，目标及其伴随目录都不存在；任一已存在时返回 `NameInUse`，不覆盖。只改变大小写时允许。
@@ -99,9 +103,11 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，保留未修改字段和注释。首次保存全局设置时加入缺失的 `system.timezone`，现有行内 `system` 表也在原位增补或改写该字段。其他无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
 
-新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。`power.sleep_screen` 的 `framed_cover` 也是旧固件不认识的值；它是默认值，在设备上选中时删除该字段而不写入，手工写入的须在降级前移除。
+新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。`power.sleep_screen` 的 `framed_cover` 也是旧固件不认识的值；它是默认值，在设备上选中时删除该字段而不写入，手工写入的须在降级前移除。`power.sleep_hide_book` 只在开启时写入，关闭时删除；降级前须先关闭。
 
 `[onboarding]` 的 `done`、`in_progress` 由引导流程按上述协议写入，提交失败不在内存中宣称完成；判定规则见[首次开机引导](ui-implementation.md#首次开机引导)。
+
+`PicoPage/lock.toml` 单独保存密码，不写入 `settings.toml`，因此降级后旧固件仍能读取全局设置。文件包含 `schema_version`、`lock_screen`、32 位十六进制 `salt` 和 64 位十六进制 `digest`，摘要为盐与 4 位数字拼接后的 SHA-256。4 位数字可以穷举，摘要只避免直接看到密码。文件缺失表示没有密码，字段缺失、多余或无效以及读取失败都视为无法读取。删除名称以 `lock.toml` 开头的文件即可清除密码，不影响 `Private/` 中的书。旧固件不读取该文件，也不在书库中显示 `Private/`。
 
 ## 6. 数据文件
 

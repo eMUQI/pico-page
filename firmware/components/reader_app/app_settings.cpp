@@ -447,8 +447,8 @@ void ReaderApp::Impl::draw_settings() {
     const bool configured = sync::load_config(root, account, detail);
     std::uint64_t card_total = 0, card_free = 0;
     const bool measured = store.card_space(card_total, card_free);
-    constexpr int group_gap = 48;
-    int y = 116;
+    constexpr int group_gap = 24;
+    int y = 104;
     const auto group = [&](const std::vector<Row>& items) { y = rows(y, items) + group_gap; };
     group({{Refresh, tr("阅读"), "", font_name(values.font) + " " + std::to_string(values.font_size_px) + " · " + refresh_name(values)},
            {InputSettings, tr("书库"), "", values.library_view == "grid" ? tr("卡片") : tr("列表")}});
@@ -457,6 +457,7 @@ void ReaderApp::Impl::draw_settings() {
     const auto timezone = clock_time::timezone(settings.timezone_offset_minutes);
     group({{PowerSettings, tr("电源与休眠"), "", values.auto_sleep_minutes
                 ? trf("{minutes} 分钟", {{"minutes", std::to_string(values.auto_sleep_minutes)}}) : std::string(tr("不自动休眠"))},
+           {PrivacySettings, tr("隐私"), "", passcode_record.lock_screen ? tr("锁屏已开启") : ""},
            {LanguageTimezoneSettings, tr("语言与时区"), "",
             std::string(i18n::language_name(settings.language)) + " · " + std::string(timezone->label)},
            {StorageSettings, tr("存储"), "", measured ? trf("可用 {size}", {{"size", file_size(card_free)}}) : std::string(tr("可用空间未知"))}});

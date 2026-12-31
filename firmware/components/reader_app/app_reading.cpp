@@ -115,7 +115,7 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
             return false;
         }
     }
-    last_book = path;
+    if (!is_private_library_path(path)) last_book = path;
     return show_page(offset);
 }
 

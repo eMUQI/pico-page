@@ -248,7 +248,7 @@ void order_library_listing(LibraryListing& listing, const ReaderSettings& settin
         entry.recent_rank = RecentBook::limit;
         entry.opened_at = 0;
     }
-    const bool sort_by_recent = settings.library_sort == "recent";
+    const bool sort_by_recent = settings.library_sort == "recent" && !is_private_library_path(folder);
     listing.history_error = sort_by_recent && history.error;
     listing.recent = sort_by_recent && !history.error;
     listing.resume_opened_at = 0;

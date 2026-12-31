@@ -99,6 +99,10 @@ struct RecentBook {
     std::int64_t opened_at = 0;  // Unix seconds; 0 means that the clock was unset.
 };
 
+/** Books below this card-root folder stay out of the library, recent books and statistics lists. */
+inline constexpr char kPrivateLibraryRoot[] = "Private";
+bool is_private_library_path(std::string_view path);
+
 /** A supported basename directly below LockScreens; hidden files and path components are refused. */
 bool valid_lock_screen_name(const std::string& name);
 
@@ -144,6 +148,7 @@ struct ReaderSettings {
     std::string sleep_screen = "framed_cover";  // Global only: framed_cover, cover, reading, simple or custom.
     std::string sleep_image;  // Global only; empty selects alphabetical rotation.
     bool sleep_overlay = false;  // Global only; composite transparent PNGs over the pre-sleep frame.
+    bool sleep_hide_book = false;  // Global only; sleep screens show no cover, title, text or position.
 };
 
 struct ConfigDiagnostic {
@@ -304,6 +309,7 @@ public:
     /** StatisticsBindingInvalid identifies an unusable book-local marker before any records were applied. */
     StoreStatus commit_statistics(std::uint64_t writer, const StatisticsBookSource& source,
                                   const std::vector<StatisticsWrite>& records) const;
+    /** Books below kPrivateLibraryRoot count towards times and days, but are listed only when queried by ID. */
     StoreStatus query_statistics(const StatisticsQuery& query, StatisticsReport& report,
                                  const std::function<bool()>& stop = {}) const;
     /** A single-book clear fences IDs through discard_through. MirrorIncomplete and
@@ -424,7 +430,8 @@ public:
     /**
      * Moves or renames one book together with its .picopage companion, or one folder. Never replaces
      * an existing item: NameInUse reports that the book or its companion name is taken. Last-opened
-     * paths and positions cached in language follow the item. PicoPage/data/library-move.txt names
+     * paths and positions cached in language follow the item, except that a move below
+     * kPrivateLibraryRoot removes last-opened paths and hides the book in statistics lists. PicoPage/data/library-move.txt names
      * the pair until every part is in place. The caller first closes the book and its asynchronous work.
      */
     StoreStatus move_library_item(const std::string& from, const std::string& to, i18n::Language language) const;
@@ -464,7 +471,7 @@ public:
                             const std::function<bool()>& begin_commit = {}) const;
 
     /**
-     * Replaces PicoPage/network.toml or PicoPage/sync.toml with exact bytes of at most 8 KiB.
+     * Replaces PicoPage/network.toml, PicoPage/sync.toml or PicoPage/lock.toml with exact bytes of at most 8 KiB.
      * Success requires removal of the temporary copy of the previous credentials.
      * Any other name is rejected. The caller validates the contents.
      */
@@ -472,7 +479,7 @@ public:
                              std::string& error) const;
 
     /**
-     * Removes replacement files before deleting PicoPage/network.toml or PicoPage/sync.toml.
+     * Removes replacement files before deleting PicoPage/network.toml, PicoPage/sync.toml or PicoPage/lock.toml.
      * Returns Missing if none exist. Any other name is rejected.
      */
     StoreStatus remove_private(const std::string& name) const;
@@ -561,6 +568,8 @@ private:
     int current_statistics_progress(std::uint64_t id, const StatisticsBookSource& source,
                                     std::uint64_t recorded_signature, std::string& bound_content) const;
     void rename_opened_paths(const std::string& from, const std::string& to) const;
+    void follow_private_move(const std::string& from, const std::string& to) const;
+    void rebind_moved_statistics(const std::string& book_path) const;
     std::uint64_t position_signature(const std::string& path, const ReadingRecord& record) const;
     std::string root_;
 };

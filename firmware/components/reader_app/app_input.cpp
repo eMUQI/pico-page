@@ -50,7 +50,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
         explanation += settings.language == i18n::Language::English || settings.language == i18n::Language::Vietnamese ? "." : "。";
     std::uint32_t visible_offset;
     const bool available = session.visible_record() && chapter.offset_for(session.visible_record()->anchor, visible_offset);
-    const bool retained = error_origin == Origin::Reading && (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
+    const bool retained = !locked && error_origin == Origin::Reading && (!async_content || available) && !foreground_job && card_available && has_book() && session.visible_record() &&
                           body.valid() && restore_confirmed_position() && panel_background(752, false);
     view = View::Error;
     hits.clear();
@@ -80,6 +80,8 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
 void ReaderApp::Impl::back() {
     if (view == View::KeyChoice) { message.clear(); draw_key_settings(); overlay(); return; }
     if (view == View::KeySettings) { message.clear(); draw_reading_settings(); overlay(); return; }
+    if (view == View::Passcode) { if (!locked) { message.clear(); return_to_shelf_origin(); } return; }
+    if (view == View::PrivacySettings) { message.clear(); draw_settings(); overlay(); return; }
     if (view == View::Statistics) { statistics_back(); return; }
     if (view == View::Dictionary) {
         if (dictionary_choosing) cancel_dictionary_sources(); else close_dictionary();
@@ -175,6 +177,7 @@ void ReaderApp::Impl::back() {
         }
         return;
     }
+    if (view == View::Library && folder == kPrivateLibraryRoot) { leave_private_shelf(); return_to_shelf_origin(); return; }
     if (view == View::Library) {
         if (!folder.empty()) {
             auto p = folder.find_last_of('/');
@@ -747,6 +750,9 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (i >= library_listing.entries.size())
             return;
         const auto entry = library_listing.entries[i];
+        if (entry.directory && is_private_library_path(entry.path) && !is_private_library_path(folder)) {
+            ask_passcode(PasscodeStep::OpenShelf); overlay(); return;
+        }
         if (entry.directory) {
             folder = entry.path;
             library_page = 0;
@@ -758,6 +764,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             defer(tr("正在打开书籍…"), [this, path = entry.path] { open(path); });
         return;
     }
+    if (id >= PrivacySettings && id <= PrivacyChange) { privacy_control(id); return; }
     if (const auto language = language_for_action(id); view == View::LanguageSettings && language) {
         if (!bookmark_io_ready()) return;
         if (*language == settings.language && *language == edit_snapshot.config.settings.language) return;
@@ -851,6 +858,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         cancel_chapter_prefetch();
         chapter_session_in_library = controlled_storage && has_original_next_part() &&
             chapter_stream_bytes <= maximum_library_chapter_stream_bytes;
+        if (id == LibraryHome) close_private_book();
         const bool change_folder = id == LibraryHome && !folder.empty();
         if (change_folder) folder.clear();
         if (id == LibraryHome || library_resume() || library_listing.recent) library_page = 0;
@@ -1322,6 +1330,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
 Context ReaderApp::Impl::input_context() const {
     if (view == View::Sleeping || view == View::PowerOff || sleep_destination_captured)
         return Context::Sleeping;
+    if (locked || view == View::Passcode) return Context::Confirmation;
     if (view == View::Onboarding || view == View::Update) return Context::Transfer;
     if (content_loading || usb_prepared || view == View::PowerMenu ||
         view == View::NetworkClosing || view == View::UsbTransfer || view == View::Portal ||
@@ -1431,6 +1440,7 @@ void ReaderApp::Impl::navigate(Action action) {
             control(LibraryHome);
             return;
         }
+        close_private_book();
         const bool rescan = !folder.empty() || view == View::OrganizeResult;
         folder.clear();
         library_page = 0;
@@ -1458,6 +1468,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
     const bool accepted = router.accept(input.event);
     if (dictionary_contact_input(input, accepted)) return;
     if (accepted && view == View::TextEntry && key_input(input)) return;
+    if (accepted && view == View::Passcode && passcode_key(input)) return;
     if (!accepted || display.busy() || view == View::Sleeping || view == View::PowerOff)
         return;
     const auto action = input_action(input);
@@ -1635,6 +1646,8 @@ void ReaderApp::Impl::input(const AppInput &input) {
                 draw_tools();
                 overlay();
             }
+        } else if (input.long_press && opens_private_shelf(input.x, input.y)) {
+            control(PrivacyShelf);
         } else if (const auto action = touched_control()) {
             int id = *action;
             if (queued_jump_key && (id < ContentsJumpClear || id > ContentsJumpDigit9)) return;
