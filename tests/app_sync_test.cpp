@@ -994,7 +994,10 @@ void run_app_sync_suite(const Context& ctx) {
         fs::create_directories(root / "Books");
         fs::copy_file(fixtures / "table-chapter.epub", root / "Books/table.epub");
         fs::copy_file(fixtures / "image-cover.epub", root / "Books/cover.epub");
-        write(root / "PicoPage/sync.toml", sync_config);
+        auto account = sync_config;
+        if (async) account.replace(account.find("example.invalid"), std::string_view("example.invalid").size(),
+                                   "sync.crosspointreader.com");
+        write(root / "PicoPage/sync.toml", account);
         write(root / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid=\"home\"\npassword=\"password\"\n");
         use_unified_footer_layout(root);
         ReaderApp app(root.string(), "sync-unsupported", true, async); Driver driver{app};
@@ -1053,6 +1056,13 @@ void run_app_sync_suite(const Context& ctx) {
         upload();
         auto sent = app.take_network_request();
         assert(sent && sent->request.method == "PUT");
+        if (async) {
+            assert(sent->request.body.find(R"("title":"Pico Page 合成位置样本")") != std::string::npos);
+            assert(sent->request.body.find(R"("language":"zh-CN")") != std::string::npos);
+            assert(sent->request.body.find("table.epub") == std::string::npos);
+        } else {
+            assert(sent->request.body.find("metadata") == std::string::npos);
+        }
         driver.confirm_upload(*sent);
 
         const std::string image_position = "/body[1]/DocFragment[1]/body[1]/img[1].0";

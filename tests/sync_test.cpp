@@ -204,6 +204,29 @@ int main(int argc, char** argv) {
     saved.local_revision = 8;
     assert(request.uploaded_record && request.uploaded_record->local_revision == 7);
     assert(request.body.find("test-key") == std::string::npos);
+    const auto standard_body = request.body;
+    const auto upload_body = [&](const char* endpoint, sync::UploadMetadata metadata) {
+        auto account = config;
+        account.endpoint = endpoint;
+        sync::HttpRequest upload;
+        assert(sync::build_put_request(account, document.metadata().partial_md5,
+            "/body[1]/DocFragment[1]/body[1]/p[1]/em[1]/text()[1].3", 0.2, saved, upload, error, metadata));
+        assert(upload.method == "PUT" && upload.url == account.endpoint + "/syncs/progress");
+        return upload.body;
+    };
+    const sync::UploadMetadata fields{"《书》\"😀", "甲\\乙", "zh-CN"};
+    for (const char* endpoint : {"https://sync.koreader.rocks", "https://example.invalid/sync.crosspointreader.com",
+                                 "https://sync.crosspointreader.com.example", "https://x.sync.crosspointreader.com",
+                                 "https://sync.crosspointreader.com:8443"})
+        assert(upload_body(endpoint, fields) == standard_body);
+    constexpr auto crosspoint = "https://sync.crosspointreader.com";
+    assert(upload_body(crosspoint, {}) == standard_body);
+    const auto extended = upload_body(crosspoint, fields);
+    assert(extended == upload_body("https://Sync.CrossPointReader.com:443/base", fields));
+    assert(extended.find(R"("metadata":{"title":"《书》\"😀","authors":"甲\\乙","language":"zh-CN"})") != std::string::npos);
+    assert(upload_body(crosspoint, {std::string(513, 'a'), "a\nb", "\xff"}) == standard_body);
+    const std::string max_title(512, 'a');
+    assert(upload_body(crosspoint, {max_title, "", ""}).find("\"title\":\"" + max_title + "\"") != std::string::npos);
     for (const int status : {0, 200, 202, 408, 502}) assert(sync::should_read_back_upload(status));
     for (const int status : {302, 400, 401, 403, 429}) assert(!sync::should_read_back_upload(status));
     const auto parse = [&](int status, const std::string& body) {

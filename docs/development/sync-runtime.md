@@ -33,6 +33,8 @@ CrossPoint 托管服务收到低于现有百分比的上传时，会返回 200 �
 
 依据固定 KOReader commit `2ce49e115fc1bcc47b473078c549e59b3922105b` 的 [`KOSyncClient.lua`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/KOSyncClient.lua) 和 [`api.json`](https://github.com/koreader/koreader/blob/2ce49e115fc1bcc47b473078c549e59b3922105b/plugins/kosync.koplugin/api.json) 独立实现 GET `/syncs/progress/<partial_md5>` 与 PUT `/syncs/progress`；请求头为 `accept: application/vnd.koreader.v1+json`、`x-auth-user`、`x-auth-key`；PUT 正文包含 document、progress、percentage、device、device_id。
 
+仅当 HTTPS 主机为 `sync.crosspointreader.com`（忽略大小写，端口省略或为 `443`）且书籍不在私密书架时，上传请求按 [CrossPoint 协议](https://github.com/crosspoint-reader/crosspoint-sync/blob/main/docs/API.md#put-syncsprogress) 附带可选的 `metadata` 对象。使用已打开的 EPUB 提供的 `title`、`authors` 和 `language`，逐项省略空值、超过 512 字节、含控制字符或无效 UTF-8 的字段。书名与文件名相同时省略书名，不发送文件名或路径。没有可用字段或无法构造元数据时只上传进度。查询和账户验证不附带元数据，不另发请求补传或验证书目信息。「已同步」仅确认阅读位置。
+
 percentage 只作为展示数据，不参与位置查找、冲突判定或前后比较，各客户端的算法不同。映射成功后面板显示按本机方法重算的百分比，只有无法映射时才显示服务器记录的值。响应上限 32 KiB，拒绝重复字段、无效 JSON、NUL、无效位置和范围外百分比。200 空对象表示尚无记录。401 或 403 表示鉴权失败。其他错误保留本地记录。回包如含 `document`，必须与查询的部分 MD5 一致。
 
 上传返回 2xx、408、5xx 或未取得 HTTP 状态时，应用自动发起一次 GET。发送前的联网、校时或任务启动失败、明确拒绝或用户取消时不发起自动查询。确认期间复用仍有效的无线会话，连接已释放时重新连接。读回失败时「重试」只发起 GET，不重发 PUT。取消不能撤销已发出的上传。服务端没有条件写入，确认与实际写入之间存在竞争窗口。

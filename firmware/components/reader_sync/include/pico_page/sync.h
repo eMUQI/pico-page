@@ -4,6 +4,7 @@
 #include "pico_page/record.h"
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,12 @@ struct HttpRequest {
     std::optional<ReadingRecord> uploaded_record;
 };
 
+struct UploadMetadata {
+    std::string_view title;
+    std::string_view authors;
+    std::string_view language;
+};
+
 /**
  * Builds a progress query without network I/O.
  * @param config Account configuration; must satisfy valid_config().
@@ -52,11 +59,12 @@ bool build_get_request(const Config& config, const std::string& partial_md5,
  * @param saved_record Successfully committed record with a book ID, revision and anchor.
  * @param[out] request Owned request data; cleared on failure.
  * @param[out] error Failure description; cleared on success.
+ * @param metadata Optional book fields borrowed for this call and sent only to hosted CrossPoint Sync.
  * @return True when the request is ready; false for invalid input or allocation/encoding failure.
  */
 bool build_put_request(const Config& config, const std::string& partial_md5,
                        const std::string& xpointer, double progress_fraction, const ReadingRecord& saved_record,
-                       HttpRequest& request, std::string& error);
+                       HttpRequest& request, std::string& error, UploadMetadata metadata = {});
 
 /**
  * Builds an account-verification request without network I/O or progress-record access.
