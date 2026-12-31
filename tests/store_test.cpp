@@ -656,6 +656,20 @@ int main() {
     assert(config.settings.original_weight_adjustment == 0 && !config.settings.justify);
     assert(get(book_settings).find("# preferred size") != std::string::npos);
 
+    const std::string refresh_override = "[display]\nrefresh_preset='fast'\nfast_full_refresh_pages=20\nbalanced_full_refresh_pages=10\n";
+    put(book_settings, "schema_version=1\n[reader]\nfont_size_px=38\noriginal_epub=false\n" + refresh_override);
+    snapshot = store.settings_snapshot(book);
+    assert(snapshot.has_typography_overrides);
+    assert(store.clear_book_typography(snapshot, error) == StoreStatus::Ok);
+    snapshot = store.settings_snapshot(book);
+    assert(!snapshot.has_typography_overrides && !snapshot.config.settings.original_epub);
+    assert(get(book_settings).find("font_size_px") == std::string::npos);
+    assert(get(book_settings).find(refresh_override) != std::string::npos);
+    fs::remove(book_settings);
+    snapshot = store.settings_snapshot(book);
+    assert(!snapshot.has_typography_overrides);
+    assert(store.clear_book_typography(snapshot, error) == StoreStatus::Ok && !fs::exists(book_settings));
+
     put(book_settings, "schema_version=1\nreader={font_size_px=42}\n");
     snapshot = store.settings_snapshot(book);
     assert(snapshot.config.diagnostics.empty());

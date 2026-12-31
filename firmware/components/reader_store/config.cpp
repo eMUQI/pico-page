@@ -378,7 +378,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
 }
 
 bool apply_source(const std::string& bytes, const std::string& path, bool book,
-                  ReaderSettings& settings, ConfigDiagnostic& diagnostic) {
+                  ReaderSettings& settings, ConfigDiagnostic& diagnostic, bool* has_typography_overrides = nullptr) {
     store_internal::configure_toml();
     diagnostic = {StoreStatus::Invalid, path, {}, {}};
     const auto parsed = toml_parse_named(bytes.data(), static_cast<int>(bytes.size()), path.c_str());
@@ -388,6 +388,13 @@ bool apply_source(const std::string& bytes, const std::string& path, bool book,
     } else {
         auto candidate = settings;
         if (apply(parsed.toptab, book, candidate, diagnostic)) {
+            if (has_typography_overrides) {
+                const auto reader = toml_get(parsed.toptab, "reader");
+                if (reader.type == TOML_TABLE) {
+                    const bool has_mode = toml_get(reader, "original_epub").type != TOML_UNKNOWN;
+                    *has_typography_overrides = reader.u.tab.size > (has_mode ? 1 : 0);
+                }
+            }
             settings = std::move(candidate);
             success = true;
         }
@@ -397,14 +404,16 @@ bool apply_source(const std::string& bytes, const std::string& path, bool book,
 }
 
 void load_layer(const std::string& root, const std::string& path, bool book,
-                ConfigResult& output, std::optional<std::string>& source) {
+                SettingsSnapshot& snapshot) {
+    auto& output = snapshot.config;
     std::string bytes;
     const auto status = store_internal::read_file(root, path, config_limit, bytes);
     if (status == StoreStatus::Missing) return;
     ConfigDiagnostic diagnostic{status, path, {}, "configuration file cannot be read within size limits"};
     if (status != StoreStatus::Ok) { output.diagnostics.push_back(std::move(diagnostic)); return; }
-    source = bytes;
-    if (!apply_source(bytes, path, book, output.settings, diagnostic)) output.diagnostics.push_back(std::move(diagnostic));
+    (book ? snapshot.book_source : snapshot.global_source) = bytes;
+    if (!apply_source(bytes, path, book, output.settings, diagnostic, book ? &snapshot.has_typography_overrides : nullptr))
+        output.diagnostics.push_back(std::move(diagnostic));
 }
 
 std::string quoted(std::string_view value) {
@@ -678,9 +687,12 @@ StoreStatus validate_snapshot(const std::string& root, const SettingsSnapshot& s
     return StoreStatus::Ok;
 }
 
+enum class BookReset { None, Typography, All };
+
 StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snapshot,
-                          const ReaderSettings& values, bool book_only, bool reset,
+                          const ReaderSettings& values, bool book_only, BookReset reset_scope,
                           std::string& error) {
+    const bool reset = reset_scope != BookReset::None;
     error.clear();
     if (book_only && snapshot.book_path.empty()) {
         error = "A book is required for book settings";
@@ -693,6 +705,7 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         error = "The book is no longer available";
         return StoreStatus::Missing;
     }
+    if (reset && !snapshot.book_source) return StoreStatus::Ok;
     if (values.library_roots != effective.library_roots ||
         (book_only && (values.keys != effective.keys || values.language != effective.language ||
                        values.timezone_offset_minutes != effective.timezone_offset_minutes ||
@@ -756,7 +769,9 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         }
     }
     for (std::size_t index = 0; index < desired.size(); ++index) {
-        if (reset && desired[index].first == "reader.original_epub") {
+        const auto& field = desired[index].first;
+        if (reset && (field == "reader.original_epub" ||
+                      (reset_scope == BookReset::Typography && field.compare(0, 7, "reader.") != 0))) {
             expected_values[index].second = previous[index].second;
             continue;
         }
@@ -815,13 +830,13 @@ StoreStatus FileStore::save_statistics_options(const StatisticsOptions& options,
 SettingsSnapshot FileStore::settings_snapshot(const std::string& book_path) const {
     SettingsSnapshot result;
     result.book_path = book_path;
-    load_layer(root_, "PicoPage/settings.toml", false, result.config, result.global_source);
+    load_layer(root_, "PicoPage/settings.toml", false, result);
     result.global_settings = result.config.settings;
     if (!book_path.empty()) {
         if (!store_internal::relative_path(book_path)) {
             result.config.diagnostics.push_back({StoreStatus::UnsafePath, book_path, {}, "expected a card-relative book path"});
         } else {
-            load_layer(root_, book_path + ".picopage/settings.toml", true, result.config, result.book_source);
+            load_layer(root_, book_path + ".picopage/settings.toml", true, result);
             std::string extension = book_path.substr(book_path.size() < 4 ? 0 : book_path.size() - 4);
             for (auto& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (extension == ".txt") result.config.settings.original_epub = false;
@@ -832,10 +847,14 @@ SettingsSnapshot FileStore::settings_snapshot(const std::string& book_path) cons
 
 StoreStatus FileStore::apply_settings(const SettingsSnapshot& snapshot, const ReaderSettings& values,
                                      bool book_only, std::string& error) const {
-    return save_settings(root_, snapshot, values, book_only, false, error);
+    return save_settings(root_, snapshot, values, book_only, BookReset::None, error);
+}
+
+StoreStatus FileStore::clear_book_typography(const SettingsSnapshot& snapshot, std::string& error) const {
+    return save_settings(root_, snapshot, snapshot.global_settings, true, BookReset::Typography, error);
 }
 
 StoreStatus FileStore::clear_book_settings(const SettingsSnapshot& snapshot, std::string& error) const {
-    return save_settings(root_, snapshot, snapshot.global_settings, true, true, error);
+    return save_settings(root_, snapshot, snapshot.global_settings, true, BookReset::All, error);
 }
 }

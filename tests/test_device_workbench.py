@@ -184,7 +184,7 @@ class WorkbenchTest(unittest.TestCase):
                     reading_flow(self.start(Serial(Reader(**fault))), "Books/t.epub", 2, 2)
                 self.finish()
         self.output = Path(self.temp.name) / "largest"
-        reader = Reader(largest=0, font_px=56)
+        reader = Reader(largest=0, font_px=72)
         self.assertEqual(reading_flow(self.start(Serial(reader)), "Books/t.epub", 1, 1)["status"], "pass")
         self.assertEqual((reader.font, reader.taps.count(FONT_SIZE_LESS), reader.taps.count(FONT_SIZE_MORE)), (0, 1, 1))
         self.finish()

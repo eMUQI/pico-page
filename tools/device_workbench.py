@@ -345,7 +345,7 @@ def rounds_of_reading(session, book, rounds, turns, start, long_wait):
         if saved_after(forward, "start position saved again")["anchor"] != start["anchor"]:
             raise AssertionError("turning back did not save the starting anchor again")
         initial_px = int(start["font_px"])
-        step_px = 2 if initial_px + 2 <= 56 else -2
+        step_px = 2 if initial_px + 2 <= 72 else -2
         resize(initial_px, step_px)
         resize(initial_px + step_px, -step_px)
         restored = wait_for(session, lambda s: settled(s) and int(s["pages"]) > 0, "restored typography", long_wait)

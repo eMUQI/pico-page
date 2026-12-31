@@ -312,7 +312,7 @@ bool ReaderApp::Impl::begin_image(std::size_t start, const graphics::Page& plann
     request.book_index = verified_reader_index();
     request.preview = preview;
     request.progressive = progressive;
-    request.layout = preview ? reading_layout(draft, false) : reading_layout(settings, link_return.has_value());
+    request.layout = reading_layout(preview ? draft : settings, link_return.has_value());
     request.page = planned;
     request.image_resource = planned.images.front().resource;
     if (!preview || !request.layout.original_epub)
@@ -678,7 +678,7 @@ void ReaderApp::Impl::poll_content(bool allow_inline) {
             typography_preview_failed = !job->result.error.empty();
             if (!typography_preview_failed) {
                 typography_preview = TypographyPreview{std::move(job->result.chapter), std::move(job->result.author_fonts),
-                                                      job->result.author_fonts_stable, std::move(job->result.content_cache)};
+                                                      job->result.author_fonts_stable, std::move(job->result.content_cache), request.chapter};
                 typography_preview_offset = job->result.offset;
             }
             draw_typography(); overlay(); return;

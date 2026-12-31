@@ -42,6 +42,10 @@ void ReaderApp::Impl::apply_typography() {
         return;
     }
     auto saved_values = draft;
+    const auto& refresh = book_scope ? edit_snapshot.config.settings : edit_snapshot.global_settings;
+    saved_values.refresh_preset = refresh.refresh_preset;
+    saved_values.balanced_full_refresh_pages = refresh.balanced_full_refresh_pages;
+    saved_values.fast_full_refresh_pages = refresh.fast_full_refresh_pages;
     if (!book_scope) {
         const auto& defaults = edit_snapshot.global_settings;
         if (txt_name(book_path) || !draft.original_epub)
@@ -57,7 +61,7 @@ void ReaderApp::Impl::apply_typography() {
         }
     }
     const auto result = reset_overrides && book_scope
-                            ? store.clear_book_settings(edit_snapshot, detail)
+                            ? store.clear_book_typography(edit_snapshot, detail)
                             : store.apply_settings(edit_snapshot, saved_values, book_scope, detail);
     if (result != StoreStatus::Ok) {
         error(trf("排版未保存。{reason}。", {{"reason", reason(detail)}}));
@@ -77,6 +81,7 @@ void ReaderApp::Impl::apply_typography() {
     settings = effective;
     ContentCacheEntry applied_cache;
     if (mode_changed) {
+        chapter_index = typography_preview->chapter_index;
         chapter = std::move(typography_preview->chapter);
         author_fonts = std::move(typography_preview->fonts);
         author_fonts_stable = typography_preview->fonts_stable; author_fonts_released = false;

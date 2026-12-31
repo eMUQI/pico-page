@@ -49,6 +49,19 @@ inline constexpr int footer_top = 1128, footer_text_top = 1154, toolbar_top = 10
 // The front bezel hides canvas rows 1212-1215 and shades the rows just above them.
 inline constexpr int bottom_bar_visual_end = 1208;
 constexpr int bottom_bar_text_top(int bar_top) { return (bar_top + bottom_bar_visual_end) / 2 - 15; }
+struct TypographyRange {
+    int minimum, maximum, step;
+
+    int adjust(int value, int direction) const {
+        return direction > 0 ? std::min(value + step, maximum) : std::max(value - step, minimum);
+    }
+};
+inline constexpr TypographyRange font_size_px_range{28, 72, 2};
+inline constexpr TypographyRange margin_px_range{16, 52, 4};
+inline constexpr TypographyRange line_height_percent_range{120, 165, 5};
+inline constexpr TypographyRange gap_percent_range{0, 100, 20};
+inline int hundredths(double value) { return static_cast<int>(std::lround(value * 100)); }
+
 inline constexpr int fullscreen_margin_y_px = 24;
 inline constexpr int fullscreen_notice_top = 1216 - fullscreen_margin_y_px + 2;
 inline constexpr char kProjectHome[] = "picopage.wulu.zone";
@@ -291,6 +304,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         graphics::AuthorFonts fonts;
         bool fonts_stable = true;
         ContentCacheEntry cache;
+        std::size_t chapter_index = 0;
     };
     std::optional<TypographyPreview> typography_preview;
     std::size_t typography_preview_offset = 0;
@@ -1607,10 +1621,10 @@ struct ReaderApp::Impl final : DisplayBackend {
         spec.txt_reflow = cfg.txt_reflow && txt_name(book_path);
         body.set_pixel_size(spec.font_px);
         spec.indent_chars = cfg.indent_chars;
-        spec.paragraph_gap = static_cast<int>(
-            std::lround(cfg.paragraph_gap_lines * cfg.font_size_px * cfg.line_height));
+        const auto metrics = body.metrics();
         spec.line_height = std::max(static_cast<int>(std::lround(cfg.line_height * spec.font_px)),
-                                    body.metrics().ascender + body.metrics().descender);
+                                    metrics.ascender + metrics.descender);
+        spec.paragraph_gap = static_cast<int>(std::lround(cfg.paragraph_gap_lines * spec.line_height));
         return spec;
     }
     void load_fonts(const ReaderSettings *preview = nullptr);
@@ -2018,8 +2032,8 @@ struct ReaderApp::Impl final : DisplayBackend {
                       spec.left, spec.top, spec.width, spec.height, spec.font_px, spec.line_height,
                       spec.indent_chars, spec.paragraph_gap, spec.bleed_to_screen_top, spec.txt_reflow, spine.size());
         pages_name = page_index_cache_name();
-        const auto revision = spec.original_epub ? ":original-pagination-v8\n" :
-            txt_name(book_path) ? ":txt-pagination-v9\n" : ":pagination-v8\n";
+        const auto revision = spec.original_epub ? ":original-pagination-v9\n" :
+            txt_name(book_path) ? ":txt-pagination-v9\n" : ":pagination-v9\n";
         pages_header = std::string(kPageIndexSignature) + revision_for(book_path, document.metadata()) + revision + book_path + "\n" + font_file + "\n" + geometry +
             document.metadata().book_id + "\n" + font_identity + "\n";
         if (spec.justify) pages_header += "justify\n";
@@ -2343,7 +2357,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void font_picker_control(int id);
     void draw_typography(bool prepare_images = true);
-    void change_epub_layout();
+    void prepare_typography_preview();
     std::string weight_name(const std::string &weight) const {
         return weight == "light" ? tr("细") : weight == "medium" ? tr("中粗") : weight == "bold" ? tr("粗") : tr("常规");
     }

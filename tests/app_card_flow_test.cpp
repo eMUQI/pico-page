@@ -354,6 +354,32 @@ void card_errors_and_images(const Context& ctx) {
         assert(heading.glyphs.front().x == spec.left);
         assert(std::any_of(heading.glyphs.begin(), heading.glyphs.end(),
                            [&spec](const auto& glyph) { return !glyph.bold && glyph.font_px == spec.font_px; }));
+        auto tight = spec;
+        tight.font_px = 35;
+        tight.line_height = 42;
+        const auto compact = plan_content(font, content, 0, tight, true);
+        assert(compact.error.empty() && !compact.glyphs.empty() && compact.glyphs.front().font_px == 40);
+        assert(plan_content(font, content, 0, tight, false).end == compact.end);
+
+        Chapter article;
+        article.text = U"甲乙丙";
+        article.blocks = {{0, 1}, {1, 2, BlockKind::Heading}, {2, 3, BlockKind::Paragraph, 1}};
+        article.runs = {{0, 3, {}}};
+        article.author_styles.resize(1);
+        auto original = spec;
+        original.original_epub = true;
+        original.height = 147;
+        for (int line_height : {51, 63}) {
+            original.line_height = line_height;
+            for (int margin : {0, 6}) {
+                article.author_styles.front().margin_px[0] = margin;
+                const auto page = plan_content(font, article, 0, original, true);
+                const std::size_t expected = margin ? 1 : 3;
+                assert(page.error.empty() && page.end == expected && page.lines.size() == expected &&
+                       page.glyphs.size() == expected);
+                assert(plan_content(font, article, 0, original, false).end == expected);
+            }
+        }
         assert(source.open((fixtures / "image-flow.epub").string(), error));
         assert(source.load_chapter(0, content, error));
         auto first = plan_content(font, content, 0, spec, true);
@@ -1259,8 +1285,8 @@ void card_cache_and_images(const Context& ctx) {
         assert(cached.text.empty() && read(old_cache) == old_data);
         assert(load_content(store, doc, 0, cached, error, ChapterLoad::Reading, 2));
         assert(cached.text == original.text && read(cache) == data);
-        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v7\n";
-        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v8\n";
+        const std::string old_pages_header = "PPPAGES3\nepub-native-v1:pagination-v8\n";
+        const std::string pages_header = "PPPAGES3\nepub-native-v1:pagination-v9\n";
         PageIndices page_indices(doc.spine().size());
         std::vector<bool> pages_counted(doc.spine().size(), true);
         for (auto& pages : page_indices) pages = {{0}};

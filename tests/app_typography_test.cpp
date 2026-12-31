@@ -1,5 +1,7 @@
 #include "app_test_support.h"
 
+#include <initializer_list>
+
 namespace pico_page::app_test {
 
 namespace {
@@ -354,9 +356,9 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     const auto pages = root / "PicoPage/cache/pages-original";
     const auto cache = fs::directory_iterator(pages)->path();
     auto old_pages = read(cache);
-    const std::string current_revision = ":original-pagination-v8\n";
+    const std::string current_revision = ":original-pagination-v9\n";
     assert(old_pages.find(current_revision) != std::string::npos);
-    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v7\n");
+    old_pages.replace(old_pages.find(current_revision), current_revision.size(), ":original-pagination-v8\n");
     old_pages.resize(old_pages.size() - 32);
     old_pages += md5_hex(old_pages);
     write(cache, old_pages);
@@ -377,7 +379,8 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     const int default_size = defaults.font_size_px == 40 ? 42 : 40;
     write(root / (book + ".picopage/settings.toml"),
           "schema_version = 1\nreader.original_epub = true\nreader.font_size_px = " + std::to_string(default_size) +
-          "\nreader.line_height = 1.6\nreader.indent_chars = 0\nreader.fullscreen_reading = true\n");
+          "\nreader.line_height = 1.6\nreader.indent_chars = 0\nreader.fullscreen_reading = true\n"
+          "display.refresh_preset = 'fast'\ndisplay.fast_full_refresh_pages = 20\n");
     opened(app, book); driver.present(); driver.complete_content();
     driver.tap(342, 500); driver.present();
     driver.tap(Control::Typography); driver.present(); driver.complete_content();
@@ -386,7 +389,16 @@ static void original_epub_test(const fs::path& root, const fs::path& fixtures, c
     const auto updated = store.load_settings().settings;
     assert(updated.font_size_px == default_size && updated.fullscreen_reading && updated.original_epub);
     assert(updated.line_height == defaults.line_height && updated.indent_chars == defaults.indent_chars);
+    assert(updated.refresh_preset == defaults.refresh_preset && updated.fast_full_refresh_pages == defaults.fast_full_refresh_pages);
     assert(store.load_settings(book).settings.original_epub);
+    opened(app, book); driver.present(); driver.complete_content();
+    driver.typography(); driver.complete_content();
+    driver.tap(Control::Defaults); driver.present(); driver.complete_content();
+    driver.tap(Control::Apply); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading);
+    const auto restored = store.load_settings(book).settings;
+    assert(restored.original_epub && restored.line_height == defaults.line_height && restored.indent_chars == defaults.indent_chars);
+    assert(restored.refresh_preset == "fast" && restored.fast_full_refresh_pages == 20);
 }
 
 static void typography_overrides_test(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
@@ -446,12 +458,37 @@ static void typography_overrides_test(const fs::path& root, const fs::path& fixt
     opened(app, txt); driver.present(); driver.complete_content();
     const auto justified = body();
     driver.typography();
+    driver.tap(Control::Defaults); driver.present();
+    assert(!app.control_bounds_for_test(Control::Apply));
+    for (auto control : {Control::GapMore, Control::GapLess})
+        for (int i = 0; i < 3; ++i) { driver.tap(control); driver.present(); }
+    assert(!app.control_bounds_for_test(Control::Apply));
     driver.tap(Control::AlignmentToggle); driver.present(); driver.complete_content();
     apply();
     const auto left = body();
     assert(left != justified && !store.load_settings(txt).settings.justify);
     opened(app, txt); driver.present(); driver.complete_content();
     assert(body() == left);
+
+    const auto step = [&](const std::string& initial, std::initializer_list<Control> controls, bool can_step_again) {
+        write(root / (txt + ".picopage/settings.toml"), "schema_version=1\n[reader]\n" + initial);
+        driver.typography();
+        for (auto control : controls) {
+            driver.tap(control); driver.present();
+            assert(app.control_bounds_for_test(control).has_value() == can_step_again);
+        }
+        apply();
+        return store.load_settings(txt).settings;
+    };
+    settings = step("font_size_px=70\nline_height=1.25\nmargin_x_px=20\n",
+                    {Control::FontSizeMore, Control::LineHeightLess, Control::MarginLess}, false);
+    assert(settings.font_size_px == 72 && settings.line_height == 1.20 && settings.margin_x_px == 16);
+    settings = step("font_size_px=30\nline_height=1.60\nmargin_x_px=48\n",
+                    {Control::FontSizeLess, Control::LineHeightMore, Control::MarginMore}, false);
+    assert(settings.font_size_px == 28 && settings.line_height == 1.65 && settings.margin_x_px == 52);
+    settings = step("font_size_px=80\nline_height=1.05\nmargin_x_px=8\n",
+                    {Control::FontSizeLess, Control::LineHeightMore, Control::MarginMore}, true);
+    assert(settings.font_size_px == 78 && settings.line_height == 1.10 && settings.margin_x_px == 12);
 }
 
 static void fullscreen_reading_test(const fs::path& root, const fs::path& font) {
@@ -939,6 +976,12 @@ static void apply_after_cancelled_open_test(const fs::path& root, const fs::path
         driver.tap(Control::Typography); driver.present(); driver.complete_content();
         assert(app.view() == View::Typography);
     };
+    ContentJob::fail_starts_for_test(ContentJob::Kind::Chapter, 1, ContentJob::StartFailure::InternalMemory);
+    leave_page_unloaded();
+    driver.tap(Control::FontSizeMore); driver.present(); driver.complete_content();
+    assert(!app.control_bounds_for_test(Control::Apply) && !app.control_bounds_for_test(Control::Scope));
+    driver.tap(Control::Back); driver.present(); driver.complete_content();
+    assert(app.view() == View::Reading && app.saved_record()->anchor == shown.anchor);
     leave_page_unloaded();
     for (const int tab : {Control::Sync, Control::Refresh, Control::Contents, Control::Back}) {
         driver.tap(tab); driver.present(); driver.complete_content();
