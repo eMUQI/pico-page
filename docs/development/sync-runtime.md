@@ -27,7 +27,7 @@ dom_version = 20260812
 
 两端离线阅读后，设备只比较本机已保存的原文锚点与本次查询得到的云端位置。上传确认快照只用于核对已发送的版本。设备不持久保存两端上次一致的位置，无法据此判定哪一端在离线期间移动过。精确位置不同时，即使一端回读，也由用户选择。「留在这里」结束本次比较，不上传、不跳转。休眠和唤醒不会重新弹出候选。用户再次主动检查时，如果位置仍有差异，设备会再次提示。
 
-CrossPoint 托管服务收到低于现有百分比的上传时，会返回 200 并保留较高的位置（见其[服务端回归用例](https://github.com/crosspoint-reader/crosspoint-sync/blob/452322dd19bd8b9609a807748676a8198d383b6d/test/kosync.compat.test.ts#L181-L211)）。设备以读回的位置判断同步结果。
+CrossPoint 对可比较的 EPUB 位置按 XPointer 判断先后。更靠后的原文位置即使百分比较低也能被接受。服务端也可能返回 200 并保留原位置（见[服务端回归用例](https://github.com/crosspoint-reader/crosspoint-sync/blob/48e8ac0146291639b38f4ec39f7f6c51265abbfd/test/kosync.compat.test.ts#L181-L235)）。设备以读回的位置判断同步结果。
 
 ## 协议
 
