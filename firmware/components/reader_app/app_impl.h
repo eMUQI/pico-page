@@ -1627,6 +1627,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         spec.paragraph_gap = static_cast<int>(std::lround(cfg.paragraph_gap_lines * spec.line_height));
         return spec;
     }
+    bool open_body_file(const std::string& path);
     void load_fonts(const ReaderSettings *preview = nullptr);
     void load_library_font(const std::string& path);
     graphics::Font& library_text_font() {

@@ -538,21 +538,39 @@ bool ReaderApp::Impl::render_body(std::size_t start) {
         [this](const auto &glyph) { return !glyph.font_slot && body.missing(glyph.scalar); });
     if (missing) message = tr(kMissingNotice);
     else if (message == tr(kMissingNotice)) message.clear();
-    body_images_pending = false;
     if (bitmap) {
+        body_images_pending = false;
         canvas = std::move(*bitmap);
         ++bitmap_hits;
     } else {
-        canvas.clear();
-        if (!draw_page_content(candidate, spec, true, &author_fonts)) {
+        const auto draw_candidate = [&] {
+            body_images_pending = false;
+            canvas.clear();
+            return draw_page_content(candidate, spec, true, &author_fonts);
+        };
+        if (!draw_candidate()) {
+            const auto report_failure = [&](const std::string& detail) {
 #ifdef ESP_PLATFORM
-            ESP_LOGW("reader_app", "Body rendering failed: font=%s size_px=%d weight=%s chapter=%u part=%u start=%u; %s",
-                     effective_font.c_str(), body.pixel_size(), settings.font_weight.c_str(),
-                     static_cast<unsigned>(chapter_index), static_cast<unsigned>(chapter.part),
-                     static_cast<unsigned>(candidate.start), body.error().c_str());
+                ESP_LOGW("reader_app", "Body rendering failed: font=%s size_px=%d weight=%s chapter=%u part=%u start=%u; %s",
+                         effective_font.c_str(), candidate.font_px, settings.font_weight.c_str(),
+                         static_cast<unsigned>(chapter_index), static_cast<unsigned>(chapter.part),
+                         static_cast<unsigned>(candidate.start), detail.c_str());
 #endif
-            error(trf("正文绘制失败。{reason}。", {{"reason", reason(body.error(), tr("绘制失败原因未记录（F00）"))}}));
-            return false;
+                error(trf("正文绘制失败。{reason}。", {{"reason", reason(detail, tr("绘制失败原因未记录（F00）"))}}));
+                return false;
+            };
+            if (builtin_body || !body.retryable_glyph_load_failure()) return report_failure(body.error());
+            const auto first_error = body.error();
+#ifdef ESP_PLATFORM
+            ESP_LOGW("reader_app", "Reloading body font after glyph failure: %s", first_error.c_str());
+#endif
+            const bool reopened = open_body_file(body_font_path());
+            if (!reopened || !draw_candidate()) {
+                const auto& detail = reopened ? body.error() : first_error;
+                body.close();
+                notice_shown = true;
+                return report_failure(detail);
+            }
         }
     }
     page = std::move(candidate);

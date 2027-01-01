@@ -566,6 +566,40 @@ static void body_image_cache_checks(const fs::path& root, const fs::path& fixtur
     fs::remove(path.string() + ".tmp");
 }
 
+static void body_font_recovery_test(const fs::path& root, const fs::path& font, bool reopenable) {
+    const auto path = root / "Fonts/LXGWWenKai-Regular.ttf";
+    fs::create_directories(path.parent_path());
+    fs::copy_file(font, path);
+    std::string text;
+    for (int i = 0; i < 25; ++i) text += "正文\n";
+    write(root / "Books/test.txt", text + "摧\n");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "font-recovery", true, true);
+    Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/test.txt"); driver.present();
+    const auto first = app.saved_record();
+    const auto first_page = app.canvas().pixels();
+    assert(first);
+    fs::resize_file(path, 0);
+    fs::rename(path, root / "expired.ttf");
+    if (reopenable) fs::copy_file(font, path);
+    driver.key(Input::K3);
+    if (!reopenable) {
+        driver.present();
+        assert(app.view() == View::Error && app.saved_record() == first);
+        assert(app.status().find("F06") != std::string::npos);
+        fs::copy_file(font, path);
+        driver.tap(Control::Back); driver.present();
+        assert(app.view() == View::Reading && app.canvas().pixels() == first_page);
+        driver.key(Input::K3);
+    }
+    assert(app.pending_frame() && app.pending_frame()->purpose == FramePurpose::Body);
+    assert(app.saved_record() == first);
+    driver.present();
+    assert(app.view() == View::Reading && app.canvas().pixels() != first_page);
+}
+
 static void content_failure_test(const fs::path& root, const fs::path& fixtures) {
     using Failure = ContentFailureKind;
     std::vector<std::uint8_t> bytes;
@@ -653,6 +687,8 @@ static void content_failure_test(const fs::path& root, const fs::path& fixtures)
 }
 
 void run_app_content_failure_suite(const Context& ctx) {
+    body_font_recovery_test(ctx.card / "FontRecovery", ctx.font, true);
+    body_font_recovery_test(ctx.card / "FontUnavailable", ctx.font, false);
     body_image_cache_checks(ctx.card / "body-image-cache", ctx.fixtures);
     content_failure_test(ctx.card / "ContentFailure", ctx.fixtures);
     update_test(ctx.card / "Update");
