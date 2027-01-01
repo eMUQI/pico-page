@@ -208,8 +208,8 @@ void ReaderApp::Impl::poll_covers(bool input_pending) {
         }
     }
     if (pending_covers && pending_covers->generation != cover_generation) pending_covers.reset();
-    if (input_pending || !pending_covers || display.busy() || save_job || bookmark_job || foreground_job || pending_content || counting_job ||
-        std::chrono::steady_clock::now() < cover_retry_after) return;
+    if (input_pending || !pending_covers || display.busy() || reading_totals_redraw || save_job || bookmark_job ||
+        foreground_job || pending_content || counting_job || std::chrono::steady_clock::now() < cover_retry_after) return;
     cover_job = std::make_unique<ContentJob>(std::move(*pending_covers)); pending_covers.reset();
     ++cover_attempts;
     if (!cover_job->start()) {
