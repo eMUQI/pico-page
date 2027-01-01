@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <strings.h>
 
 namespace pico_page::sync {
 namespace {
@@ -19,6 +20,50 @@ bool endpoint_valid(const std::string& value) {
         return c <= 32 || c >= 127 || c == '@' || c == '#' || c == '?' || c == '\\';
     }) && value[8] != '/';
 }
+bool hosted_crosspoint(std::string_view endpoint) {
+    constexpr std::string_view host = "sync.crosspointreader.com";
+    endpoint.remove_prefix(sizeof("https://") - 1);
+    const auto authority = endpoint.substr(0, endpoint.find('/'));
+    return authority.size() >= host.size() && strncasecmp(authority.data(), host.data(), host.size()) == 0 &&
+           (authority.size() == host.size() || authority.substr(host.size()) == ":443");
+}
+
+constexpr std::size_t max_metadata_bytes = 512;
+bool valid_metadata_text(std::string_view text) {
+    if (text.empty() || text.size() > max_metadata_bytes) return false;
+    while (!text.empty()) {
+        const auto lead = static_cast<unsigned char>(text.front());
+        if (lead < 0x20 || lead == 0x7f || (lead >= 0x80 && lead < 0xc2) || lead > 0xf4) return false;
+        const unsigned bytes = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+        if (text.size() < bytes) return false;
+        for (unsigned i = 1; i < bytes; ++i)
+            if ((text[i] & 0xc0) != 0x80) return false;
+        if (bytes > 1) {
+            const auto second = static_cast<unsigned char>(text[1]);
+            if ((lead == 0xc2 && second < 0xa0) || (lead == 0xe0 && second < 0xa0) ||
+                (lead == 0xed && second >= 0xa0) || (lead == 0xf0 && second < 0x90) ||
+                (lead == 0xf4 && second >= 0x90)) return false;
+        }
+        text.remove_prefix(bytes);
+    }
+    return true;
+}
+
+void add_metadata(cJSON* body, UploadMetadata fields) {
+    cJSON* metadata = nullptr;
+    const auto add = [&](const char* key, std::string_view value) {
+        if (!valid_metadata_text(value)) return true;
+        if (!metadata) metadata = cJSON_AddObjectToObject(body, "metadata");
+        if (!metadata) return false;
+        char text[max_metadata_bytes + 1];
+        std::memcpy(text, value.data(), value.size());
+        text[value.size()] = '\0';
+        return cJSON_AddStringToObject(metadata, key, text) != nullptr;
+    };
+    if (!add("title", fields.title) || !add("authors", fields.authors) || !add("language", fields.language))
+        cJSON_DeleteItemFromObjectCaseSensitive(body, "metadata");
+}
+
 bool digest_valid(const std::string& digest) {
     return digest.size() == 32 && std::all_of(digest.begin(), digest.end(), [](char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -118,7 +163,7 @@ bool build_get_request(const Config& config, const std::string& partial_md5,
 
 bool build_put_request(const Config& config, const std::string& partial_md5,
                        const std::string& xpointer, double progress_fraction, const ReadingRecord& saved_record,
-                       HttpRequest& request, std::string& error) {
+                       HttpRequest& request, std::string& error, UploadMetadata metadata) {
     if (!begin_request(config, partial_md5, request, error)) return false;
     if (saved_record.book_id.size() != 64 || !saved_record.local_revision || saved_record.anchor.node.empty() ||
         xpointer.empty() || xpointer.size() > 4096 || xpointer.front() != '/' ||
@@ -133,7 +178,12 @@ bool build_put_request(const Config& config, const std::string& partial_md5,
         !cJSON_AddStringToObject(json.get(), "device_id", config.device_id.c_str())) {
         request = {}; error = "Cannot allocate sync request"; return false;
     }
+    if (hosted_crosspoint(config.endpoint)) add_metadata(json.get(), metadata);
     char* encoded = cJSON_PrintUnformatted(json.get());
+    if (!encoded && cJSON_GetObjectItemCaseSensitive(json.get(), "metadata")) {
+        cJSON_DeleteItemFromObjectCaseSensitive(json.get(), "metadata");
+        encoded = cJSON_PrintUnformatted(json.get());
+    }
     if (!encoded) { request = {}; error = "Cannot encode sync request"; return false; }
     request.body = encoded;
     cJSON_free(encoded);

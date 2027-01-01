@@ -344,8 +344,18 @@ void ReaderApp::Impl::send_upload(const ReadingRecord& record, const std::string
     if (!wifi_enabled()) { cancel_sync(); draw_sync(); overlay(); return; }
     std::string detail;
     sync::HttpRequest request;
-    if (!sync::build_put_request(sync_config, document.metadata().partial_md5, xpointer, progress_fraction,
-                           record, request, detail)) {
+    const auto& book = document.metadata();
+    sync::UploadMetadata metadata;
+    if (!is_private_library_path(book_path)) {
+        const std::string_view path = book_path;
+        const auto slash = path.rfind('/');
+        const auto filename = slash == std::string_view::npos ? path : path.substr(slash + 1);
+        if (book.title != filename) metadata.title = book.title;
+        metadata.authors = book.author;
+        metadata.language = book.language;
+    }
+    if (!sync::build_put_request(sync_config, book.partial_md5, xpointer, progress_fraction,
+                                record, request, detail, metadata)) {
         sync_status = tr("无法生成同步请求，请检查同步账户。");
         draw_sync();
         overlay();
