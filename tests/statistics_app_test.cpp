@@ -1,6 +1,7 @@
 #include "../firmware/components/reader_app/content_job.h"
 #include "pico_page/app.h"
 #include "../firmware/components/reader_app/controls.h"
+#include "pico_page/diagnostics.h"
 #include "pico_page/document.h"
 #include "pico_page/reading_statistics.h"
 #include "pico_page/store.h"
@@ -306,6 +307,38 @@ void library_totals_load_after_restart(const fs::path& root, const fs::path& fix
         device.clock.milliseconds += ReaderApp::background_idle_ms;
         wait_for(device.app, [&] { device.app.background_step(); return report(root).total_ms == 45000; });
     }
+#ifdef CONFIG_PICO_PAGE_TRACE_EVENTS
+    {
+        Device device(root, true);
+        auto& app = device.app;
+        assert(std::string_view(app.background_state()) == "covers");
+        diagnostics::start();
+        const auto cover_started = [] {
+            diagnostics::Event event;
+            while (diagnostics::pop(event)) {
+                if (event.begin && event.kind == diagnostics::Kind::Content &&
+                    event.context.detail == static_cast<unsigned>(ContentJob::Kind::LibraryCovers)) return true;
+            }
+            return false;
+        };
+        app.background_step();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!app.pending_frame()) {
+            app.poll_background();
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::yield();
+        }
+        const auto& region = app.pending_frame()->region;
+        assert(region && region->y == 376 && region->height == 80);
+        app.poll_background();
+        assert(!cover_started());
+        assert(app.prepare_frame());
+        app.complete_frame(true);
+        app.poll_background();
+        assert(cover_started() && diagnostics::snapshot().dropped == 0);
+        drain_background(app);
+    }
+#endif
     Device device(root, true);
     wait_for(device.app, [&] { return std::string_view(device.app.background_state()) == "idle"; });
     const auto before = device.app.canvas().pixels();
