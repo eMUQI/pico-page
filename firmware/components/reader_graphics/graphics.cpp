@@ -423,6 +423,7 @@ void Font::close() {
 }
 
 bool Font::fail(const char* stage, int native_error, std::optional<char32_t> scalar) {
+    retryable_glyph_load_failure_ = false;
     error_ = stage;
     if (native_error && FT_ERROR_BASE(native_error) == FT_Err_Out_Of_Memory)
         error_ += ": FreeType out of memory";
@@ -627,6 +628,7 @@ bool Font::set_pixel_size(int pixels) {
     const auto sized = FT_Set_Pixel_Sizes(static_cast<FT_Face>(face_), 0, pixels);
     if (sized) return fail("Invalid font size", sized);
     pixel_size_ = pixels;
+    retryable_glyph_load_failure_ = false;
     error_.clear();
     return true;
 }
@@ -785,7 +787,11 @@ bool Font::Glyph::pack_coverage(const std::uint8_t* pixels) {
 
 bool Font::rasterize(char32_t scalar, std::uint32_t glyph_index, bool bold, bool italic, int weight_adjustment, Glyph& glyph) {
     const auto loaded = FT_Load_Glyph(static_cast<FT_Face>(face_), glyph_index, FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL);
-    if (loaded || !valid()) return fail("Font glyph load failed", loaded, scalar);
+    if (loaded || !valid()) {
+        fail("Font glyph load failed", loaded, scalar);
+        retryable_glyph_load_failure_ = FT_ERROR_BASE(loaded) != FT_Err_Out_Of_Memory;
+        return false;
+    }
     const auto slot = static_cast<FT_Face>(face_)->glyph;
     const int adjustment = weight_adjustment < 0 ? -pixel_size_ / 2 : weight_adjustment > 0 ? pixel_size_ : 0;
     const int strength = pixel_size_ * static_cast<int>(weight_) + adjustment;

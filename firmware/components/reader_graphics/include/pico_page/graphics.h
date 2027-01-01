@@ -79,6 +79,7 @@ public:
     void set_synthetic_weight(unsigned strength) { weight_ = strength > 2 ? 2 : strength; }
     bool valid() const;
     bool has_io_error() const;
+    bool retryable_glyph_load_failure() const { return retryable_glyph_load_failure_; }
     /** Failure stage, with the native FreeType error and Unicode scalar when available. */
     const std::string& error() const { return error_; }
     int pixel_size() const { return pixel_size_; }
@@ -111,6 +112,7 @@ private:
     void* face_ = nullptr;
     int pixel_size_ = 0;
     unsigned weight_ = 0;
+    bool retryable_glyph_load_failure_ = false;
     std::string error_;
     std::unordered_map<std::uint64_t, int> advances_;
     std::deque<std::uint64_t> advance_order_;

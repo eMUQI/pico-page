@@ -16,6 +16,20 @@ void ReaderApp::Impl::load_library_font(const std::string& path) {
     if (!library_font.open(root + "/" + path)) library_font.close();
 }
 
+bool ReaderApp::Impl::open_body_file(const std::string& path) {
+    if (!body.open(path)) return false;
+    body.cache_reading_tables([](std::size_t bytes) {
+#ifdef ESP_PLATFORM
+        return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= bytes + 1536U * 1024 &&
+               heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= bytes;
+#else
+        static_cast<void>(bytes);
+        return true;
+#endif
+    });
+    return true;
+}
+
 void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
     const auto &selected = preview ? *preview : settings;
     const bool author_weight = selected.original_epub && !txt_name(book_path);
@@ -40,24 +54,12 @@ void ReaderApp::Impl::load_fonts(const ReaderSettings *preview) {
     font_scan.reset();
     font_fallback = false;
     builtin_body = false;
-    const std::string path = root + "/" + resolved;
-    if (!body.open(path)) {
-        if (!body.open(root + "/Fonts/LXGWWenKai-Regular.ttf")) {
+    if (!open_body_file(root + "/" + resolved)) {
+        if (!open_body_file(root + "/Fonts/LXGWWenKai-Regular.ttf")) {
             body.open_fallback();
             builtin_body = true;
         }
         font_fallback = true;
-    }
-    if (!builtin_body) {
-        body.cache_reading_tables([](std::size_t bytes) {
-#ifdef ESP_PLATFORM
-            return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= bytes + 1536U * 1024 &&
-                   heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= bytes;
-#else
-            static_cast<void>(bytes);
-            return true;
-#endif
-        });
     }
     effective_font = resolved; body_font_reload = false;
     effective_weight = weight;
