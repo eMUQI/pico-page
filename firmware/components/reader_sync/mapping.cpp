@@ -218,8 +218,16 @@ bool map_upload_position(EpubDocument& document, const Anchor& anchor, int dom_v
         }
         parts = source.part + 1;
     }
+    const auto& spine = document.spine();
+    std::uint64_t before_bytes = 0, total_bytes = 0;
+    for (std::size_t i = 0; i < spine.size(); ++i) {
+        if (!spine[i].linear) continue;
+        if (i < index) before_bytes += spine[i].bytes;
+        total_bytes += spine[i].bytes;
+    }
     if (stop && stop()) { xpointer.clear(); error = kChapterCancelled; return false; }
-    progress_fraction = (static_cast<double>(index) + within / parts) / document.spine().size();
+    const auto chapter_bytes = spine[index].linear ? spine[index].bytes : 0;
+    if (total_bytes) progress_fraction = (before_bytes + chapter_bytes * (within / parts)) / total_bytes;
     return true;
 }
 

@@ -1,4 +1,5 @@
 #include "app_test_support.h"
+#include "pico_page/sync.h"
 
 namespace pico_page::app_test {
 
@@ -940,7 +941,8 @@ void run_app_sync_suite(const Context& ctx) {
             assert(std::chrono::steady_clock::now() < deadline);
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        assert(app.book_pages());
+        const auto pages = app.book_pages();
+        assert(pages && pages->total > 0);
         const auto counted = compare(second + "h1[1]/text()[1].0", "0.99");
         assert(counted.first == -1 && compare(second + "h1[1]/text()[1].0", "0.01") == counted);
 
@@ -951,6 +953,10 @@ void run_app_sync_suite(const Context& ctx) {
         driver.tap(Control::SyncConfirm); driver.present(); driver.complete_content();
         const auto upload = app.take_network_request();
         assert(upload);
+        const auto& url = initial.request.url;
+        const auto sent = sync::parse_remote(200, upload->request.body, url.substr(url.rfind('/') + 1));
+        assert(sent.status == sync::RemoteStatus::Found);
+        assert(sent.progress_fraction == (pages->page * 10000ULL / pages->total) / 10000.0);
         driver.confirm_upload(*upload);
         const auto baseline = *app.saved_record();
         driver.close(); driver.present(); driver.complete_content();
