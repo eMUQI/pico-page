@@ -342,6 +342,12 @@ void ReaderApp::Impl::upload() {
 void ReaderApp::Impl::send_upload(const ReadingRecord& record, const std::string& xpointer, double progress_fraction) {
     if (!network::live(sync_hold)) { check_sync(); return; }
     if (!wifi_enabled()) { cancel_sync(); draw_sync(); overlay(); return; }
+    constexpr std::uint64_t scale = 10000;
+    const auto page_number = session.visible_record() == record
+        ? counted_page(chapter_index, confirmed_page_end.part, offset) : 0;
+    const auto page_count = page_number ? total_pages() : 0;
+    progress_fraction = page_count ? static_cast<double>(page_number * scale / page_count) / scale
+                                   : std::floor(progress_fraction * scale) / scale;
     std::string detail;
     sync::HttpRequest request;
     const auto& book = document.metadata();

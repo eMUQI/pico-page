@@ -82,7 +82,9 @@ int main(int argc, char** argv) {
         const auto path = std::filesystem::path(argv[1]).parent_path() / "multi-part.epub";
         EpubDocument book;
         assert(book.open(path.string(), error));
-        const auto spine = static_cast<double>(book.spine().size());
+        const auto& spine = book.spine();
+        assert(spine.size() == 2);
+        const double first_share = static_cast<double>(spine[0].bytes) / (spine[0].bytes + spine[1].bytes);
         double previous = -1;
         std::uint32_t parts = 0;
         for (Chapter part; !part.last_part || !parts; ++parts) {
@@ -92,11 +94,11 @@ int main(int argc, char** argv) {
                 double progress_fraction = -1;
                 assert(part.anchor_at(at, anchor));
                 assert(sync::map_upload_position(book, anchor, 20260812, pointer, progress_fraction, error));
-                assert(progress_fraction > previous && progress_fraction < 1 / spine);
+                assert(progress_fraction > previous && progress_fraction < first_share);
                 previous = progress_fraction;
             }
         }
-        assert(parts > 1);
+        assert(parts > 1 && previous > first_share - 0.001);
     }
     chapter.plain_dom = false;
     assert(!sync::to_xpointer(document, chapter, emoji, 20260812, pointer, error));
