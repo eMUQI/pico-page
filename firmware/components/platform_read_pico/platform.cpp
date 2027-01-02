@@ -283,6 +283,7 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
         const auto* snapshot = read_pico_pmu_get();
         if (result != ESP_OK || !snapshot->identity_ok || !snapshot->status_ok) {
             battery_state = {};
+            battery_level.reset();
             battery_guard.update(battery_state, esp_timer_get_time());
             return failure(error, "PMU status", result != ESP_OK ? result : ESP_ERR_INVALID_RESPONSE);
         }
@@ -313,11 +314,11 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
             return failure(error, "PMU event queue did not drain", ESP_ERR_TIMEOUT);
         }
         const auto type = snapshot->event.type;
-        if (type == PMU_EVT_BATTERY_SAMPLE_READY && battery_level.percent())
-            battery_level.add_sample(snapshot->battery_mv);
         if (type == PMU_EVT_SHUTDOWN_REQUESTED) pmu_shutdown_event = snapshot->event.event_id;
         const auto ack = read_pico_pmu_event_ack(snapshot->event.event_id);
         if (ack != ESP_OK) return failure(error, "PMU event acknowledgement", ack);
+        if (type == PMU_EVT_BATTERY_SAMPLE_READY && battery_level.percent())
+            battery_level.add_sample(snapshot->battery_mv);
         PowerKey::Action action = PowerKey::Action::None;
         if (type == PMU_EVT_KEY_DOWN) action = power_key.accept(PowerKey::Event::Down);
         if (type == PMU_EVT_KEY_SHORT) action = power_key.accept(PowerKey::Event::Short);
