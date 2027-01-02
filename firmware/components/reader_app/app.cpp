@@ -1131,6 +1131,9 @@ void ReaderApp::poll_background(bool cancel) {
     impl_->poll_counting_job();
     if (impl_->sleep_wait_restore_pending) impl_->restore_sleep_wait();
     if (impl_->sleep_wait_footer && !impl_->sleep_wait_restore_pending && impl_->view == impl_->sleep_wait_view) return;
+    const bool load_abandoned_for_sleep = impl_->view == View::Loading && !impl_->content_loading &&
+        !impl_->sleep_destination_captured && !impl_->power_menu_wait;
+    if (!cancel && load_abandoned_for_sleep && !impl_->display.busy()) impl_->resume_after_sleep();
     if (!cancel || !impl_->dictionary_contact) impl_->flush_dictionary_selection();
     if (impl_->view != View::Reading && !impl_->counting_job) impl_->counting_session.reset();
     impl_->poll_covers(cancel);
