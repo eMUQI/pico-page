@@ -6,13 +6,26 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <cerrno>
 #include <csignal>
+#include <dlfcn.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace pico_page;
+
+#ifndef __THROW
+#define __THROW
+#endif
+static std::string unreadable_path;
+extern "C" int lstat(const char* path, struct stat* info) __THROW {
+    static const auto system_lstat = reinterpret_cast<int (*)(const char*, struct stat*)>(dlsym(RTLD_NEXT, "lstat"));
+    if (unreadable_path == path) { unreadable_path.clear(); errno = EIO; return -1; }
+    return system_lstat(path, info);
+}
 
 static void put(const fs::path& path, const std::string& text) {
     fs::create_directories(path.parent_path());
@@ -93,6 +106,13 @@ static void library_file_tests(const fs::path& root) {
     fs::remove(root / "Books/unopened.txt");
     assert(store.move_library_item("Books/b.txt", "Books/b.pdf", language) == StoreStatus::UnsafePath);
     assert(store.move_library_item("Books/b.txt", "Books/没有/b.txt", language) == StoreStatus::Missing);
+    for (const auto* companion : {"Books/b.txt.picopage", "Books/读完/d.txt.picopage"}) {
+        unreadable_path = (root / companion).string();
+        assert(store.move_library_item("Books/b.txt", "Books/读完/d.txt", language) == StoreStatus::IoError);
+        assert(unreadable_path.empty());
+        assert(get(root / "Books/b.txt") == "book b" && get(root / "Books/b.txt.picopage/progress.json") == "own");
+        assert(!fs::exists(root / "Books/读完/d.txt") && !fs::exists(record));
+    }
 
     assert(store.remove_library_item("Books/b.txt") == StoreStatus::Ok);
     assert(!fs::exists(root / "Books/b.txt") && get(root / "Books/b.txt.picopage/progress.json") == "own");
@@ -112,7 +132,7 @@ static void library_file_tests(const fs::path& root) {
     fs::remove(root / "Books/旧书/内");
     assert(store.remove_library_item("Books/旧书") == StoreStatus::Ok && !fs::exists(root / "Books/旧书"));
 
-    const auto interrupted = [&](bool book_moved, bool companion_moved) {
+    const auto interrupted = [&](bool book_moved, bool companion_moved, const std::string& unreadable = {}) {
         fs::remove_all(root / "Books/x"); fs::remove_all(root / "Books/y");
         put(root / (book_moved ? "Books/y/d.epub" : "Books/x/d.epub"), "book d");
         put(root / (companion_moved ? "Books/y/d.epub.picopage/bookmarks.json" : "Books/x/d.epub.picopage/bookmarks.json"), "marks d");
@@ -120,6 +140,11 @@ static void library_file_tests(const fs::path& root) {
         put(last, "Books/x/d.epub\n");
         put(recent, "PPRECENT1\n0\tBooks/x/d.epub\n0\tBooks/y/d.epub\n");
         put(record, "PPMOVE1\nBooks/x/d.epub\nBooks/y/d.epub\n");
+        if (!unreadable.empty()) {
+            unreadable_path = (root / unreadable).string();
+            store.finish_library_move();
+            assert(unreadable_path.empty() && fs::exists(record));
+        }
         store.finish_library_move();
         assert(!fs::exists(record));
         const std::string home = book_moved ? "Books/y/d.epub" : "Books/x/d.epub";
@@ -130,6 +155,8 @@ static void library_file_tests(const fs::path& root) {
     interrupted(false, false);
     interrupted(true, false);
     interrupted(true, true);
+    for (const auto* path : {"PicoPage/data/library-move.txt", "Books/x/d.epub", "Books/y/d.epub",
+                             "Books/x/d.epub.picopage", "Books/y/d.epub.picopage"}) interrupted(true, false, path);
     put(record, "PPMOVE1\n../x\nBooks/y\n");
     store.finish_library_move();
     assert(!fs::exists(record));
@@ -432,6 +459,20 @@ static void bookmark_tests(const fs::path& root, const FileStore& store) {
     put(file, current);
 
     const std::string other = "fedcba9876543210";
+    auto foreign_backup = current;
+    foreign_backup.replace(foreign_backup.find(id), id.size(), other);
+    put(file.string() + ".bak", foreign_backup);
+    loaded = store.load_bookmarks(book, id, revision);
+    assert(loaded.status == StoreStatus::Ok);
+    assert(store.save_bookmarks(book, id, revision, loaded, {literal}, 7, committed) == StoreStatus::Ok);
+    const auto backup_archive = root / (book + ".picopage/bookmarks.fedcba98.1.json");
+    assert(get(backup_archive) == foreign_backup && get(file.string() + ".bak") == current);
+    loaded = store.load_bookmarks(book, id, revision);
+    assert(loaded.bookmarks == std::vector<Bookmark>{literal} && loaded.source == committed.source &&
+           loaded.backup_source == committed.backup_source);
+    fs::remove(backup_archive);
+    put(file, current); put(file.string() + ".bak", kept_backup);
+
     loaded = store.load_bookmarks(book, other, revision);
     assert(loaded.status == StoreStatus::IdentityMismatch && loaded.bookmarks.empty() && loaded.foreign_book_id == id);
     assert(store.load_bookmarks(book, id, "txt-utf8-v1").status == StoreStatus::IdentityMismatch);
@@ -557,6 +598,17 @@ int main() {
     other.book_id = "sha256:other";
     assert(!store.save_progress(book, other).record && get(progress) == first_bytes);
     assert(store.archive_foreign_progress(book, first.book_id, first.content_revision) == StoreStatus::Ok && get(progress) == first_bytes);
+    auto other_bytes = first_bytes;
+    other_bytes.replace(other_bytes.find(first.book_id), first.book_id.size(), other.book_id);
+    put(progress_backup, other_bytes);
+    for (const auto policy : {ProgressSavePolicy::RequireCommit, reuse_confirmed}) {
+        assert(store.save_progress(book, second, policy).status == StoreStatus::IdentityMismatch);
+        unreadable_path = progress_backup;
+        assert(store.save_progress(book, second, policy).status == StoreStatus::IoError);
+        assert(unreadable_path.empty());
+        assert(get(progress) == first_bytes && get(progress_backup) == other_bytes);
+    }
+    fs::remove(progress_backup);
     put(progress.string() + ".bak", first_bytes);
     assert(store.archive_foreign_progress(book, other.book_id, other.content_revision) == StoreStatus::Ok);
     assert(!fs::exists(progress) && !fs::exists(progress.string() + ".bak"));
