@@ -1998,6 +1998,144 @@ static void quick_chapter_jump_test(const fs::path& root, const fs::path& fixtur
     assert(app.view() == View::Reading && !has_return());
 }
 
+static void link_return_test(const fs::path& root, const fs::path& fixtures, bool async) {
+    const std::string book = "Books/return-links.epub";
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "return-links.epub", root / book);
+    write(root / "PicoPage/settings.toml", "schema_version=1\n[keys]\nk2='back'\n");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "link-return", true, async); Driver driver{app};
+    assert(app.initialize()); driver.present(); opened(app, book); driver.present();
+    const auto has_return = [&] { return app.canvas().pixel(0, 102) == 1; };
+    const auto anchor = [&] { return app.saved_record()->anchor; };
+    const auto settle = [&] {
+        driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading);
+    };
+    const auto follow = [&](int link) { driver.tap(Control::LinkBase + link); settle(); };
+    const auto go_back = [&] { driver.tap(Control::LinkReturn); settle(); };
+    const auto turn = [&](bool forward) { driver.key(forward ? Input::K3 : Input::K1); settle(); };
+    const auto last_visible_link = [&] {
+        int last = -1;
+        for (int link = 0; link < 30; ++link)
+            if (app.control_bounds_for_test(Control::LinkBase + link)) last = link;
+        assert(last > 0);
+        return last;
+    };
+    const auto back_link = [](int note) { return 2 * note; };
+    const auto next_note_link = [](int note) { return 2 * note + 1; };
+    const auto contents_page = anchor();
+    assert(contents_page.resource == "EPUB/contents.xhtml" && !has_return());
+
+    driver.tap(342, 500); driver.present();
+    driver.tap(Control::BookmarkToggle); driver.present(); driver.complete_content();
+    driver.close(); settle();
+
+    follow(0);
+    const auto chapter_start = anchor();
+    assert(has_return() && chapter_start.resource == "EPUB/chapter1.xhtml");
+    follow(0);
+    assert(has_return() && anchor().resource == "EPUB/notes.xhtml");
+    turn(true);
+    assert(has_return() && anchor().resource == "EPUB/notes.xhtml");
+    go_back();
+    assert(has_return() && anchor() == chapter_start);
+    go_back();
+    assert(!has_return() && anchor() == contents_page);
+
+    follow(0);
+    turn(true);
+    const auto reading_page = anchor();
+    assert(!has_return() && reading_page != chapter_start);
+    const int note = last_visible_link();
+    follow(note);
+    const auto note_page = anchor();
+    assert(has_return() && note_page.resource == "EPUB/notes.xhtml");
+    follow(back_link(note));
+    assert(!has_return() && anchor() == reading_page);
+    follow(note);
+    follow(next_note_link(note));
+    assert(has_return() && anchor().resource == "EPUB/notes.xhtml" && anchor() != note_page);
+    go_back();
+    assert(has_return() && anchor() == note_page);
+    go_back();
+    assert(!has_return() && anchor() == reading_page);
+
+    follow(note);
+    open_contents(driver);
+    driver.tap(Control::TocBase); settle();
+    assert(!has_return() && anchor() == chapter_start);
+    follow(0);
+    open_contents(driver);
+    driver.tap(Control::ContentsBookmarks); driver.present();
+    driver.tap(Control::BookmarkBase); settle();
+    assert(!has_return() && anchor() == contents_page);
+    follow(0);
+    follow(0);
+    assert(has_return());
+    turn(false);
+    assert(has_return() && anchor().resource == "EPUB/notes.xhtml");
+    turn(false);
+    assert(!has_return() && anchor().resource == "EPUB/chapter2.xhtml");
+
+    open_contents(driver);
+    driver.tap(Control::ContentsToc); driver.present();
+    driver.tap(Control::TocBase); settle();
+    turn(false);
+    assert(!has_return() && anchor() == contents_page);
+    for (const int contents_link : {1, 3, 4}) {
+        follow(contents_link);
+        assert(has_return() && anchor().resource != contents_page.resource);
+        turn(true);
+        assert(!has_return());
+        open_contents(driver);
+        driver.tap(Control::TocBase); settle();
+        turn(false);
+        assert(!has_return() && anchor() == contents_page);
+    }
+    follow(5);
+    turn(true);
+    const auto second_chapter_page = anchor();
+    assert(has_return() && second_chapter_page.resource == "EPUB/chapter2.xhtml");
+    follow(last_visible_link());
+    assert(anchor().resource == "EPUB/notes.xhtml");
+    go_back();
+    assert(has_return() && anchor() == second_chapter_page);
+    for (int pages = 0; anchor().resource == "EPUB/chapter2.xhtml"; ++pages) {
+        assert(has_return() && pages < 30);
+        turn(true);
+    }
+    assert(!has_return() && anchor().resource == "EPUB/notes.xhtml");
+
+    open_contents(driver);
+    driver.tap(Control::TocBase); settle();
+    follow(0);
+    const auto before_cancel = anchor();
+    if (async) {
+        ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds(5000));
+        driver.tap(Control::LinkBase + next_note_link(0)); driver.present();
+        assert(app.view() == View::Loading && anchor() == before_cancel);
+        ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
+        driver.tap(Control::Dismiss); settle();
+        assert(has_return() && anchor() == before_cancel);
+    }
+    go_back();
+    assert(!has_return() && anchor() == chapter_start);
+    turn(false);
+    driver.tap(Control::LinkBase + 2); driver.present(); driver.complete_content();
+    assert(app.view() == View::Error && anchor() == contents_page);
+    driver.close(); settle();
+    assert(!has_return() && anchor() == contents_page);
+
+    follow(0);
+    driver.key(Input::K2); settle();
+    assert(!has_return() && anchor() == contents_page);
+    follow(0);
+    turn(true);
+    driver.key(Input::K2); driver.present(); driver.complete_content();
+    assert(app.view() == View::Library);
+}
+
 static void quick_jump_estimated_percent_test(const fs::path& root, const fs::path& fixtures) {
     const std::string book = "Books/parts.epub";
     fs::create_directories(root / "Books");
@@ -2372,6 +2510,11 @@ void run_app_navigation_suite(const Context& ctx, std::string_view filter) {
         quick_jump_localization_test(card / "QuickJumpLocalization", fixtures);
     }
     if (quick_jump_only) return;
+    const bool link_return_only = filter == "link-return";
+    if (filter.empty() || link_return_only)
+        for (bool async : {false, true})
+            link_return_test(card / (async ? "LinkReturnAsync" : "LinkReturnSync"), fixtures, async);
+    if (link_return_only) return;
     bool tested_origin = false;
     for (bool async : {false, true})
         for (const std::string scenario : {"first-frame", "management", "details", "settings", "invalid-settings", "screen", "reading",

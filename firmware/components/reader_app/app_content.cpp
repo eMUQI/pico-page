@@ -87,7 +87,7 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
             return;
         }
 #endif
-        next_spec = reading_layout(settings, link_return.has_value());
+        next_spec = reading_layout(settings, has_return_bar());
         auto planned = plan_page(chapter, start, next_spec, true, stop);
         if (planned.error == "Layout cancelled") return;
         const auto bytes = planned.glyphs.capacity() * sizeof(graphics::PositionedGlyph) +
@@ -312,7 +312,7 @@ bool ReaderApp::Impl::begin_image(std::size_t start, const graphics::Page& plann
     request.book_index = verified_reader_index();
     request.preview = preview;
     request.progressive = progressive;
-    request.layout = reading_layout(preview ? draft : settings, link_return.has_value());
+    request.layout = reading_layout(preview ? draft : settings, has_return_bar());
     request.page = planned;
     request.image_resource = planned.images.front().resource;
     if (!preview || !request.layout.original_epub)
@@ -369,7 +369,7 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
     request.chapter_session = chapter_session;
     request.root = root; request.path = root + "/" + book_path; request.identity = document.metadata();
     request.book_index = verified_reader_index();
-    request.font = body_font_path(); request.layout = reading_layout(settings, link_return.has_value());
+    request.font = body_font_path(); request.layout = reading_layout(settings, has_return_bar());
     request.chapter = index; request.part = part; request.offset = position;
     if (index < document.spine().size()) request.chapter_resource = document.spine()[index].resource;
     for (const auto& candidate : {std::make_pair(current_cache, current_write), std::make_pair(recent_cache, recent_write)})
@@ -383,7 +383,7 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
         recent_chapter_cache = std::move(recent_cache); recent_cache_write_needed = recent_write;
     }
     request.anchor = anchor; request.fragment = fragment; request.generation = foreground_generation;
-    if (target == ContentJob::Target::End && author_fonts_stable && !link_return &&
+    if (target == ContentJob::Target::End && author_fonts_stable && !has_return_bar() &&
         index < counted_live.size() && counted_live[index]) {
         const auto& parts = chapter_pages[index];
         const auto selected = part == kLastChapterPart && !parts.empty() ? parts.size() - 1 : part;
@@ -391,7 +391,7 @@ bool ReaderApp::Impl::begin_chapter(std::size_t index, std::uint32_t part, Conte
     }
     if (target == ContentJob::Target::End && author_fonts_stable) {
         for (auto i = page_history.rbegin(); i != page_history.rend(); ++i)
-            if (i->chapter == index && i->return_bar == link_return.has_value() && i->part_end &&
+            if (i->chapter == index && i->return_bar == has_return_bar() && i->part_end &&
                 (part == kLastChapterPart ? i->last_part : i->part == part)) {
                 request.part = i->part;
                 request.known_start = i->start; request.known_end = i->end;
@@ -417,7 +417,7 @@ void ReaderApp::Impl::complete_inline_image(const ContentJob& job) {
     if (view != View::Reading || image_viewing || request.generation != foreground_generation ||
         request.identity.book_id != document.metadata().book_id || request.chapter != chapter_index ||
         request.part != chapter.part || request.offset != page.start ||
-        !same_layout(request.layout, reading_layout(settings, link_return.has_value()))) return;
+        !same_layout(request.layout, reading_layout(settings, has_return_bar()))) return;
     body_images_pending = false;
     PP_DIAGNOSTIC(const auto patch = diagnostics::begin(diagnostics::Kind::ImagePatch,
         {request.diagnostic_session, request.diagnostic_layout, ui_sequence + 1,
@@ -732,6 +732,7 @@ void ReaderApp::Impl::finish_chapter(ContentJob& job, PageTurnOrigin origin) {
         offset = previous_page(chapter.text.size()).value_or(offset);
     for (const auto& span : job.result.history) record_boundary(computed_pages, span.first, span.second);
     if (job.request.target == ContentJob::Target::SourceByte) show_source_byte_jump(offset);
+    else if (job.request.target == ContentJob::Target::Fragment) show_fragment_jump(offset);
     else show_page(offset, job.request.target == ContentJob::Target::End || job.request.target == ContentJob::Target::Before, origin);
 }
 

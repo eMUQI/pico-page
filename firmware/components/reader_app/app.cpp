@@ -250,8 +250,11 @@ void ReaderApp::input(const AppInput &event) {
 #ifndef ESP_PLATFORM
 void ReaderApp::end_passcode_wait_for_test() { impl_->passcode_attempts.succeed(); }
 std::optional<RefreshRegion> ReaderApp::control_bounds_for_test(int id) const {
-    for (const auto& hit : impl_->hits)
-        if (hit.id == id) return RefreshRegion{hit.x, hit.y, hit.w, hit.h};
+    for (const auto* targets : {&impl_->hits, &impl_->links}) {
+        if (targets == &impl_->links && impl_->view != View::Reading) break;
+        for (const auto& hit : *targets)
+            if (hit.id == id) return RefreshRegion{hit.x, hit.y, hit.w, hit.h};
+    }
     return std::nullopt;
 }
 std::optional<RefreshRegion> ReaderApp::key_bounds_for_test(const std::string& label) const {
@@ -350,8 +353,7 @@ void ReaderApp::complete_frame(bool success, bool full_clean) {
     if (result && impl_->session.presented(*result)) {
         impl_->confirm_statistics_body(frame);
         if (frame.purpose == FramePurpose::Body) impl_->remember_page();
-        impl_->confirmed_link_return = impl_->link_return;
-        impl_->confirmed_sync_return = impl_->sync_return;
+        impl_->confirmed_return_points = impl_->return_points;
         impl_->save_failed = false;
         if (!impl_->async_content && impl_->recent_record_due()) {
             std::string error;
@@ -908,8 +910,7 @@ bool ReaderApp::prepare_sleep() {
         return false;
     }
     impl_->release_storage_readers();
-    impl_->link_return = impl_->confirmed_link_return;
-    impl_->sync_return = impl_->confirmed_sync_return;
+    impl_->return_points = impl_->confirmed_return_points;
     if (!impl_->persist()) {
         impl_->error(impl_->message);
         return false;
