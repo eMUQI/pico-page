@@ -28,6 +28,8 @@ public:
         return now_us - *low_since_us_ >= confirm_us;
     }
 
+    bool low() const { return low_since_us_.has_value(); }
+
 private:
     std::optional<std::int64_t> low_since_us_;
 };

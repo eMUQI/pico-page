@@ -12,6 +12,7 @@
 #include "panel_power.h"
 #include "touch_moves.h"
 #include "pico_page/battery_guard.h"
+#include "pico_page/battery_level.h"
 #include "pico_page/power_key.h"
 #include "pico_page/changed_pixels_waveform.h"
 #include "esp_attr.h"
@@ -87,6 +88,7 @@ cst836u_handle_t touch = nullptr;
 sc7a20h_handle_t accelerometer = nullptr;
 Battery battery_state{};
 BatteryGuard battery_guard;
+BatteryLevel battery_level;
 std::uint16_t pmu_shutdown_event = 0;
 QueueHandle_t touch_events = nullptr;
 TouchMoves touch_moves;
@@ -290,6 +292,10 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
         battery_state.charging = snapshot->charge_state == PMU_CHARGE_CHARGING;
         battery_state.depleted = battery_guard.update(battery_state, esp_timer_get_time()) ||
                                  snapshot->power_state == PMU_PWR_SHUTDOWN_PENDING;
+        const bool full = snapshot->charge_state == PMU_CHARGE_FULL_INFERRED;
+        if (!battery_state.valid || battery_state.charging || full) battery_level.reset();
+        else if (!battery_level.percent()) battery_level.add_sample(battery_state.millivolts);
+        if (battery_level.percent() && !battery_guard.low()) battery_state.percent = *battery_level.percent();
         if (!snapshot->pending_events) return true;
         if (!snapshot->event_ok || snapshot->event.event_id == 0) {
             // id and type read as zero when the count or the event register could not be
@@ -307,6 +313,8 @@ bool pmu_events(bool& short_press, bool& wake_press, std::string& error, bool* l
             return failure(error, "PMU event queue did not drain", ESP_ERR_TIMEOUT);
         }
         const auto type = snapshot->event.type;
+        if (type == PMU_EVT_BATTERY_SAMPLE_READY && battery_level.percent())
+            battery_level.add_sample(snapshot->battery_mv);
         if (type == PMU_EVT_SHUTDOWN_REQUESTED) pmu_shutdown_event = snapshot->event.event_id;
         const auto ack = read_pico_pmu_event_ack(snapshot->event.event_id);
         if (ack != ESP_OK) return failure(error, "PMU event acknowledgement", ack);
