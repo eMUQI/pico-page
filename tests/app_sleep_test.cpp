@@ -16,6 +16,15 @@ bool shows_library_illustration(const ReaderApp& app) {
     return app.canvas().pixel(276, 334) == 1 && app.canvas().pixel(260, 483) == 1 && app.canvas().pixel(300, 700) == 15;
 }
 
+void turn_until_loading(ReaderApp& app, Driver& driver) {
+    for (int turns = 0; turns < 20; ++turns) {
+        driver.key(Input::K3);
+        if (!app.pending_frame() && app.content_busy()) return;
+        driver.present(); driver.complete_content();
+    }
+    assert(!"no chapter load started");
+}
+
 void run_sleep_worker_checks(const Context& ctx) {
     const fs::path& card = ctx.card;
     const fs::path& fixtures = ctx.fixtures;
@@ -65,15 +74,7 @@ void run_sleep_worker_checks(const Context& ctx) {
         ReaderApp app(root.string(), "sleep-loading", true, true); Driver driver{app};
         assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
         driver.complete_content();
-        const auto turn_until_loading = [&] {
-            for (int turns = 0; turns < 20; ++turns) {
-                driver.key(Input::K3);
-                if (!app.pending_frame() && app.content_busy()) return;
-                driver.present(); driver.complete_content();
-            }
-            assert(!"no chapter load started");
-        };
-        turn_until_loading();
+        turn_until_loading(app, driver);
         auto shown = *app.saved_record();
         assert(app.begin_sleep());
         if (app.pending_frame()) app.complete_frame(true);
@@ -81,14 +82,17 @@ void run_sleep_worker_checks(const Context& ctx) {
         app.complete_frame(true);
         app.wake(); driver.present(); driver.complete_content();
         assert(app.view() == View::Reading && *app.saved_record() == shown);
-        turn_until_loading(); app.poll_background();
+        turn_until_loading(app, driver); app.poll_background();
         assert(app.begin_sleep());
         if (app.pending_frame()) app.complete_frame(true);
-        app.prepare_sleep(); app.cancel_sleep();
-        driver.present(); driver.complete_content();
-        assert(app.view() == View::Reading && app.saved_record()->anchor != shown.anchor);
-        driver.key(Input::K1); driver.present(); driver.complete_content();
-        turn_until_loading(); app.poll_background();
+        const bool prepared = app.prepare_sleep();
+        const bool load_kept = app.content_busy();
+        if (prepared) { app.complete_frame(true); app.wake(false); } else app.cancel_sleep();
+        if (app.pending_frame()) driver.present();
+        app.poll_background(); driver.complete_content();
+        assert(app.view() == View::Reading && (app.saved_record()->anchor != shown.anchor) == load_kept);
+        if (load_kept) { driver.key(Input::K1); driver.present(); driver.complete_content(); }
+        turn_until_loading(app, driver); app.poll_background();
         shown = *app.saved_record();
         assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
         shot(("sleep-loading-" + screen).c_str(), app);
@@ -98,6 +102,48 @@ void run_sleep_worker_checks(const Context& ctx) {
         assert(sleep_frame(app) && app.view() == View::Sleeping); driver.present();
         app.wake(); driver.present();
         assert(app.view() == View::Library);
+    }
+    {
+        const auto root = card / "CancelSleepWhileLoading";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-cancel-loading", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        const auto step = [&] {
+            assert(std::chrono::steady_clock::now() < deadline);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        };
+        const auto cancel_while_preparing_cover = [&] {
+            turn_until_loading(app, driver); app.poll_background();
+            assert(app.begin_sleep()); driver.present();
+            while (std::string(app.background_state()) != "sleep-cover") { assert(!app.prepare_sleep()); step(); }
+            app.cancel_sleep();
+        };
+        const auto finish_load = [&] {
+            if (app.pending_frame()) driver.present();
+            app.poll_background();
+            driver.complete_content();
+        };
+        const auto shown = *app.saved_record();
+        cancel_while_preparing_cover();
+        finish_load();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+
+        cancel_while_preparing_cover();
+        assert(app.show_power_menu());
+        while (app.view() != View::PowerMenu) {
+            if (app.pending_frame()) driver.present();
+            app.poll_background(); step();
+        }
+        driver.present(); driver.tap(Control::PowerCancel); driver.present();
+        finish_load();
+        assert(app.view() == View::Reading && *app.saved_record() == shown);
+
+        turn_until_loading(app, driver); driver.complete_content();
+        assert(app.view() == View::Reading && app.saved_record()->anchor != shown.anchor);
     }
     {
         const auto root = card / "SleepSaveFailure";
