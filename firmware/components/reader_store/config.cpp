@@ -40,6 +40,7 @@ constexpr std::size_t config_limit = 32768;
 constexpr char timezone_field[] = "system.timezone";
 constexpr char timezone_requirement[] = "expected a supported fixed UTC offset";
 constexpr char hide_book_field[] = "power.sleep_hide_book";
+constexpr char fine_text_edges_field[] = "display.fine_text_edges";
 constexpr std::initializer_list<const char*> key_names = {"k1", "k2", "k3", "k1_hold", "k3_hold"};
 constexpr std::pair<KeyAction, std::string_view> key_actions[] = {
     {KeyAction::Previous, "prev_page"}, {KeyAction::Next, "next_page"}, {KeyAction::Refresh, "refresh"},
@@ -113,7 +114,7 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
                : allowed_fields(table, {"schema_version", "reader", "display", "library", "power", "network", "dictionary", "onboarding", "system", "statistics", "keys"}, "", diagnostic)) ||
         !allowed_fields(toml_get(table, "keys"), key_names, "keys", diagnostic) ||
         !allowed_fields(toml_get(table, "reader"), {"font", "font_weight", "original_weight_adjustment", "font_size_px", "line_height", "margin_x_px", "paragraph_gap_lines", "indent_chars", "justify", "fullscreen_reading", "original_epub", "txt_reflow"}, "reader", diagnostic) ||
-        !allowed_fields(toml_get(table, "display"), {"refresh_preset", "balanced_full_refresh_pages", "fast_full_refresh_pages"}, "display", diagnostic) ||
+        !allowed_fields(toml_get(table, "display"), {"refresh_preset", "balanced_full_refresh_pages", "fast_full_refresh_pages", "fine_text_edges"}, "display", diagnostic) ||
         !allowed_fields(toml_get(table, "library"), {"roots", "view", "sort", "folders"}, "library", diagnostic) ||
         !allowed_fields(toml_get(table, "dictionary"), {"enabled"}, "dictionary", diagnostic) ||
         !allowed_fields(toml_get(table, "system"), {"language", "timezone"}, "system", diagnostic) ||
@@ -234,6 +235,13 @@ bool apply(toml_datum_t table, bool book, ReaderSettings& settings, ConfigDiagno
         }
         (std::strcmp(field, "display.fast_full_refresh_pages") == 0 ? settings.fast_full_refresh_pages
                                                                  : settings.balanced_full_refresh_pages) = static_cast<int>(value.u.int64);
+    }
+    value = toml_seek(table, fine_text_edges_field);
+    if (value.type != TOML_UNKNOWN) {
+        diagnostic.field = fine_text_edges_field;
+        diagnostic.detail = book ? "expected in global settings" : "expected a boolean";
+        if (book || value.type != TOML_BOOLEAN) return false;
+        settings.fine_text_edges = value.u.boolean;
     }
     value = toml_seek(table, "onboarding.in_progress");
     if (value.type != TOML_UNKNOWN) {
@@ -472,6 +480,7 @@ SettingValues setting_values(const ReaderSettings& values, bool global = false) 
         fields.emplace_back("power.sleep_image", quoted(values.sleep_image));
         fields.emplace_back("power.sleep_overlay", values.sleep_overlay ? "true" : "false");
         fields.emplace_back(hide_book_field, values.sleep_hide_book ? "true" : "false");
+        fields.emplace_back(fine_text_edges_field, values.fine_text_edges ? "true" : "false");
     }
     return fields;
 }
@@ -778,7 +787,8 @@ StoreStatus save_settings(const std::string& root, const SettingsSnapshot& snaps
         if (!reset && desired[index].second == previous[index].second) continue;
         const bool restores_default = !book_only &&
             ((desired[index].first == "power.sleep_screen" && values.sleep_screen == ReaderSettings{}.sleep_screen) ||
-             (desired[index].first == hide_book_field && !values.sleep_hide_book));
+             (desired[index].first == hide_book_field && !values.sleep_hide_book) ||
+             (desired[index].first == fine_text_edges_field && !values.fine_text_edges));
         const auto replacement = reset || restores_default || (book_only && desired[index].second == inherited[index].second)
             ? std::optional<std::string>{} : std::optional<std::string>{desired[index].second};
         if (!patch_value(source, desired[index].first, replacement)) {
