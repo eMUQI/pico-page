@@ -1054,7 +1054,8 @@ ProgressResult FileStore::save_progress(const std::string& book_path, const Read
     const bool main_valid = previous.status == StoreStatus::Ok;
     if (main_valid || previous.status == StoreStatus::Cleared) {
         const auto backup = read_progress(root_, path + ".bak", record.book_id, record.content_revision);
-        if (backup.status == StoreStatus::UnsupportedVersion || backup.status == StoreStatus::IdentityMismatch) return backup;
+        if (backup.status != StoreStatus::Ok && backup.status != StoreStatus::Missing && backup.status != StoreStatus::Invalid &&
+            backup.status != StoreStatus::Cleared) return backup;
         if (policy == ProgressSavePolicy::ReuseConfirmed && main_valid &&
             backup.status == StoreStatus::Ok && *previous.record == record &&
             sync_directory(root_ + "/" + directory)) return previous;
@@ -1139,32 +1140,30 @@ StoreStatus FileStore::save_bookmarks(const std::string& book_path, const std::s
     if (safe != StoreStatus::Ok) return safe;
     const auto directory = book_path + ".picopage";
     const auto path = directory + "/bookmarks.json";
-    const auto foreign = [&](const std::optional<std::string>& slot) {
-        return slot && decode_bookmarks(*slot, book_id, content_revision).status == StoreStatus::IdentityMismatch;
-    };
     std::optional<std::string> main;
-    bool archive_backup = false;
+    std::string foreign_backup_id;
     {
         std::optional<std::string> backup;
         auto status = read_slot(root_, path + ".bak", backup);
         if (status != StoreStatus::Ok) return status;
         if (digest(backup) != loaded.backup_source) return StoreStatus::ExternalChange;
-        archive_backup = loaded.status == StoreStatus::IdentityMismatch && foreign(backup);
+        if (backup) foreign_backup_id = decode_bookmarks(*backup, book_id, content_revision).foreign_book_id;
     }
     auto status = read_slot(root_, path, main);
     if (status != StoreStatus::Ok) return status;
     if (digest(main) != loaded.source) return StoreStatus::ExternalChange;
     auto expected = std::move(main);
     auto remaining_backup = loaded.backup_source;
-    if (loaded.status == StoreStatus::IdentityMismatch) {
-        const bool archive_main = foreign(expected);
-        const auto target = archive_target(root_, directory + "/bookmarks.", loaded.foreign_book_id);
+    const bool archive_main = loaded.status == StoreStatus::IdentityMismatch && expected &&
+        decode_bookmarks(*expected, book_id, content_revision).status == StoreStatus::IdentityMismatch;
+    if (archive_main || !foreign_backup_id.empty()) {
+        const auto target = archive_target(root_, directory + "/bookmarks.", archive_main ? loaded.foreign_book_id : foreign_backup_id);
         if (target.empty()) return StoreStatus::IoError;
         if (archive_main) {
             if (!rename_to_new(root_, path, target)) return StoreStatus::IoError;
             expected.reset();
         }
-        if (archive_backup) {
+        if (!foreign_backup_id.empty()) {
             if (!rename_to_new(root_, path + ".bak", archive_main ? target + ".bak" : target)) return StoreStatus::IoError;
             remaining_backup.reset();
         }

@@ -119,15 +119,15 @@ void discard_move_record(const std::string& root) {
     if (unlink((root + "/" + move_record_path).c_str()) == 0) store_internal::sync_directory(root + "/PicoPage/data");
 }
 
-std::optional<LibraryMove> read_move_record(const std::string& root) {
+StoreStatus read_move_record(const std::string& root, LibraryMove& move) {
     std::string bytes;
-    if (store_internal::read_file(root, move_record_path, move_record_limit, bytes) != StoreStatus::Ok) return std::nullopt;
+    const auto status = store_internal::read_file(root, move_record_path, move_record_limit, bytes);
+    if (status != StoreStatus::Ok) return status;
     const std::string_view header(move_record_header);
     const auto split = bytes.find('\n', header.size());
-    if (bytes.compare(0, header.size(), header) != 0 || split == std::string::npos || bytes.back() != '\n') return std::nullopt;
-    LibraryMove move{bytes.substr(header.size(), split - header.size()), bytes.substr(split + 1, bytes.size() - split - 2)};
-    if (!library_path(move.from) || !library_path(move.to)) return std::nullopt;
-    return move;
+    if (bytes.compare(0, header.size(), header) != 0 || split == std::string::npos || bytes.back() != '\n') return StoreStatus::Invalid;
+    move = {bytes.substr(header.size(), split - header.size()), bytes.substr(split + 1, bytes.size() - split - 2)};
+    return library_path(move.from) && library_path(move.to) ? StoreStatus::Ok : StoreStatus::Invalid;
 }
 }
 
@@ -147,7 +147,7 @@ bool valid_library_name(const std::string& name) {
 StoreStatus FileStore::move_library_item(const std::string& from, const std::string& to, i18n::Language language) const {
     if (!library_path(from) || !library_path(to) || (name_of(to) != name_of(from) && !valid_library_name(name_of(to)))) return StoreStatus::UnsafePath;
     finish_library_move();
-    if (present(root_, move_record_path)) return StoreStatus::IoError;
+    if (store_internal::safe_path(root_, move_record_path) != StoreStatus::Missing) return StoreStatus::IoError;
     auto status = store_internal::safe_path(root_, from);
     if (status != StoreStatus::Ok) return status;
     struct stat info{};
@@ -159,11 +159,15 @@ StoreStatus FileStore::move_library_item(const std::string& from, const std::str
 
     const bool same_name = strcasecmp(from.c_str(), to.c_str()) == 0;
     const auto companion = from + companion_suffix, target_companion = to + companion_suffix;
-    const bool move_companion = !directory && present(root_, companion);
+    const auto companion_status = directory ? StoreStatus::Missing : store_internal::safe_path(root_, companion);
+    const auto target_companion_status = directory ? StoreStatus::Missing : store_internal::safe_path(root_, target_companion);
+    for (const auto checked : {companion_status, target_companion_status})
+        if (checked != StoreStatus::Ok && checked != StoreStatus::Missing) return checked;
+    const bool move_companion = companion_status == StoreStatus::Ok;
     status = store_internal::safe_path(root_, to);
     if (!same_name && status == StoreStatus::Ok) return StoreStatus::NameInUse;
     if (status != StoreStatus::Ok && status != StoreStatus::Missing) return status;
-    if (!same_name && !directory && present(root_, target_companion)) return StoreStatus::NameInUse;
+    if (!same_name && target_companion_status == StoreStatus::Ok) return StoreStatus::NameInUse;
 
     std::vector<std::string> opened;
     if (directory) {
@@ -215,13 +219,22 @@ StoreStatus FileStore::rebind_moved_books(const std::string& located, const std:
 }
 
 void FileStore::finish_library_move() const {
-    if (!present(root_, move_record_path)) return;
-    const auto move = read_move_record(root_);
-    if (move && !present(root_, move->from) && present(root_, move->to)) {
-        const auto companion = move->from + companion_suffix, target = move->to + companion_suffix;
-        if (present(root_, companion) && !present(root_, target) && !rename_item(root_, companion, target)) return;
-        rename_opened_paths(move->from, move->to);
-        if (is_private_library_path(move->from) && !is_private_library_path(move->to)) rebind_moved_books(move->to, move->to);
+    LibraryMove move;
+    const auto recorded = read_move_record(root_, move);
+    if (recorded != StoreStatus::Ok && recorded != StoreStatus::Invalid) return;
+    if (recorded == StoreStatus::Ok) {
+        const auto companion = move.from + companion_suffix, target = move.to + companion_suffix;
+        const auto source_status = store_internal::safe_path(root_, move.from), target_status = store_internal::safe_path(root_, move.to);
+        const auto companion_status = store_internal::safe_path(root_, companion);
+        const auto target_companion_status = store_internal::safe_path(root_, target);
+        for (const auto checked : {source_status, target_status, companion_status, target_companion_status})
+            if (checked == StoreStatus::IoError) return;
+        if (source_status != StoreStatus::Ok && target_status == StoreStatus::Ok) {
+            if (companion_status == StoreStatus::Ok && target_companion_status != StoreStatus::Ok &&
+                !rename_item(root_, companion, target)) return;
+            rename_opened_paths(move.from, move.to);
+            if (is_private_library_path(move.from) && !is_private_library_path(move.to)) rebind_moved_books(move.to, move.to);
+        }
     }
     discard_move_record(root_);
 }
