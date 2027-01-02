@@ -3287,7 +3287,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         const bool confirming = needs_confirmation(sync_config);
         if (detail.empty()) {
             remote_anchor = candidate;
-            if (session.saved_record() && session.saved_record()->anchor == candidate) {
+            if (session.saved_record() && !session.needs_save() && session.saved_record()->anchor == candidate) {
                 network::release(sync_hold);
                 remote_anchor.reset(); sync_state = SyncState::Same;
                 if (confirming && unconfirmed_upload->record == *session.saved_record()) {

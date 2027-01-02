@@ -56,6 +56,7 @@ bool wifi_initialized = false;
 bool wifi_started = false;
 bool access_point = false;
 bool connected = false;
+bool clock_wait_spent = false;
 bool sntp_initialized = false;
 std::uint16_t disconnect_reason = 0;
 
@@ -171,6 +172,7 @@ void stop_clock() {
 
 constexpr const char* clock_servers[] = {"pool.ntp.org", "1.pool.ntp.org", "2.pool.ntp.org"};
 constexpr std::int64_t clock_reply_wait_us = 3'000'000;
+constexpr std::int64_t clock_wait_budget_us = 10'000'000;
 
 void start_clock(bool defer_update = false, const char* server = clock_servers[0]) {
     if (sntp_initialized) return;
@@ -405,6 +407,7 @@ bool connect_network(const std::string& ssid, const std::string& password, std::
     }
     outcome.stage = ConnectFailure::Stage::None;
     connected = true;
+    clock_wait_spent = false;
     if (clock == StationClock::Automatic) start_clock();
     return true;
 }
@@ -423,9 +426,10 @@ bool synchronize_clock(std::string& error, ConnectFailure* failure, const std::a
     if (cancelled && cancelled->load()) { error = "操作已取消。"; return false; }
     if (fresh) stop_clock();
     start_clock(fresh);
+    const bool skips_wait = !fresh && clock_wait_spent && clock_time::valid(std::time(nullptr));
     const auto started_us = esp_timer_get_time();
     std::size_t server = 0;
-    while (sntp_initialized && !rtc_clock::has_sample() && esp_timer_get_time() - started_us < 10'000'000 &&
+    while (!skips_wait && sntp_initialized && !rtc_clock::has_sample() && esp_timer_get_time() - started_us < clock_wait_budget_us &&
            (!cancelled || !cancelled->load()) && station_connected()) {
         // lwIP repeats an unanswered request only after 15 s, to the same cached address.
         if (server + 1 < std::size(clock_servers) &&
@@ -440,6 +444,7 @@ bool synchronize_clock(std::string& error, ConnectFailure* failure, const std::a
         error = "操作已取消。";
         return false;
     }
+    clock_wait_spent = true;
     if (fresh && (!rtc_clock::has_sample() || !station_connected() || !rtc_clock::apply_sample())) {
         stop_clock();
         error = "时间未校准，请检查互联网连接后重试。";
