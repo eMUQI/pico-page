@@ -87,7 +87,7 @@ void ReaderApp::Impl::prepare_next(const std::function<bool()>& stop) {
             return;
         }
 #endif
-        next_spec = reading_layout(settings, has_return_bar());
+        next_spec = reading_layout(settings, has_return_bar() && !return_points.back().expires_on_page_turn);
         auto planned = plan_page(chapter, start, next_spec, true, stop);
         if (planned.error == "Layout cancelled") return;
         const auto bytes = planned.glyphs.capacity() * sizeof(graphics::PositionedGlyph) +
