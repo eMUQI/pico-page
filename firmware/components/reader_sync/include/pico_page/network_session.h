@@ -24,7 +24,7 @@ private:
 };
 
 /** Worker-owned holds. The UI only releases their atomic cancellation flags.
- * A sync decision keeps STA for at most two minutes after a completed request;
+ * A sync decision keeps STA for at most two minutes after a completed request or join;
  * a manual hold has no idle deadline, but must be released before sleep.
  */
 class Holds {
@@ -37,6 +37,8 @@ public:
         sync = std::move(hold);
         deadline_us_ = now_us + decision_us;
     }
+    /** Stops keeping STA for hold without cancelling its operation. */
+    void forget_decision(const Hold& hold) { if (sync == hold) sync.reset(); }
     void expire(std::int64_t now_us) {
         if (live(sync) && now_us >= deadline_us_) release(sync);
     }

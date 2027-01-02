@@ -584,7 +584,6 @@ void ReaderApp::complete_wifi(std::uint64_t id, const std::vector<provision::Nea
         break;
     case WifiOperation::Kind::Join:
         impl_->join_complete(error.empty() && !network::live(impl_->wifi_hold) ? impl_->tr("操作已取消。") : std::string(impl_->tr(error.c_str())), failure);
-        network::release(impl_->wifi_hold);
         break;
     case WifiOperation::Kind::Connect:
         impl_->wifi_notice = impl_->tr(error.c_str());
@@ -593,11 +592,15 @@ void ReaderApp::complete_wifi(std::uint64_t id, const std::vector<provision::Nea
     case WifiOperation::Kind::Clock: {
         const bool cancelled = !clock_calibrated && !network::live(impl_->wifi_hold);
         const bool completed = !cancelled && (clock_calibrated || error.empty());
+        const bool shown_in_joined_row = !impl_->clock_from_sync && impl_->wifi_page == Impl::WifiPage::Joined;
+        const auto feedback = cancelled ? Impl::ClockFeedback::Cancelled
+            : completed ? Impl::ClockFeedback::Success : Impl::ClockFeedback::Failed;
+        if (shown_in_joined_row) impl_->join_clock = feedback;
         impl_->wifi_notice = cancelled ? impl_->tr("校准已取消。")
+            : shown_in_joined_row ? std::string()
             : completed ? impl_->tr("时间已校准。") : impl_->tr(error.c_str());
         if (impl_->clock_from_sync) {
-            impl_->clock_feedback = cancelled ? Impl::ClockFeedback::Cancelled
-                : completed ? Impl::ClockFeedback::Success : Impl::ClockFeedback::Failed;
+            impl_->clock_feedback = feedback;
             impl_->clock_notice = cancelled ? impl_->tr("校准已取消，原时间保持不变。") : impl_->wifi_notice;
         }
         network::release(impl_->wifi_hold);

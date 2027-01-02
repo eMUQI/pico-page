@@ -169,9 +169,12 @@ void stop_clock() {
     sntp_initialized = false;
 }
 
-void start_clock(bool defer_update = false) {
+constexpr const char* clock_servers[] = {"pool.ntp.org", "1.pool.ntp.org", "2.pool.ntp.org"};
+constexpr std::int64_t clock_reply_wait_us = 3'000'000;
+
+void start_clock(bool defer_update = false, const char* server = clock_servers[0]) {
     if (sntp_initialized) return;
-    esp_sntp_config_t configuration = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    esp_sntp_config_t configuration = ESP_NETIF_SNTP_DEFAULT_CONFIG(server);
     configuration.wait_for_sync = false;
     rtc_clock::begin_sntp(defer_update);
     sntp_initialized = esp_netif_sntp_init(&configuration) == ESP_OK;
@@ -420,9 +423,16 @@ bool synchronize_clock(std::string& error, ConnectFailure* failure, const std::a
     if (cancelled && cancelled->load()) { error = "操作已取消。"; return false; }
     if (fresh) stop_clock();
     start_clock(fresh);
-    const auto deadline_us = esp_timer_get_time() + 10'000'000;
-    while (sntp_initialized && !rtc_clock::has_sample() && esp_timer_get_time() < deadline_us &&
+    const auto started_us = esp_timer_get_time();
+    std::size_t server = 0;
+    while (sntp_initialized && !rtc_clock::has_sample() && esp_timer_get_time() - started_us < 10'000'000 &&
            (!cancelled || !cancelled->load()) && station_connected()) {
+        // lwIP repeats an unanswered request only after 15 s, to the same cached address.
+        if (server + 1 < std::size(clock_servers) &&
+            esp_timer_get_time() - started_us >= static_cast<std::int64_t>(server + 1) * clock_reply_wait_us) {
+            stop_clock();
+            start_clock(fresh, clock_servers[++server]);
+        }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (cancelled && cancelled->load()) {

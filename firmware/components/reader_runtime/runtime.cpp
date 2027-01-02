@@ -463,7 +463,9 @@ void network_worker(void *) {
                         if (!ensure_station(operation.targets, *operation.cancelled, job->error, job->failure, job->language))
                             pico_page::network::release(holds.manual);
                     } else if (operation.kind == pico_page::WifiOperation::Kind::Join) {
-                        ensure_station(operation.targets, *operation.cancelled, job->error, job->failure, job->language, true);
+                        if (ensure_station(operation.targets, *operation.cancelled, job->error, job->failure, job->language,
+                                           true, platform::StationClock::Deferred))
+                            holds.await_decision(operation.cancelled, esp_timer_get_time());
                     } else if (operation.kind == pico_page::WifiOperation::Kind::Clock) {
                         if (ensure_station(operation.targets, *operation.cancelled, job->error, job->failure, job->language,
                                            false, platform::StationClock::Deferred)) {
@@ -471,6 +473,7 @@ void network_worker(void *) {
                             job->clock_calibrated = platform::synchronize_clock(
                                 job->error, nullptr, operation.cancelled.get(), true);
                         }
+                        holds.forget_decision(operation.cancelled);
                     } else {
                         radio_active.store(true);
                         std::vector<platform::NearbyNetwork> scanned;

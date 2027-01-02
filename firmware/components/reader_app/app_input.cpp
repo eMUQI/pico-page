@@ -291,7 +291,7 @@ void ReaderApp::Impl::wifi_control(int id) {
     case WifiJoinRetry: join_wifi(); return;
     case WifiJoinEdit: open_entry(TextEntry::Field::WifiPassword, join_draft.password); return;
     case WifiJoinList: leave_join(join_origin == WifiPage::Detail ? WifiPage::Saved : WifiPage::Add); break;
-    case WifiJoinDone: leave_join(WifiPage::Home); break;
+    case WifiJoinDone: leave_join(WifiPage::Home); wifi_notice.clear(); break;
     case SyncEnable:
     case SyncClockEnable: {
         if (view != View::Sync || active_network || wifi_worker || network_worker_id || content_loading ||

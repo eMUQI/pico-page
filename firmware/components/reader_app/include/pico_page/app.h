@@ -110,7 +110,8 @@ struct WifiTargets {
     bool automatic = false;
 };
 struct WifiOperation {
-    /** Connect keeps the link; Join verifies credentials; Clock borrows a link for fresh network time. */
+    /** Connect keeps the link; Join verifies credentials; Clock borrows a link for fresh network time.
+     * A Clock that carries a successful Join's cancelled flag continues on that link. */
     enum class Kind { Connect, Scan, Join, Clock };
     Kind kind = Kind::Connect;
     std::uint64_t id = 0;

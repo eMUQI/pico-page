@@ -428,6 +428,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     provision::WifiCredentials join_draft;
     bool join_manual = false, join_open = false, join_secured = false;
     bool join_link = false;
+    ClockFeedback join_clock = ClockFeedback::Idle;
     WifiPage join_origin = WifiPage::Add;
     LinkFailure join_failure = LinkFailure::None;
     std::string join_error;
@@ -2585,6 +2586,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return targets;
     }
     void draw_wifi();
+    Row wifi_clock_row() const;
     bool clock_running() const { return wifi_worker && wifi_kind == WifiOperation::Kind::Clock; }
     void start_clock_sync();
     bool wifi_free(bool allow_link = false) {
@@ -2594,15 +2596,18 @@ struct ReaderApp::Impl final : DisplayBackend {
         else return true;
         return false;
     }
-    void start_wifi(WifiOperation::Kind kind, WifiTargets targets, network::Hold& hold) {
-        network::release(hold);
-        hold = std::make_shared<std::atomic_bool>(false);
+    void start_wifi(WifiOperation::Kind kind, WifiTargets targets, network::Hold& hold, bool continue_link = false) {
+        if (!continue_link) {
+            network::release(hold);
+            hold = std::make_shared<std::atomic_bool>(false);
+        }
         wifi_worker = ++wifi_sequence;
         if (&hold == &manual_hold) manual_target = targets;
         wifi_kind = kind;
         if (kind == WifiOperation::Kind::Clock) clock_from_sync = view == View::Sync;
         wifi_request = WifiOperation{kind, wifi_worker, std::move(targets), hold};
         wifi_notice.clear();
+        join_clock = ClockFeedback::Idle;
     }
     void connect_wifi() {
         std::string problem;
@@ -2648,17 +2653,20 @@ struct ReaderApp::Impl final : DisplayBackend {
     void join_complete(const std::string& error, LinkFailure failure) {
         join_unsaved = false;
         if (!error.empty()) {
+            network::release(wifi_hold);
             join_error = error; join_failure = failure == LinkFailure::None ? LinkFailure::Other : failure;
             wifi_page = WifiPage::JoinFailed;
             return;
         }
         std::string detail;
         if (!provision::save_network_edit(root, join_draft, false, std::time(nullptr), detail)) {
+            network::release(wifi_hold);
             join_error.clear(); join_failure = LinkFailure::Other; join_unsaved = true;
             wifi_page = WifiPage::JoinFailed;
             return;
         }
         refresh_badge_config();
+        start_wifi(WifiOperation::Kind::Clock, {{join_draft}, false}, wifi_hold, true);
         std::fill(join_draft.password.begin(), join_draft.password.end(), '\0');
         join_draft.password.clear();
         wifi_page = WifiPage::Joined;

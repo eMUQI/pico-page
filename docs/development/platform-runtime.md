@@ -41,7 +41,7 @@
 
 沿用锁定 BSP 的 CW32 PMU 协议：`TIME_GET` 返回 UTC Unix 秒及 `time_synced`，`TIME_SYNC` 接收 4 字节小端 UTC 秒。启动时只有系统时间早于 2024-01-01 才读取 RTC；命令成功、`time_ok` 为真、`time_synced` 为 1 且时间在 2024–2099 年范围内才调用 `settimeofday()`，不以较旧的 PMU 值覆盖已有有效时间。响应长度校验以补丁形式应用于构建副本，见 [BSP 审查](bsp-review.md#构建补丁)。
 
-STA 取得 IP 后由网络 worker 初始化 SNTP，连接和传书不等待校时。主动校准复用或按配置建立 STA，启动一次新的 SNTP 并在等待预算内接收新样本；worker 检查取消后才应用样本，临时连接结束后释放。
+STA 取得 IP 后由网络 worker 初始化 SNTP，连接和传书不等待校时。联网均由用户操作触发，因此关闭 lwIP 首次请求前的随机等待（`CONFIG_LWIP_SNTP_STARTUP_DELAY=n`，默认最长 5 秒）。lwIP 收不到回包时 15 秒后才向同一地址重发，超出 10 秒等待预算，因此等待时每 3 秒没有回包就改问 NTP 池的另一个域名，共三个。主动校准复用或按配置建立 STA，启动一次新的 SNTP 并在等待预算内接收新样本；worker 检查取消后才应用样本，临时连接结束后释放。
 
 每次成功应用 SNTP 样本后以原子变量通知应用任务。应用主循环在网络工作结束、无待处理输入或显示、无内容或保存任务、必要进度已保存并空闲一段时间后，才写入 RTC 和 TF 卡。RTC 写入后读回确认；TF 卡记录通过 store 提交，休眠、关机或移交 USB 前在必要保存后也会尝试提交。SNTP 回调不访问 PMU 或 TF 卡；写入失败只记录日志，下次有效回包后再写。
 
@@ -162,7 +162,7 @@ HTTP 只接受 HTTPS GET／PUT／POST，使用 ESP-IDF 系统证书包和主机�
 流程和界面见 [Wi-Fi、键盘与同步](ui-implementation.md#wi-fi键盘与同步)。
 
 - 扫描：`WifiOperation::Kind::Scan`，扫描一次后释放无线。
-- 添加或更新密码：`WifiOperation::Kind::Join`，用键盘输入的凭据建立独立连接，结束后释放无线。应用只在连接成功且用户未取消时用 `save_network_edit()` 写入 `network.toml`；取消后迟到的成功结果按请求编号丢弃。
+- 添加或更新密码：`WifiOperation::Kind::Join`，用键盘输入的凭据建立独立连接。应用只在连接成功且用户未取消时用 `save_network_edit()` 写入 `network.toml`，随后以同一取消标记发起 `WifiOperation::Kind::Clock`；worker 在两步之间保留连接，校时结束后释放无线。连接失败、取消或写卡失败时不校时，直接释放；取消后迟到的成功结果按请求编号丢弃。
 - 立即连接：`WifiOperation::Kind::Connect`，按连接方式选网，由手动保持标记维持到断开或休眠。
 - 验证同步账户：与同步请求同一路径（联网、校时、`GET /users/auth`），只有返回 200 才写 `sync.toml`，写入密码的 MD5。
 - 移除同步账户：删除 `PicoPage/sync.toml`（`FileStore::remove_private()`），不联网。
