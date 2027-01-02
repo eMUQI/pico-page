@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <cstdio>
@@ -231,6 +232,29 @@ void Canvas::pixel(int x, int y, std::uint8_t gray) {
     byte = static_cast<std::uint8_t>((byte & ~(15 << shift)) | ((gray & 15) << shift));
 }
 
+namespace {
+constexpr unsigned lightest_reduced_edge = 9;
+std::atomic<TextEdges> text_edges{TextEdges::Reduced};
+
+constexpr std::uint8_t reduced_edge(unsigned gray) {
+    if (gray <= lightest_reduced_edge) return static_cast<std::uint8_t>(gray);
+    return gray - lightest_reduced_edge <= 15U - gray ? lightest_reduced_edge : 15U;
+}
+
+constexpr std::array<std::uint8_t, 256> white_to_ink1(bool reduced) {
+    std::array<std::uint8_t, 256> lut{};
+    for (unsigned c = 0; c < 256; ++c) {
+        const unsigned gray = (15U * (255U - c) + c + 127U) / 255U;
+        lut[c] = reduced ? reduced_edge(gray) : static_cast<std::uint8_t>(gray);
+    }
+    return lut;
+}
+constexpr auto kFineWhiteToInk1 = white_to_ink1(false);
+constexpr auto kReducedWhiteToInk1 = white_to_ink1(true);
+}
+
+void set_text_edges(TextEdges edges) { text_edges.store(edges, std::memory_order_relaxed); }
+
 void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, unsigned glyph_height,
                          const std::vector<std::uint8_t>& mask, std::uint8_t gray, bool sparse) {
     const auto left = std::max<std::int64_t>(0, x);
@@ -246,16 +270,14 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
     const auto first_byte = static_cast<std::size_t>(top) * row_stride + static_cast<std::size_t>(left) / 2;
     const auto mask_offset = static_cast<std::size_t>(top - y) * glyph_width + static_cast<std::size_t>(left - x);
     const auto ink = static_cast<unsigned>(gray & 15);
-    static constexpr auto kWhiteToInk1 = [] {
-        std::array<std::uint8_t, 256> lut{};
-        for (unsigned c = 0; c < 256; ++c)
-            lut[c] = static_cast<std::uint8_t>((15U * (255U - c) + c + 127U) / 255U);
-        return lut;
-    }();
-    const auto blend = [ink](unsigned old, unsigned coverage) -> unsigned {
+    const bool reduced = ink < lightest_reduced_edge &&
+        text_edges.load(std::memory_order_relaxed) == TextEdges::Reduced;
+    const auto& white_to_ink = reduced ? kReducedWhiteToInk1 : kFineWhiteToInk1;
+    const auto blend = [ink, reduced](unsigned old, unsigned coverage) -> unsigned {
         if (coverage == 255U) return ink;
         const unsigned v = old * (255U - coverage) + ink * coverage + 128U;
-        return (v + (v >> 8)) >> 8;
+        const unsigned out = (v + (v >> 8)) >> 8;
+        return reduced && coverage ? reduced_edge(out) : out;
     };
 
     if (sparse) {
@@ -273,7 +295,7 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
                     auto& pixel = pixels[at / 2];
                     const auto shift = (at & 1) * 4;
                     const unsigned old = (pixel >> shift) & 15U;
-                    const unsigned out = old == 15U && ink == 1U ? kWhiteToInk1[alpha] : blend(old, alpha);
+                    const unsigned out = old == 15U && ink == 1U ? white_to_ink[alpha] : blend(old, alpha);
                     pixel = static_cast<std::uint8_t>((pixel & ~(15U << shift)) | (out << shift));
                 }
             }
@@ -289,7 +311,7 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
                 if (*coverage) {
                     const unsigned old = *pixels;
                     const unsigned hi = old >> 4;
-                    const unsigned out_hi = hi == 15U ? kWhiteToInk1[*coverage] : blend(hi, *coverage);
+                    const unsigned out_hi = hi == 15U ? white_to_ink[*coverage] : blend(hi, *coverage);
                     *pixels = static_cast<std::uint8_t>((old & 15U) | (out_hi << 4));
                 }
                 ++pixels;
@@ -301,7 +323,7 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
                 if (!(low | high)) continue;
                 const unsigned old = *pixels;
                 if (old == 0xffU) {
-                    *pixels = static_cast<std::uint8_t>(kWhiteToInk1[low] | (kWhiteToInk1[high] << 4));
+                    *pixels = static_cast<std::uint8_t>(white_to_ink[low] | (white_to_ink[high] << 4));
                 } else {
                     *pixels = static_cast<std::uint8_t>(blend(old & 15U, low) | (blend(old >> 4, high) << 4));
                 }
@@ -309,7 +331,7 @@ void Canvas::blend_glyph(std::int64_t x, std::int64_t y, unsigned glyph_width, u
             if (remaining && *coverage) {
                 const unsigned old = *pixels;
                 const unsigned lo = old & 15U;
-                const unsigned out_lo = lo == 15U ? kWhiteToInk1[*coverage] : blend(lo, *coverage);
+                const unsigned out_lo = lo == 15U ? white_to_ink[*coverage] : blend(lo, *coverage);
                 *pixels = static_cast<std::uint8_t>((old & 0xf0U) | out_lo);
             }
         }

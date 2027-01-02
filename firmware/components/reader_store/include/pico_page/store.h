@@ -135,6 +135,7 @@ struct ReaderSettings {
     static constexpr int max_full_refresh_pages = 100;
     int balanced_full_refresh_pages = 55;
     int fast_full_refresh_pages = 70;
+    bool fine_text_edges = false;  // Global only; keeps the lightest anti-aliasing grays, which lengthen page turns.
     static constexpr const char* default_library_root = "Books";
     std::vector<std::string> library_roots = {default_library_root};
     std::string library_view = "list";

@@ -40,6 +40,14 @@ private:
     std::vector<std::uint8_t> pixels_;
 };
 
+/**
+ * Process-wide choice for dark text drawn afterwards; existing canvases are unchanged. Reduced, the
+ * default, snaps edge pixels lighter than gray 9 to gray 9 or white, so gray updates can skip the
+ * phases that only those levels need.
+ */
+enum class TextEdges : std::uint8_t { Reduced, Fine };
+void set_text_edges(TextEdges edges);
+
 struct FontMetrics {
     int ascender = 0;
     int descender = 0;  // Positive distance below the baseline.

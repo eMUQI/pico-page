@@ -93,7 +93,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 固件默认 → 全局 PicoPage/settings.toml → 本书 settings.toml → 本次面板尚未保存的预览
 ```
 
-最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。单书文件只接受 `schema_version`、`[reader]` 和 `[display]`，出现 `[keys]` 等全局表时整层无效。全局文件上限 32 KiB，`/Books` 表示卡根相对路径 `Books`。
+最后一层不持久化。本书文件只写与全局不同的覆盖项，只叠加出现的字段。可用字段、取值范围和默认值以 `config.cpp` 的校验为准（如 `allowed_fields`），用户参考[全局设置示例](../examples/global-settings.toml)和[单书设置示例](../examples/book-settings.toml)。单书文件只接受 `schema_version`、`[reader]` 和 `[display]`，出现 `[keys]` 等全局表或只在全局有效的 `display.fine_text_edges` 时整层无效。全局文件上限 32 KiB，`/Books` 表示卡根相对路径 `Books`。
 
 `[system].language` 的取值为 `zh-Hans`、`zh-Hant`、`en`、`vi`。`[system].timezone` 接受时区选择页列出的 38 个固定偏移字符串，缺省为 `UTC+8`。整数小时写作 `UTC+8` 或 `UTC-12`，半点和 45 分分别写作 `UTC-9:30`、`UTC+5:45` 等，零偏移写作 `UTC+0`。非法值按 `system.timezone` 报告配置错误，保留原文件。
 
@@ -103,7 +103,7 @@ ESP-IDF FatFs 的 `rename` 不覆盖已有目标，因此只能「保留另一�
 
 写回：`settings_snapshot()` 捕获两层原始字节与有效值，`apply_settings()` 写入前比较原文，外部修改、创建或删除返回 `ExternalChange`。写回按解析器的源行列定位，保留未修改字段和注释。首次保存全局设置时加入缺失的 `system.timezone`，现有行内 `system` 表也在原位增补或改写该字段。其他无法确认范围的写法返回失败。变更后的全文再次校验，然后按第 3 节协议提交。普通读取不自动恢复设置备份，避免有意删除的覆盖项被旧备份重新启用。本书新值等于全局值时删除覆盖；保存全局配置不改写其他书的显式覆盖。不支持电脑与固件同时挂载写入。
 
-新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。`power.sleep_screen` 的 `framed_cover` 也是旧固件不认识的值；它是默认值，在设备上选中时删除该字段而不写入，手工写入的须在降级前移除。`power.sleep_hide_book` 只在开启时写入，关闭时删除；降级前须先关闭。
+新增字段会被旧固件判为未知并整层拒绝。降级前须手动移除目标版本不支持的字段，例如 `reader.fullscreen_reading`、`reader.original_epub`、`system.language`、`system.timezone`、`[dictionary]`。`power.sleep_screen` 的 `framed_cover` 也是旧固件不认识的值；它是默认值，在设备上选中时删除该字段而不写入，手工写入的须在降级前移除。`power.sleep_hide_book` 和 `display.fine_text_edges` 只在开启时写入，关闭时删除；降级前须先关闭。
 
 `[onboarding]` 的 `done`、`in_progress` 由引导流程按上述协议写入，提交失败不在内存中宣称完成；判定规则见[首次开机引导](ui-implementation.md#首次开机引导)。
 
