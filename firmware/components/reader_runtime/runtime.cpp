@@ -764,12 +764,12 @@ void pico_page::runtime::run() {
             if (!polled) ESP_LOGW(tag, "Sleep input check failed: %s", error.c_str());
             if (pico_page::input::SleepInput::ignores(sleep_input.kind)) sleep_input = {};
             bool slept = false;
-            if (polled && sleep_input.kind == pico_page::platform::EventKind::None) {
+            if (polled && sleep_input.kind == pico_page::platform::EventKind::None && !pico_page::platform::battery().depleted) {
                 if (!pico_page::platform::sleep(error, slept))
                     ESP_LOGW(tag, "Sleep failed: %s", error.c_str());
             }
             if (sleep_input.kind == pico_page::platform::EventKind::Power) sleep_input = {};
-            if (slept && pico_page::platform::battery().depleted) {
+            if (pico_page::platform::battery().depleted) {
                 battery_shutdown_started = true;
                 return true;
             }
@@ -833,7 +833,7 @@ void pico_page::runtime::run() {
         }
         const auto power_request = pending_power;
         if (power_request.action != pico_page::PowerAction::None && !usb_mode && !network_busy &&
-            !physical_source && !pico_page::console::transfer_active()) {
+            (!physical_source || power_request.battery_depleted) && !pico_page::console::transfer_active()) {
             sleep_requested = false;
             battery_shutdown_started |= power_request.battery_depleted;
             if (power_prepared || app->prepare_power(power_request)) {

@@ -838,6 +838,7 @@ bool ReaderApp::begin_sleep() {
     impl_->pause_statistics();
     impl_->statistics_sleep_flushed = false;
     impl_->sleep_waiting_for_worker = false;
+    impl_->view_lost_to_sleep.reset();
     impl_->capture_sleep_destination();
     impl_->show_wait_notice(impl_->tr("正在准备休眠，按电源键取消"));
     return true;
@@ -909,6 +910,7 @@ bool ReaderApp::prepare_sleep() {
         } else impl_->sleep_cover_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         return false;
     }
+    if (impl_->view == View::Loading || impl_->image_viewing) impl_->view_lost_to_sleep = impl_->view;
     impl_->release_storage_readers();
     impl_->return_points = impl_->confirmed_return_points;
     if (!impl_->persist()) {
@@ -974,6 +976,7 @@ void ReaderApp::wake(bool slept) {
     impl_->custom_notice_pending = slept && impl_->settings.sleep_screen == "custom" && !impl_->custom_notice.empty();
     if (slept) impl_->sleep_wifi_target.reset();
     else cancel_sleep();
+    impl_->view_lost_to_sleep.reset();
     if (impl_->lock_required()) {
         impl_->ask_passcode(Impl::PasscodeStep::Unlock); impl_->overlay(true);
         return;
@@ -1132,9 +1135,11 @@ void ReaderApp::poll_background(bool cancel) {
     impl_->poll_counting_job();
     if (impl_->sleep_wait_restore_pending) impl_->restore_sleep_wait();
     if (impl_->sleep_wait_footer && !impl_->sleep_wait_restore_pending && impl_->view == impl_->sleep_wait_view) return;
-    const bool load_abandoned_for_sleep = impl_->view == View::Loading && !impl_->content_loading &&
-        !impl_->sleep_destination_captured && !impl_->power_menu_wait;
-    if (!cancel && load_abandoned_for_sleep && !impl_->display.busy()) impl_->resume_after_sleep();
+    if (!cancel && impl_->view_lost_to_sleep && !impl_->sleep_destination_captured && !impl_->power_menu_wait &&
+        impl_->view != View::PowerMenu && !impl_->display.busy()) {
+        const auto lost = std::exchange(impl_->view_lost_to_sleep, std::nullopt);
+        if (impl_->view == lost) impl_->resume_after_sleep();
+    }
     if (!cancel || !impl_->dictionary_contact) impl_->flush_dictionary_selection();
     if (impl_->view != View::Reading && !impl_->counting_job) impl_->counting_session.reset();
     impl_->poll_covers(cancel);

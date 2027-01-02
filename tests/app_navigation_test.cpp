@@ -2015,6 +2015,13 @@ static void link_return_test(const fs::path& root, const fs::path& fixtures, boo
     const auto follow = [&](int link) { driver.tap(Control::LinkBase + link); settle(); };
     const auto go_back = [&] { driver.tap(Control::LinkReturn); settle(); };
     const auto turn = [&](bool forward) { driver.key(forward ? Input::K3 : Input::K1); settle(); };
+    const auto prepare_next_page = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!app.cache_usage().next_bitmap) {
+            assert(std::chrono::steady_clock::now() < deadline);
+            app.poll_background(); app.reading_prefetch_step({}, false);
+        }
+    };
     const auto last_visible_link = [&] {
         int last = -1;
         for (int link = 0; link < 30; ++link)
@@ -2044,7 +2051,10 @@ static void link_return_test(const fs::path& root, const fs::path& fixtures, boo
     assert(!has_return() && anchor() == contents_page);
 
     follow(0);
+    prepare_next_page();
+    const auto prepared_turns = app.cache_usage().bitmap_hits;
     turn(true);
+    assert(app.cache_usage().bitmap_hits == prepared_turns + 1);
     const auto reading_page = anchor();
     assert(!has_return() && reading_page != chapter_start);
     const int note = last_visible_link();

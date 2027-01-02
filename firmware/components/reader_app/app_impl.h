@@ -401,6 +401,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void finish_unlock();
     void resume_after_sleep();
     bool sleep_waiting_for_worker = false;
+    std::optional<View> view_lost_to_sleep;
     bool usb_prepared = false, usb_active = false, usb_confirm = false;
     UsbTransferAction usb_action = UsbTransferAction::None;
     std::optional<View> usb_request_view;
@@ -2990,7 +2991,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             return;
         }
         if (!sleep_wait_footer || display.busy()) return;
-        if ((view == View::Sync && sync_subtab == SyncSubtab::Clock) ||
+        if (view == View::Sync ||
             (view == View::WifiSettings && wifi_kind == WifiOperation::Kind::Clock)) {
             sleep_wait_footer.reset();
             sleep_wait_restore_pending = false;

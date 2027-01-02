@@ -138,12 +138,57 @@ void run_sleep_worker_checks(const Context& ctx) {
             if (app.pending_frame()) driver.present();
             app.poll_background(); step();
         }
-        driver.present(); driver.tap(Control::PowerCancel); driver.present();
+        driver.present(); app.poll_background(); driver.tap(Control::PowerCancel); driver.present();
         finish_load();
         assert(app.view() == View::Reading && *app.saved_record() == shown);
 
         turn_until_loading(app, driver); driver.complete_content();
         assert(app.view() == View::Reading && app.saved_record()->anchor != shown.anchor);
+    }
+    {
+        const auto root = card / "CancelSleepFromImage";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "image-flow.epub", root / "Books/book.epub");
+        write(root / "PicoPage/settings.toml", "schema_version = 1\n[power]\nsleep_screen = \"cover\"\n");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-cancel-image", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        const auto shown = *app.saved_record();
+        const auto body = app.canvas().pixels();
+        driver.hold(120, 500); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.canvas().pixels() != body);
+        assert(app.begin_sleep()); driver.present();
+        unsigned spins = 0;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::string(app.background_state()) != "sleep-cover") {
+            assert(std::chrono::steady_clock::now() < deadline && !app.prepare_sleep());
+            poll_pause(spins);
+        }
+        app.cancel_sleep();
+        if (app.pending_frame()) driver.present();
+        app.poll_background(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Reading && app.canvas().pixels() == body && *app.saved_record() == shown);
+    }
+    {
+        const auto root = card / "CancelSleepFromSync";
+        fs::create_directories(root / "Books");
+        fs::copy_file(fixtures / "valid.epub", root / "Books/book.epub");
+        write(root / "PicoPage/sync.toml", kSyncConfig);
+        write(root / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid='home'\npassword='password'\n");
+        use_unified_footer_layout(root);
+        ReaderApp app(root.string(), "sleep-cancel-sync", true, true); Driver driver{app};
+        assert(app.initialize()); driver.present(); opened(app, "Books/book.epub"); driver.present();
+        driver.complete_content();
+        driver.sync_view();
+        const auto query = driver.check_remote();
+        app.complete_network(query.id, 200, R"({"progress":"/body[1]/DocFragment[2]/body[1]/h1[1]/text()[1].0","percentage":0.5})", "");
+        driver.present(); driver.complete_content();
+        assert(std::string(app.sync_state()) == "different" && app.control_bounds_for_test(Control::SyncJump));
+        assert(app.begin_sleep()); driver.present();
+        app.stop_wifi(true); app.cancel_sleep(); driver.present(); driver.complete_content();
+        assert(app.view() == View::Sync && std::string(app.sync_state()) == "unchecked");
+        assert(!app.control_bounds_for_test(Control::SyncJump) && app.control_bounds_for_test(Control::SyncCheck));
     }
     {
         const auto root = card / "SleepSaveFailure";
@@ -847,13 +892,14 @@ void run_battery_checks(const Context& ctx) {
         assert(footer_pixels(app, 0, 684) == problem);
     }
     const PowerRequest depleted{PowerAction::Shutdown, false, false, true};
-    const auto shut_down = [&](ReaderApp& app) {
+    const auto shut_down = [&](ReaderApp& app, bool may_refresh = true) {
         unsigned spins = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         while (!app.prepare_power(depleted)) {
             assert(std::chrono::steady_clock::now() < deadline);
             if (app.pending_frame() && app.prepare_frame()) app.complete_frame(true);
             app.poll_background();
+            assert(may_refresh || !app.pending_frame());
             poll_pause(spins);
         }
         assert(app.view() == View::PowerOff && app.pending_frame()->refresh == RefreshIntent::FullClean);
@@ -891,11 +937,12 @@ void run_battery_checks(const Context& ctx) {
         driver.complete_content();
         auto anchor = app.saved_record()->anchor;
         if (from == "Loading") {
-            for (int turns = 0; turns < 20 && !app.content_busy(); ++turns) {
-                driver.key(Input::K3);
-                if (app.pending_frame()) { driver.present(); driver.complete_content(); }
-            }
-            assert(app.content_busy());
+            ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds(2000));
+            turn_until_loading(app, driver);
+            ContentJob::delay_starts_for_test(ContentJob::Kind::Chapter, std::chrono::milliseconds{});
+            unsigned spins = 0;
+            while (app.view() != View::Loading) { app.poll_background(); assert(app.content_busy()); poll_pause(spins); }
+            app.complete_frame(true); app.poll_background();
             anchor = app.saved_record()->anchor;
         } else {
             driver.key(Input::K3);
@@ -921,7 +968,7 @@ void run_battery_checks(const Context& ctx) {
             app.cancel_sleep();
         }
         if (from == "Sleeping") { assert(sleep_frame(app)); driver.present(); assert(app.view() == View::Sleeping); }
-        shut_down(app);
+        shut_down(app, from != "Loading");
         assert(app.status().find("阅读位置 已保存") != std::string::npos);
         if (from == "Reading") shot("battery-shutdown", app);
         if (from == "Reading" || from == "OpenMenu") assert(!ordinary_position.empty() && position_cache(root) == ordinary_position);

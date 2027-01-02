@@ -189,6 +189,7 @@ void ReaderApp::Impl::release_power_work() {
 }
 
 bool ReaderApp::Impl::prepare_battery_shutdown() {
+    view_lost_to_sleep.reset();
     if (display.busy() || usb_prepared || view == View::PowerOff || !statistics_worker_idle()) return false;
     cancel_sync();
     abandon_content();
