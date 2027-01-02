@@ -36,6 +36,7 @@ bool connect_network(const std::string& ssid, const std::string& password, std::
 
 /**
  * Uses a 10 s SNTP wait budget until the connection's first successful sync, even with RTC time.
+ * Within it, asks another pool host after every 3 s without a reply.
  * An already valid clock suffices after the wait unless fresh requires a new synchronization.
  * Cancellation or failure leaves the current link untouched by this function.
  * A fresh sample is applied only after the cancellation check. Actual SNTP
