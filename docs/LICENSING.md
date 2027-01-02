@@ -8,11 +8,11 @@ Pico Page 按 [GNU 通用公共许可证第 3 版或任何更新版本](../LICEN
 
 GPL-3.0-or-later 适用于本仓库中由 Pico Page 项目编写的源码、构建与诊断脚本、测试、网站代码和文档。以下内容保留各自的许可，不因本说明改为 GPL：
 
-- 文件头带有其他 `SPDX-License-Identifier` 或版权声明的文件，以文件头为准。例如 `firmware/components/platform_read_pico/` 中改编自 Read Pico BSP 的文件为 Apache-2.0。
+- 文件头带有其他 `SPDX-License-Identifier` 或版权声明的文件，以文件头为准。例如 `firmware/components/platform_read_pico/` 中改编自小纸 Pico BSP 的文件为 Apache-2.0。
 - 各组件 `third_party/` 目录中的代码与数据，许可证随目录保存，来源见[依赖审查](development/dependency-review.md)。
-- 构建时下载的 Read Pico BSP、epdiy（LGPL-3.0-or-later）、FreeType、ESP-IDF 及其组件，见[依赖审查](development/dependency-review.md)与 [BSP 审查](development/bsp-review.md)。
+- 构建时下载的小纸 Pico BSP、epdiy（LGPL-3.0-or-later）、FreeType、ESP-IDF 及其组件，见[依赖审查](development/dependency-review.md)与 [BSP 审查](development/bsp-review.md)。
 - 字体使用 SIL Open Font License 1.1，许可证与字体文件放在一起。
-- 内置书库插画的设备外形参照 [MindReset](https://dot.mindreset.tech) 公开的 Read Pico 外壳模型（CERN-OHL-P-2.0），来源见[依赖审查](development/dependency-review.md)。
+- 内置书库插画的设备外形参照 [MindReset](https://dot.mindreset.tech) 公开的小纸 Pico 外壳模型（CERN-OHL-P-2.0），来源见[依赖审查](development/dependency-review.md)。
 - `web/public/assets/read-pico-frame.webp` 及 [中英文 README 配图](images/README.md#仓库首页配图)中的机身图由 [MindReset](https://dot.mindreset.tech) 的小纸 Pico 产品图制作，权利归 MindReset，不在 GPL 授权范围内。
 - `web/public/downloads/` 中的锁屏图片和古印素材，权利以各目录的 `README.txt`、`RIGHTS.txt` 和 `SOURCES.txt` 为准。
 
@@ -42,7 +42,7 @@ GPL 授予的是代码的使用权，不包括「Pico Page」名称及标识的�
 - 分发修改版本时，请使用其他名称，或明确标注为非官方修改版，不要让用户误以为是官方发布。
 - 以「Pico Page」名义销售固件或预装设备，需事先取得项目所有者的书面许可。
 
-「Read Pico」是其硬件厂商的名称，本项目不对其主张任何权利。
+「小纸 Pico」是 MindReset 的硬件产品名称，本项目不对其主张任何权利。
 
 ## 贡献
 

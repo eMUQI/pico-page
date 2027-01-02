@@ -1,9 +1,10 @@
 export const defaultLocale = "zh-Hans";
 export const languagePreferenceKey = "picopage.language";
+export const hardwareDocsUrl = "https://dot.mindreset.tech/docs/read_0";
 export const locales = {
-  "zh-Hans": { prefix: "", name: "简体中文", shortName: "简" },
-  "zh-Hant": { prefix: "zh-hant", name: "繁體中文", shortName: "繁" },
-  en: { prefix: "en", name: "English", shortName: "EN" },
+  "zh-Hans": { prefix: "", name: "简体中文", shortName: "简", hardwareName: "小纸 Pico" },
+  "zh-Hant": { prefix: "zh-hant", name: "繁體中文", shortName: "繁", hardwareName: "小紙 Pico" },
+  en: { prefix: "en", name: "English", shortName: "EN", hardwareName: "Read Pico" },
 };
 export const translatedLocales = Object.entries(locales).filter(([locale]) => locale !== defaultLocale);
 

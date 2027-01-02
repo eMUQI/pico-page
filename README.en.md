@@ -4,7 +4,7 @@
 
 **Read your own books. Pick up where you left off.**
 
-Pico Page is open-source firmware for the Read Pico, a 4.7-inch e-paper reader. Copy EPUB and TXT files to a microSD card to read offline. You can also sync your place in an EPUB with KOReader.
+Pico Page is open-source firmware for the [Read Pico](https://dot.mindreset.tech/docs/read_0), a 4.7-inch e-paper reader. Copy EPUB and TXT files to a microSD card to read offline. You can also sync your place in an EPUB with KOReader.
 
 [Website](https://picopage.wulu.zone/en/) · [Install Pico Page](https://picopage.wulu.zone/en/install/) · [User guide](https://picopage.wulu.zone/en/docs/) · [Changelog](https://picopage.wulu.zone/en/changelog/) · [Repository docs (Chinese)](docs/README.md)
 
@@ -91,7 +91,7 @@ See the [firmware development guide](firmware/README.md) for dependencies, the p
 
 ## Acknowledgments
 
-Thanks to MindReset for the [Read Pico hardware and BSP](https://github.com/MindReset/read_pico_firmware), to the [ESP-IDF](https://github.com/espressif/esp-idf) and epdiy contributors, and to the projects behind document parsing, font rendering, and image decoding. The public work of the KOReader, CREngine, and CrossPoint teams also informed the design. The [dependency review](docs/development/dependency-review.md) lists the components Pico Page uses and the changes made to them.
+Thanks to MindReset for the Read Pico hardware and [BSP](https://github.com/MindReset/read_pico_firmware), to the [ESP-IDF](https://github.com/espressif/esp-idf) and epdiy contributors, and to the projects behind document parsing, font rendering, and image decoding. The public work of the KOReader, CREngine, and CrossPoint teams also informed the design. The [dependency review](docs/development/dependency-review.md) lists the components Pico Page uses and the changes made to them.
 
 ## License
 

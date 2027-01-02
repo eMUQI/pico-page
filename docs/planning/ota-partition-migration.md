@@ -1,6 +1,6 @@
 # OTA 双 7 MiB 分区与重装
 
-Read Pico 的 16 MiB 内部 Flash 使用双 7 MiB 应用槽，保留双槽 OTA 和启动失败回滚（D50）。双 4 MiB 布局的设备须通过电脑完整重装一次；旧 OTA 清单固定提供 0.6.2。设备端升级规则见[固件更新实现](../development/platform-runtime.md#固件更新)。
+小纸 Pico 的 16 MiB 内部 Flash 使用双 7 MiB 应用槽，保留双槽 OTA 和启动失败回滚（D50）。双 4 MiB 布局的设备须通过电脑完整重装一次；旧 OTA 清单固定提供 0.6.2。设备端升级规则见[固件更新实现](../development/platform-runtime.md#固件更新)。
 
 ## 分区布局
 
@@ -37,7 +37,7 @@ Read Pico 的 16 MiB 内部 Flash 使用双 7 MiB 应用槽，保留双槽 OTA �
 | 运行旧布局的 Pico Page | 保存阅读位置，用电脑或网页安装器完整重装，无需先 OTA 到旧渠道的最后一版 |
 | 原厂固件，或 Pico Page 仍在原厂分区表上 | 先核对实际 Flash 与安全状态并保留原系统恢复材料，再按相同路径完整安装 |
 
-网页安装器在擦除前检查 ESP32-S3、16 MiB Flash、Flash 加密和 Secure Boot 状态及全量镜像 SHA-256，并要求用户确认连接的是 Read Pico；随后擦除整片 Flash，从 `0x0` 写入并校验，再请求重启。浏览器显示成功只覆盖擦写校验，设备实际启动需要单独确认。实现见 [InstallPage.astro](../../web/src/components/InstallPage.astro)。
+网页安装器在擦除前检查 ESP32-S3、16 MiB Flash、Flash 加密和 Secure Boot 状态及全量镜像 SHA-256，并要求用户确认连接的是小纸 Pico；随后擦除整片 Flash，从 `0x0` 写入并校验，再请求重启。浏览器显示成功只覆盖擦写校验，设备实际启动需要单独确认。实现见 [InstallPage.astro](../../web/src/components/InstallPage.astro)。
 
 整片擦除会清除旧系统、NVS、应用和选槽记录。需要恢复原厂或其他系统时，先准备该设备的可信恢复镜像或完整 Flash 备份并核对摘要；原厂固件的内部数据不一定能从通用镜像恢复。安装只操作内部 Flash，TF 卡上的书籍、伴随目录、`PicoPage/`、字体和网络设置不受影响。面板 VCOM 由独立 PMU 提供，擦写路径不得调用任何校准写入。写入边界见[固件开发指南](../../firmware/README.md#硬件与写入边界)。
 

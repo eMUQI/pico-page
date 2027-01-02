@@ -197,7 +197,7 @@ def source_readme(version, commit, sdk_revision, bsp_revision, freetype_url, fre
 
 - [Pico Page 源码]({project})，发布标签 `v{version}`，提交 `{commit}`。
 - [ESP-IDF 源码]({IDF_URL}/tree/{sdk_revision})，提交 `{sdk_revision}`，递归子模块的提交和路径见 `esp-idf-submodules.txt`。编译时应用 `{IDF_PATCH.name}`。
-- [Read Pico BSP 源码]({BSP_URL}/tree/{bsp_revision})，提交 `{bsp_revision}`。项目构建入口将标签内的板级补丁应用到 BSP 构建副本。
+- [小纸 Pico BSP 源码]({BSP_URL}/tree/{bsp_revision})，提交 `{bsp_revision}`。项目构建入口将标签内的板级补丁应用到 BSP 构建副本。
 - [FreeType 源码归档]({freetype_url})，提交 `{FREETYPE_REVISION}`，归档 SHA-256 为 `{freetype_digest}`。
 - [ESP-IDF Component Registry](https://components.espressif.com/) 依赖的下载源、固定版本和摘要见 `dependencies.lock`。
 - 编译器为 `{compiler_version}`。

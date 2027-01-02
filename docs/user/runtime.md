@@ -1,6 +1,6 @@
 # Pico Page 使用指南
 
-本页说明 Read Pico 上的日常操作。安装请使用[官方安装页](https://picopage.wulu.zone/install/)，也可阅读[官网使用文档](https://picopage.wulu.zone/docs/)；设备中的「设置 → 使用说明」无需联网即可查看。源码构建与桌面运行分别见[固件开发指南](../../firmware/README.md)和[桌面开发指南](../../tools/host/README.md)。
+本页说明[小纸 Pico](https://dot.mindreset.tech/docs/read_0) 上的日常操作。安装请使用[官方安装页](https://picopage.wulu.zone/install/)，也可阅读[官网使用文档](https://picopage.wulu.zone/docs/)；设备中的「设置 → 使用说明」无需联网即可查看。源码构建与桌面运行分别见[固件开发指南](../../firmware/README.md)和[桌面开发指南](../../tools/host/README.md)。
 
 各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
 

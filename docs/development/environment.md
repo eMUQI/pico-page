@@ -37,7 +37,7 @@ sh tools/build_firmware.sh
 
 首次准备 BSP 需要访问 GitHub；脚本将上游检出定位到固定提交，并检查组件差异，不自动清除组件修改。构建脚本没有刷写、擦除或监视串口动作。应用、ELF 与来源记录位于 `firmware/build/`；其他构建模式使用独立目录，见[版本管理](versioning.md)。每批记录实际日志、镜像大小、摘要与应用槽余量，不在本页维护另一份「最新产物」。
 
-固件入口固定引用 Read Pico 板级配置，目前只有这一种板级实现。无参数构建默认读取 `firmware/board/sdkconfig.defaults`；其他模式在其后叠加 `firmware/configs/<mode>.defaults`。生成配置仍位于原有构建位置，分区文件仍为 `firmware/partitions.build.csv`。直接使用 IDF 时，显式的 CMake／环境变量 `SDKCONFIG_DEFAULTS` 仍可覆盖默认文件；标准构建脚本继续按项目 defaults 校验生效配置。已生成的 `sdkconfig` 优先于 defaults；构建脚本发现其中仍启用 `CONFIG_ESP_SYSTEM_BBPLL_RECALIB` 时拒绝构建，删除该文件后重新构建即可采用板级默认值。旧脚本若显式引用 `firmware/sdkconfig.defaults`，需改用新的板级路径。
+固件入口固定引用小纸 Pico 板级配置，目前只有这一种板级实现。无参数构建默认读取 `firmware/board/sdkconfig.defaults`；其他模式在其后叠加 `firmware/configs/<mode>.defaults`。生成配置仍位于原有构建位置，分区文件仍为 `firmware/partitions.build.csv`。直接使用 IDF 时，显式的 CMake／环境变量 `SDKCONFIG_DEFAULTS` 仍可覆盖默认文件；标准构建脚本继续按项目 defaults 校验生效配置。已生成的 `sdkconfig` 优先于 defaults；构建脚本发现其中仍启用 `CONFIG_ESP_SYSTEM_BBPLL_RECALIB` 时拒绝构建，删除该文件后重新构建即可采用板级默认值。旧脚本若显式引用 `firmware/sdkconfig.defaults`，需改用新的板级路径。
 
 历史 macOS 构建曾在组件管理器配置阶段因 `psutil` 的 `sysctl()` 查询受沙箱限制而失败。遇到相同错误时先确认失败阶段及执行权限，不以更换依赖或关闭检查规避；该历史故障不表示当前构建必然失败。
 
@@ -85,7 +85,7 @@ CTest 日志位于 `build/host/Testing/Temporary/LastTest.log` 与 `build/saniti
 python3 tools/check_koreader_mapping.py
 ```
 
-此命令固定下载并构建独立的 GPL 引擎对照工具到 `.local/`，不把 CREngine 链接进阅读器。引擎对照、完整 KOReader 客户端双向接续和 Read Pico Wi-Fi/HTTPS 同步是不同验证范围；方法见[同步说明](sync-runtime.md)，已有结果及未测项查开发状态，不从引擎对照通过推定实际客户端或设备验收通过。
+此命令固定下载并构建独立的 GPL 引擎对照工具到 `.local/`，不把 CREngine 链接进阅读器。引擎对照、完整 KOReader 客户端双向接续和小纸 Pico Wi-Fi/HTTPS 同步是不同验证范围；方法见[同步说明](sync-runtime.md)，已有结果及未测项查开发状态，不从引擎对照通过推定实际客户端或设备验收通过。
 
 ## GitHub Actions
 

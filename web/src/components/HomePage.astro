@@ -3,7 +3,7 @@ import Site from "../layouts/Site.astro";
 import { firmware } from "../firmware.js";
 import { items as transparentLockscreens } from "../../public/downloads/transparent-lockscreens/manifest.json";
 import copy from "../copy/home.json";
-import { defaultLocale, locales, localizeHref, translator } from "../locales.js";
+import { defaultLocale, hardwareDocsUrl, locales, localizeHref, translator } from "../locales.js";
 
 const { locale = defaultLocale } = Astro.props;
 const t = translator(locale, copy);
@@ -39,7 +39,7 @@ const sealLabel = (art) =>
 <Site
   locale={locale}
   title={t("Pico Page · 读自己的书，接着读下去")}
-  description={t("Pico Page，为 Read Pico 设计的墨水屏阅读固件。离线阅读 TF 卡上的 EPUB 和 TXT，与 KOReader 接续同一本 EPUB 的阅读位置，长按正文可离线查词。书籍、进度和设置，以本地文件保存。")}
+  description={t("Pico Page，为小纸 Pico 设计的墨水屏阅读固件。离线阅读 TF 卡上的 EPUB 和 TXT，与 KOReader 接续同一本 EPUB 的阅读位置，长按正文可离线查词。书籍、进度和设置，以本地文件保存。")}
   current="home"
   fullBleed
 >
@@ -48,7 +48,7 @@ const sealLabel = (art) =>
       <div class="hero-copy">
         <div class="hero-badge mono">
           <span class="badge-dot" aria-hidden="true"></span>
-          <span>{t("为 Read Pico 4.7 英寸墨水屏设计的阅读固件")}</span>
+          <span>{t("为小纸 Pico 4.7 英寸墨水屏设计的阅读固件")}</span>
           {firmware && (
             <>
               <span class="badge-sep" aria-hidden="true">|</span>
@@ -104,8 +104,8 @@ const sealLabel = (art) =>
           <p class="eyebrow">01 / {t("上手必做")}</p>
           <h2>{t("装好固件，再放一款中文字体。")}</h2>
         </div>
-        <ul class="prereqs" aria-label={t("需要：Read Pico 一台、FAT32 格式的 TF 卡一张、支持数据传输的 USB 线、装有 Chrome 或 Edge 的电脑。")}>
-          <li>Read Pico</li>
+        <ul class="prereqs" aria-label={t("需要：小纸 Pico 一台、FAT32 格式的 TF 卡一张、支持数据传输的 USB 线、装有 Chrome 或 Edge 的电脑。")}>
+          <li><a href={hardwareDocsUrl}>{locales[locale].hardwareName}</a></li>
           <li>{t("FAT32 格式 TF 卡")}</li>
           <li>{t("支持数据传输的 USB 线")}</li>
           <li>{t("电脑版 Chrome 或 Edge")}</li>

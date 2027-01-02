@@ -2,7 +2,7 @@
 import Site from "../layouts/Site.astro";
 import { firmware } from "../firmware.js";
 import { installMessages } from "../install-messages.js";
-import { localizeHref } from "../locales.js";
+import { hardwareDocsUrl, locales, localizeHref } from "../locales.js";
 
 const { locale = "zh-Hans" } = Astro.props;
 const { page, client } = installMessages[locale];
@@ -15,7 +15,7 @@ const steps = [page.beforeInstall, page.connectAndWrite, page.addBooks, page.sta
             <h1>{page.headingFirst}<br>{page.headingSecond}</h1>
           </div>
           <ul class="needs">
-            <li><span>{page.device}</span><span>Read Pico 4.7″</span></li>
+            <li><span>{page.device}</span><span><a href={hardwareDocsUrl} target="_blank" rel="noopener">{locales[locale].hardwareName}</a> 4.7″</span></li>
             <li><span>{page.cable}</span><span>{page.dataCable}</span></li>
             <li><span>{page.browser}</span><span>{page.desktopBrowser}</span></li>
             <li><span>{page.card}</span><span>{page.filesystem}</span></li>

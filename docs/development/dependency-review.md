@@ -8,9 +8,9 @@
 
 | 依赖 | 来源与固定版本 | 许可 | 本地修改 | 使用方式 |
 |---|---|---|---|---|
-| Read Pico BSP、PMU 与驱动 | [MindReset/read_pico_firmware](https://github.com/MindReset/read_pico_firmware) `5f3406deec33304de8801046db583dec7c49e55b` | 八个组件 Apache-2.0；epdiy LGPL-3.0-or-later | 补丁只应用到构建副本，见 [BSP 审查](bsp-review.md) | 下载到忽略目录 `.local/`，编译引用九个组件 |
+| 小纸 Pico BSP、PMU 与驱动 | [MindReset/read_pico_firmware](https://github.com/MindReset/read_pico_firmware) `5f3406deec33304de8801046db583dec7c49e55b` | 八个组件 Apache-2.0；epdiy LGPL-3.0-or-later | 补丁只应用到构建副本，见 [BSP 审查](bsp-review.md) | 下载到忽略目录 `.local/`，编译引用九个组件 |
 | epdiy 与 E0470 波形 | 同 BSP commit | LGPL-3.0-or-later／Apache-2.0 | 欠载诊断、清屏检查、逐行相位和页脚保持补丁，见下文「改编代码」 | 显示驱动 |
-| Read Pico 外壳模型 | [MindReset/dot_open_platform](https://github.com/MindReset/dot_open_platform) `c86603987ba1632b5e2b89fc4704fbf1b007def4` 的 `devices/read_0/enclosure/step/read_0-enclosure.step` | CERN-OHL-P-2.0，须注明来源 [MindReset](https://dot.mindreset.tech) | 只取外形尺寸和按键、卡槽位置重新绘制，不含模型文件 | 内置书库插画 `reader_app/assets/default_sleep_cover.svg` |
+| 小纸 Pico 外壳模型 | [MindReset/dot_open_platform](https://github.com/MindReset/dot_open_platform) `c86603987ba1632b5e2b89fc4704fbf1b007def4` 的 `devices/read_0/enclosure/step/read_0-enclosure.step` | CERN-OHL-P-2.0，须注明来源 [MindReset](https://dot.mindreset.tech) | 只取外形尺寸和按键、卡槽位置重新绘制，不含模型文件 | 内置书库插画 `reader_app/assets/default_sleep_cover.svg` |
 | Expat、miniz | CrossPoint 第三方目录 `50823ffa125b437b4c9fe5882f326458780198da` | MIT；siphash CC0 | Expat 配置与 entropy 守卫移植；miniz 使用 `pico_tinfl_decompress` 名称，避免调用布局不同的 ROM 版本 | `reader_document`、`reader_dictionary`；[来源与逐文件摘要](../../firmware/components/reader_document/third_party/README.md) |
 | tomlc17 | [cktan/tomlc17](https://github.com/cktan/tomlc17) `8a4564e0b257b010c24c973d4353e0c1ebf33f80` | MIT | Xtensa `PRIx32` 格式修正；内存页大小改用 `offsetof` | `reader_store` 配置解析；[来源](../../firmware/components/reader_store/third_party/README.md) |
 | cJSON | [DaveGamble/cJSON](https://github.com/DaveGamble/cJSON) v1.7.19 `c859b25da02955fef659d658b8f324b5cde87be3` | MIT | 无 | `reader_store` 进度 JSON |
@@ -32,11 +32,11 @@ GB18030 解码表用 CPython 3.14.7 重新生成后与仓库文件逐字节相�
 | 代码 | 来源 | 许可 | 范围 |
 |---|---|---|---|
 | `platform_read_pico/changed_pixels_waveform.cpp` | [FreeInk SDK](https://github.com/0x1abin/freeink-sdk/tree/96de1be6ce08eb732909e6e8149af8f892b9a2c5) `libs/display/EpdiyLcd/src/e0470/e0470_epaper_waveform.c` | Apache-2.0（文件头与同目录许可，非仓库根 MIT） | 只保留对角线保持及边界检查，改为纯函数；不含 FreeInk 波形数据 |
-| `platform_read_pico/page_sweep.cpp` | Read Pico 厂商的 `e0470_page_turn`，公开副本见 [kiikoread](https://github.com/wegooo-cell/read-pico-reader/tree/8d6f1a6f2f5cbee5bba08df43ebb5001d2584d83) | Apache-2.0 | 限于倒置竖屏全屏扫描，水波纹使用 16 条带和 30 KiB PSRAM 表。斜掠的列段与 13 KiB 内部 RAM 滚动相位表由项目实现 |
+| `platform_read_pico/page_sweep.cpp` | 小纸 Pico 厂商的 `e0470_page_turn`，公开副本见 [kiikoread](https://github.com/wegooo-cell/read-pico-reader/tree/8d6f1a6f2f5cbee5bba08df43ebb5001d2584d83) | Apache-2.0 | 限于倒置竖屏全屏扫描，水波纹使用 16 条带和 30 KiB PSRAM 表。斜掠的列段与 13 KiB 内部 RAM 滚动相位表由项目实现 |
 | `firmware/board/patches/epdiy-row-phases.patch` | 同上 commit 的 epdiy `render.c`、`render_context.h`、`render_lcd.c` | LGPL-3.0-or-later | 逐行相位 LUT 借用接口、相位范围与单相差分检查 |
 | `firmware/board/patches/epdiy-footer-hold.patch` 与 `epdiy-unchanged-pixels.h` | 本项目实现，修改 BSP 的 epdiy | LGPL-3.0-or-later | 页脚相同像素的驱动位清零，复用 `epd_apply_line_mask_VE` |
 | `epdiy-underrun-diagnostics.patch`、`epdiy-underrun-ownership.patch`、`epdiy-feed-start.patch`、`epdiy-phase-spans.patch`、`epdiy-scheduled-phases.patch` | 本项目实现，修改 BSP 的 epdiy | LGPL-3.0-or-later | 欠载与清屏检查、扫描结束后清理行队列、双供数任务启动屏障、斜掠列段相位及翻页效果的逐拍调度 |
-| BSP SD 卸载、SD 忙状态、PMU RTC 校验、触摸复位自检及面板关电补丁 | Read Pico BSP | Apache-2.0 | 见 [BSP 审查](bsp-review.md) |
+| BSP SD 卸载、SD 忙状态、PMU RTC 校验、触摸复位自检及面板关电补丁 | 小纸 Pico BSP | Apache-2.0 | 见 [BSP 审查](bsp-review.md) |
 
 补丁只应用到构建目录副本，原始 BSP 检出不变。分发固件时须提供修改后 epdiy 的对应源码，并保留原文件署名与许可证。
 

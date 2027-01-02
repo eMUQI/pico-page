@@ -1,6 +1,6 @@
 # Pico Page — repository instructions
 
-**Pico Page** 是 Read Pico 硬件上的个人阅读固件；仓库目录为 `pico-page`，构建标识为 `pico_page`，板级名称为 `read_pico`。
+**Pico Page** 是小纸 Pico 硬件上的个人阅读固件；仓库目录为 `pico-page`，构建标识为 `pico_page`，板级名称为 `read_pico`。
 
 ## 核心开发原则
 

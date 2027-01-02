@@ -22,7 +22,7 @@
 
 MSC 使用同步读写，写操作完成后才返回成功。每次回调最多 4 KiB，对齐部分用一条多扇区命令完成，部分扇区写入采用读改写。每条卡命令前检测一次卡是否在位。传输缓冲优先申请 4 KiB 内部 DMA 内存，不足时改用 512 字节逐扇区传输。边界计算使用 64 位算术，拒绝越界和超出回调返回值范围的请求。卡检测读取失败时，本次请求返回介质暂未就绪，随后成功探测可继续传输。确认移卡或扇区读写失败后，当前会话的介质保持不可用。退出先停止接受 I/O、等待当前事务，再停止 USB/SDMMC 并重启，不在当前阅读会话中重新挂载。
 
-Read Pico BSP 未提供独立 VBUS 检测引脚，本实现不以 USB suspend 或连接事件推断电脑已安全弹出。TinyUSB 和 USB Serial/JTAG 分时使用内部 PHY；传输期间无法通过原串口进行自动烧录。硬件 BOOT/复位仍作为恢复入口，常规操作使用传输页的退出重启。
+小纸 Pico BSP 未提供独立 VBUS 检测引脚，本实现不以 USB suspend 或连接事件推断电脑已安全弹出。TinyUSB 和 USB Serial/JTAG 分时使用内部 PHY；传输期间无法通过原串口进行自动烧录。硬件 BOOT/复位仍作为恢复入口，常规操作使用传输页的退出重启。
 
 TinyUSB 接管前保存 Serial/JTAG 的 pad、内外 PHY 选择和 RTC PHY 路由；卸载成功后，在重启前恢复原值。ESP32-S3 的软件重启会保留 USB 外设状态，不能依靠重启将 OTG 自动切回 Serial/JTAG，参见 [ESP-IDF #9826](https://github.com/espressif/esp-idf/issues/9826)。该恢复不依赖诊断控制台驱动，Release 和 Diagnostic 使用相同路径；原本关闭的 pad 保持关闭，重复退出不再操作 PHY。
 

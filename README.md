@@ -4,19 +4,19 @@
 
 **读自己的书，接着读下去。**
 
-为 Read Pico 4.7 英寸墨水屏阅读器开发的开源阅读固件。把 EPUB、TXT 放进 TF 卡即可离线阅读，也可以与 KOReader 精确接续同一本 EPUB 的阅读位置。
+为[小纸 Pico](https://dot.mindreset.tech/docs/read_0) 4.7 英寸墨水屏阅读器开发的开源阅读固件。把 EPUB、TXT 放进 TF 卡即可离线阅读，也可以与 KOReader 精确接续同一本 EPUB 的阅读位置。
 
 [官网](https://picopage.wulu.zone/) · [安装固件](https://picopage.wulu.zone/install/) · [使用文档](https://picopage.wulu.zone/docs/) · [更新日志](https://picopage.wulu.zone/changelog/) · [仓库文档](docs/README.md)
 
 <p align="center">
   <a href="docs/images/readme-device-gallery.webp">
-    <img src="docs/images/readme-device-gallery.webp" width="880" alt="四台白色 Read Pico，依次展示书库、EPUB 全屏正文、字号预览和 KOReader 两端阅读进度">
+    <img src="docs/images/readme-device-gallery.webp" width="880" alt="四台白色小纸 Pico，依次展示书库、EPUB 全屏正文、字号预览和 KOReader 两端阅读进度">
   </a>
 </p>
 <p align="center">书库 · 全屏阅读 · 字号预览 · KOReader 接续<br>机身与桌面阅读器渲染画面合成，接续使用演示数据。</p>
 
 > [!NOTE]
-> Pico Page 仅支持 Read Pico。各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
+> Pico Page 仅支持小纸 Pico。各版本的变化见[更新日志](https://picopage.wulu.zone/changelog/)。
 
 ## 主要特性
 
@@ -29,12 +29,12 @@
 
 ## 快速开始
 
-需要 Read Pico 一台、FAT32 格式的 TF 卡一张、支持数据传输的 USB 线，以及装有 Chrome 或 Edge 的电脑。
+需要小纸 Pico 一台、FAT32 格式的 TF 卡一张、支持数据传输的 USB 线，以及装有 Chrome 或 Edge 的电脑。
 
 > [!WARNING]
 > 安装会清除设备内部闪存，替换原有固件、分区表和内部设置；TF 卡上的文件不受影响。安装或重装前请阅读安装页的恢复说明，并备份重要数据。
 
-1. 打开[官方安装页](https://picopage.wulu.zone/install/)，按提示连接 Read Pico 并安装固件。
+1. 打开[官方安装页](https://picopage.wulu.zone/install/)，按提示连接小纸 Pico 并安装固件。
 2. 用读卡器或设备的「USB 文件传输」，将书籍放入 `Books/`，将完整中文字体放入 `Fonts/`（可从[官网字体区](https://picopage.wulu.zone/#fonts)下载）。
 3. 插回 TF 卡后重启设备；使用 USB 文件传输时，先在电脑安全弹出，再在设备上退出并确认重启。
 4. 打开一本书，轻点正文中部 →「排版」，选择字体并点击「应用到此书」或「设为阅读默认」。
@@ -57,14 +57,14 @@ TF 卡/
 
 | 路径 | 说明 |
 |---|---|
-| `firmware/` | ESP-IDF 工程、共享阅读组件与 Read Pico 适配 |
+| `firmware/` | ESP-IDF 工程、共享阅读组件与小纸 Pico 适配 |
 | `tools/` | 构建与诊断脚本、桌面阅读器入口 |
 | `tests/` | 回归测试与测试素材 |
 | `web/`、`docs/` | 官网、使用文档、配置示例、设计决定与验证记录 |
 
 ### 构建固件
 
-基于 **ESP-IDF v6.1** 与固定提交的 Read Pico BSP，在仓库根目录运行：
+基于 **ESP-IDF v6.1** 与固定提交的小纸 Pico BSP，在仓库根目录运行：
 
 ```sh
 python3 tools/setup_fonts.py
@@ -81,7 +81,7 @@ sh tools/build_firmware.sh
 
 ## 致谢
 
-感谢 [Read Pico](https://github.com/MindReset/read_pico_firmware) 的硬件与 BSP、[ESP-IDF](https://github.com/espressif/esp-idf)、epdiy 及其他提供解析、字体与图像处理能力的第三方项目，也感谢 KOReader／CREngine、CrossPoint 等阅读器项目的公开资料。采用与修改范围见[依赖审查](docs/development/dependency-review.md)。
+感谢 MindReset 提供小纸 Pico 硬件与 [BSP](https://github.com/MindReset/read_pico_firmware)。感谢 [ESP-IDF](https://github.com/espressif/esp-idf)、epdiy 及其他提供解析、字体与图像处理能力的第三方项目，也感谢 KOReader／CREngine、CrossPoint 等阅读器项目的公开资料。采用与修改范围见[依赖审查](docs/development/dependency-review.md)。
 
 ## 许可证
 

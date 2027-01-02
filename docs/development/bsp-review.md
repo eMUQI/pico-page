@@ -1,4 +1,4 @@
-# Read Pico BSP 来源与构建补丁
+# 小纸 Pico BSP 来源与构建补丁
 
 板级构建入口为 `firmware/board/board.cmake`，版本锁为 `firmware/board/bsp-revision.txt`，补丁位于 `firmware/board/patches/`。`tools/setup_bsp.sh` 把完整官方源码下载到忽略目录，下载原件不修改；构建时复制所需组件并应用补丁。本页记录来源、许可和每个补丁的作用；补丁的应用顺序以 `board.cmake` 为准。
 

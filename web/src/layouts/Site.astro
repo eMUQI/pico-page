@@ -106,7 +106,7 @@ const localeList = Object.entries(locales);
         <div class="header-inner">
           <a class="brand" href={path("/")} aria-label={copy.brand}>
             <span class="wordmark">Pico Page</span>
-            <span class="tagline">Read Pico<br>{copy.tagline}</span>
+            <span class="tagline">{locales[locale].hardwareName}<br>{copy.tagline}</span>
           </a>
           <nav class="header-nav" aria-label={copy.primaryNav}>
             {current === "home" ? (

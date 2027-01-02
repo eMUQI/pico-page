@@ -2891,7 +2891,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void draw_about() {
         view = View::About;
         hits.clear(); canvas.clear(); header(tr("关于"), Back, tr("设置"));
-        subject(tr("Read Pico 墨水屏阅读固件"), "Pico Page");
+        subject(tr("小纸 Pico 墨水屏阅读固件"), "Pico Page");
         rows(276, {{0, tr("版本"), "", firmware_version()}, {0, tr("硬件"), "", hardware_name()}, {0, tr("作者"), "", "wulu"}});
         constexpr int code_top = 600, code_size = 180, text_left = 252, text_right_width = page_right - text_left;
         graphics::draw_qr(canvas, std::string("https://") + kProjectHome, page_left, code_top, code_size);
@@ -3048,7 +3048,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     const char *hardware_name() const {
 #ifdef ESP_PLATFORM
-        return "Read Pico";
+        return tr("小纸 Pico");
 #else
         return tr("桌面预览");
 #endif
