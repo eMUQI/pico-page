@@ -47,9 +47,8 @@ bool ReaderApp::Impl::open(std::string path) {
 bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* loaded) {
     std::string detail;
     cancel_sync();
-    link_return.reset();
-    confirmed_link_return.reset();
-    sync_return = confirmed_sync_return = false;
+    return_points.clear();
+    confirmed_return_points.clear();
     book_path = path;
     author_fonts.clear(); author_fonts_released = false; author_fonts_stable = true;
     last_recorded.clear();
@@ -510,7 +509,7 @@ bool ReaderApp::Impl::draw_page_content(const graphics::Page& planned, const gra
 
 bool ReaderApp::Impl::render_body(std::size_t start) {
     const StageTimer timer{"body_draw"};
-    const auto spec = reading_layout(settings, link_return.has_value());
+    const auto spec = reading_layout(settings, has_return_bar());
     const bool cached_page_marked = bookmarked(page.start, page.end);
     if (body_reusable(start, spec) && (!settings.fullscreen_reading || body_bookmarked == cached_page_marked)) {
         canvas = *body_canvas;
@@ -604,7 +603,7 @@ bool ReaderApp::Impl::render_body(std::size_t start) {
             }
         }
     }
-    if (link_return) {
+    if (has_return_bar()) {
         canvas.fill_rect(0, 0, 684, 104, 15);
         chevron(page_left, 52, false);
         label(tr("返回原位置"), page_left + 24, 34, 28, page_width - 24);
@@ -627,7 +626,7 @@ void ReaderApp::Impl::draw_book_end() {
 }
 
 bool ReaderApp::Impl::show_page(std::size_t start, bool reverse_page_effect, PageTurnOrigin origin) {
-    const auto spec = reading_layout(settings, link_return.has_value());
+    const auto spec = reading_layout(settings, has_return_bar());
     const bool reused = body_reusable(start, spec);
     const bool hit = next_page && next_bitmap && next_page->start == readable_offset(start) && same_layout(next_spec, spec);
     const StageTimer timer{hit ? "body_prepare_hit" : reused ? "body_prepare_reuse" : "body_prepare_miss", 0};
@@ -684,10 +683,10 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
     if (forward) {
         const auto next_offset = readable_offset(page.end);
         if (next_offset < chapter.text.size()) {
-            expire_sync_return();
+            expire_return_points();
             show_page(next_offset, false, origin);
         } else if (!chapter.last_part) {
-            expire_sync_return();
+            expire_return_points();
             const auto next = chapter.part + 1;
             if (async_content) { begin_chapter(chapter_index, next, ContentJob::Target::Start, 0, origin); return; }
             change_part(chapter_index, [this, next, origin] {
@@ -701,14 +700,14 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
                 if (hits.empty()) { draw_book_end(); overlay(); }
                 return;
             }
-            expire_sync_return();
+            return_points.clear();
             if (async_content) { begin_chapter(next, 0, ContentJob::Target::Start, 0, origin); return; }
             if (load_chapter(next, 0, ChapterNavigation::Turn)) show_page(0, false, origin);
         }
     } else {
         if (offset == readable_offset(0)) {
             if (chapter.part > 0) {
-                expire_sync_return();
+                expire_return_points();
                 const auto previous = chapter.part - 1;
                 if (async_content) { begin_chapter(chapter_index, previous, ContentJob::Target::End, 0, origin); return; }
                 change_part(chapter_index, [this, previous, origin] {
@@ -723,7 +722,7 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
                 --previous_chapter;
             if (!document.spine()[previous_chapter].linear)
                 return;
-            expire_sync_return();
+            return_points.clear();
             if (async_content) { begin_chapter(previous_chapter, kLastChapterPart, ContentJob::Target::End, 0, origin); return; }
             if (document.spine()[previous_chapter].bytes > announced_bytes) {
                 defer(tr("正在排版…"), [this, previous_chapter, origin] {
@@ -735,7 +734,7 @@ void ReaderApp::Impl::turn(bool forward, PageTurnOrigin origin) {
                 return;
             turn_back_to(chapter.text.size(), origin);
         } else {
-            expire_sync_return();
+            expire_return_points();
             turn_back_to(offset, origin);
         }
     }

@@ -680,8 +680,7 @@ void ReaderApp::Impl::close_current_book() {
     cancel_sync();
     session.open("", "", writer);
     document.close(); book_path.clear(); release_author_fonts(); release(chapter); page = {};
-    links.clear(); clear_page_history(); link_return.reset(); confirmed_link_return.reset();
-    sync_return = confirmed_sync_return = false;
+    links.clear(); clear_page_history(); return_points.clear(); confirmed_return_points.clear();
     last_recorded.clear();
 }
 

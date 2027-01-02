@@ -180,7 +180,7 @@ void ReaderApp::Impl::draw_typography(bool prepare_images) {
     hits.clear();
     canvas.clear();
     load_fonts(&draft);
-    const auto spec = reading_layout(draft, link_return.has_value());
+    const auto spec = reading_layout(draft, has_return_bar());
     const bool mode_changed = draft.original_epub != settings.original_epub;
     const bool preview_ready = !typography_preview_failed && (!mode_changed || typography_preview.has_value());
     const Chapter& source = typography_preview ? typography_preview->chapter : chapter;

@@ -72,6 +72,7 @@ inline constexpr int kLibraryCoverWidth = 184, kLibraryCoverHeight = 250;
 inline constexpr auto kLockScreenPrepareBudget = std::chrono::seconds(20);
 std::size_t readable_offset(const Chapter& source, std::size_t start, bool author = false);
 std::size_t restore_readable_offset(const Chapter& source, std::size_t start);
+bool starts_section(const Chapter& source, std::size_t start, bool author = false);
 const DocumentImage* image_at(const Chapter& source, std::size_t start);
 graphics::Page plan_content(graphics::Font& font, const Chapter& source, std::size_t start,
                             const graphics::LayoutSpec& spec, bool collect,

@@ -549,9 +549,16 @@ struct ReaderApp::Impl final : DisplayBackend {
     void poll_covers(bool input_pending);
     void schedule_library_details();
     std::vector<Hit> hits, links;
-    std::optional<Anchor> link_return, confirmed_link_return;
+    struct ReturnPoint {
+        Anchor anchor;
+        std::size_t page_end;
+        bool expires_on_page_turn;
+    };
+    static constexpr std::size_t max_return_points = 8;
+    std::vector<ReturnPoint> return_points, confirmed_return_points;
+    bool has_return_bar() const { return !return_points.empty(); }
+    void remember_return_point(bool expires_on_page_turn);
     sync::PartPosition confirmed_page_end;
-    bool sync_return = false, confirmed_sync_return = false;
     struct PageBoundary {
         std::size_t chapter, start, end;
         std::uint32_t part;
@@ -563,9 +570,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         const auto next = readable_offset(end);
         for (const auto& entry : entries)
             if (entry.chapter == chapter_index && entry.part == chapter.part &&
-                entry.return_bar == link_return.has_value() && entry.start == start && entry.end == next) return;
+                entry.return_bar == has_return_bar() && entry.start == start && entry.end == next) return;
         if (entries.size() == 64) entries.erase(entries.begin());
-        entries.push_back({chapter_index, start, next, chapter.part, link_return.has_value(),
+        entries.push_back({chapter_index, start, next, chapter.part, has_return_bar(),
                            next == chapter.text.size(), chapter.last_part});
     }
     std::size_t chapter_index = 0, offset = 0, library_page = 0, toc_page = 0;
@@ -1069,7 +1076,7 @@ struct ReaderApp::Impl final : DisplayBackend {
             return;
         }
         body_canvas = canvas;
-        body_spec = reading_layout(settings, link_return.has_value());
+        body_spec = reading_layout(settings, has_return_bar());
         body_links = links;
         body_bookmarked = bookmarked(page.start, page.end);
         abandon_content();
@@ -1899,8 +1906,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         return memory_error(detail) ? tr("本章内容过大，设备内存不足，无法显示。") : trf("章节读取失败。{reason}。", {{"reason", reason(detail, tr("无法解析文件内容"))}});
     }
     void restore_after_empty_turn(bool forward) {
-        link_return = confirmed_link_return;
-        sync_return = confirmed_sync_return;
+        return_points = confirmed_return_points;
         view = View::Reading;
         if (recover_body() && forward && view == View::Reading) draw_book_end();
     }
@@ -2237,9 +2243,9 @@ struct ReaderApp::Impl final : DisplayBackend {
         for (const auto* entries : {&page_history, &computed_pages})
             for (auto i = entries->rbegin(); i != entries->rend(); ++i)
                 if (i->chapter == chapter_index && i->part == chapter.part &&
-                    i->return_bar == link_return.has_value() && i->end == limit && i->start < limit)
+                    i->return_bar == has_return_bar() && i->end == limit && i->start < limit)
                     return i->start;
-        if (link_return || chapter_index >= counted_live.size() || !counted_live[chapter_index] ||
+        if (has_return_bar() || chapter_index >= counted_live.size() || !counted_live[chapter_index] ||
             chapter.part >= chapter_pages[chapter_index].size()) return std::nullopt;
         const auto& starts = chapter_pages[chapter_index][chapter.part];
         const auto i = std::lower_bound(starts.begin(), starts.end(), limit);
@@ -2249,7 +2255,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     bool paginate(std::size_t limit, std::size_t &previous) {
         if (const auto cached = previous_page(limit)) { previous = *cached; return true; }
-        const auto spec = reading_layout(settings, link_return.has_value());
+        const auto spec = reading_layout(settings, has_return_bar());
         std::size_t start = 0;
         previous = 0;
         while (start < limit) {
@@ -2288,10 +2294,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     Action queued_page_turn(const AppInput& input) const;
     void turn(bool forward, PageTurnOrigin origin);
-    void expire_sync_return() {
-        if (!sync_return) return;
-        link_return.reset();
-        sync_return = false;
+    void expire_return_points() {
+        if (has_return_bar() && return_points.back().expires_on_page_turn) return_points.clear();
     }
     static constexpr int kToolbarIds[] = {Contents, Typography, Sync, Refresh, Back};
     static constexpr const char* kToolbarLabels[] = {"目录", "排版", "同步", "刷新", "收起"};
@@ -2349,6 +2353,7 @@ struct ReaderApp::Impl final : DisplayBackend {
     void jump_to_toc(std::size_t index, bool reversible);
     void jump_to_position(const chapter_jump::Position& position);
     void show_source_byte_jump(std::size_t start);
+    void show_fragment_jump(std::size_t start);
     void draw_contents_jump();
     void draw_bookmarks();
     void draw_contents();

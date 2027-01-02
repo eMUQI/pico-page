@@ -26,8 +26,7 @@ void ReaderApp::Impl::error(const std::string &text_in, const std::string &retry
         network::release(wifi_hold);
     }
     cancel_sync();
-    link_return = confirmed_link_return;
-    sync_return = confirmed_sync_return;
+    return_points = confirmed_return_points;
     message = detail;
     retry_path = repeatable ? retry : "";
     std::size_t split = std::string::npos, mark = 0;
@@ -520,10 +519,9 @@ void ReaderApp::Impl::jump_to_toc(std::size_t index, bool reversible) {
         return;
     }
     if (reversible && session.visible_record()) {
-        link_return = session.visible_record()->anchor;
-        sync_return = true;
+        remember_return_point(true);
         clear_page_history();
-    }
+    } else return_points.clear();
     const auto& txt_headings = document.metadata().txt_headings;
     if (index < txt_headings.size()) {
         const auto& heading = txt_headings[index];
@@ -535,13 +533,12 @@ void ReaderApp::Impl::jump_to_toc(std::size_t index, bool reversible) {
         begin_chapter(target, 0, ContentJob::Target::Fragment, 0, PageTurnOrigin::Middle, {}, item.fragment);
     } else {
         std::uint32_t position = 0;
-        if (seek_fragment(target, item.fragment, position, tr("目录项指向的位置不存在"))) show_page(position);
+        if (seek_fragment(target, item.fragment, position, tr("目录项指向的位置不存在"))) show_fragment_jump(position);
     }
 }
 
 void ReaderApp::Impl::jump_to_position(const chapter_jump::Position& position) {
-    link_return = session.visible_record()->anchor;
-    sync_return = true;
+    remember_return_point(true);
     clear_page_history();
     using Kind = chapter_jump::PositionKind;
     if (async_content) {
@@ -565,12 +562,36 @@ void ReaderApp::Impl::jump_to_position(const chapter_jump::Position& position) {
 void ReaderApp::Impl::show_source_byte_jump(std::size_t start) {
     const auto target_offset = settings.original_epub ? restore_readable_offset(chapter, start) : readable_offset(start);
     Anchor target;
-    if (sync_return && link_return && chapter.anchor_at(static_cast<std::uint32_t>(target_offset), target) &&
-        target == *link_return) {
-        link_return = confirmed_link_return;
-        sync_return = confirmed_sync_return;
+    if (has_return_bar() && chapter.anchor_at(static_cast<std::uint32_t>(target_offset), target) &&
+        target == return_points.back().anchor)
+        return_points = confirmed_return_points;
+    show_page(start);
+}
+
+void ReaderApp::Impl::show_fragment_jump(std::size_t start) {
+    if (return_points.size() > 1) {
+        const auto previous = return_points.end() - 2;
+        const auto target = readable_offset(start);
+        std::uint32_t previous_start = 0;
+        if (chapter.offset_for(previous->anchor, previous_start) && target >= previous_start && target < previous->page_end) {
+            return_points.erase(previous, return_points.end());
+            show_page(previous_start);
+            return;
+        }
+    }
+    if (has_return_bar() && (return_points.back().expires_on_page_turn ||
+                             starts_section(chapter, start, settings.original_epub))) {
+        return_points.erase(return_points.begin(), return_points.end() - 1);
+        return_points.back().expires_on_page_turn = true;
     }
     show_page(start);
+}
+
+void ReaderApp::Impl::remember_return_point(bool expires_on_page_turn) {
+    if (expires_on_page_turn) return_points.clear();
+    if (!session.visible_record()) return;
+    if (return_points.size() == max_return_points) return_points.erase(return_points.begin());
+    return_points.push_back({session.visible_record()->anchor, page.end, expires_on_page_turn});
 }
 
 void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
@@ -681,6 +702,7 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (view != View::Contents || !bookmarks_usable() || index >= bookmarks.bookmarks.size()) return;
         reset_contents_jump();
         const auto target = bookmarks.bookmarks[index].anchor;
+        return_points.clear();
         if (async_content) { clear_page_history(); begin_seek(target); return; }
         std::uint32_t position;
         if (!seek(target, position, tr("书签位置无法恢复，原书内容可能已更改"))) return;
@@ -719,22 +741,21 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
             error(tr("链接目标不在正文中"));
             return;
         }
-        const auto origin = session.visible_record();
-        if (!origin)
+        if (!session.visible_record())
             return;
+        const auto& toc = document.toc();
+        remember_return_point(false);
+        return_points.back().expires_on_page_turn = std::any_of(toc.begin(), toc.end(), [&](const auto& entry) {
+            return entry.resource == link.resource && entry.fragment == link.fragment;
+        });
+        clear_page_history();
         if (async_content) {
-            if (!link_return) link_return = origin->anchor;
-            clear_page_history();
             begin_chapter(index, 0, ContentJob::Target::Fragment, 0, PageTurnOrigin::Middle, {}, link.fragment);
             return;
         }
         std::uint32_t target = 0;
-        if (!seek_fragment(index, link.fragment, target, tr("链接指向的位置不存在")))
-            return;
-        if (!link_return)
-            link_return = origin->anchor;
-        clear_page_history();
-        show_page(target);
+        if (seek_fragment(index, link.fragment, target, tr("链接指向的位置不存在")))
+            show_fragment_jump(target);
         return;
     }
     if (id >= TocBase && id < TocToggleBase) {
@@ -782,15 +803,14 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         message.clear(); draw_about();
         break;
     case LinkReturn: {
-        if (!link_return)
+        if (!has_return_bar())
             return;
-        const auto target = *link_return;
-        if (async_content) { link_return.reset(); sync_return = false; clear_page_history(); begin_seek(target); return; }
+        const auto target = return_points.back().anchor;
+        return_points.pop_back();
+        if (async_content) { clear_page_history(); begin_seek(target); return; }
         std::uint32_t target_offset;
         if (!seek(target, target_offset, tr("原位置无法恢复")))
             return;
-        link_return.reset();
-        sync_return = false;
         clear_page_history();
         show_page(target_offset);
         return;
@@ -1136,17 +1156,15 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         }
         const auto target = *remote_anchor;
         if (async_content) {
-            const auto origin = session.visible_record();
             cancel_sync();
-            if (origin) { link_return = origin->anchor; sync_return = true; }
+            remember_return_point(true);
             clear_page_history(); begin_seek(target); return;
         }
         std::uint32_t start;
         if (!seek(target, start, tr("云端位置无法恢复")))
             return;
-        const auto origin = session.visible_record();
         cancel_sync();
-        if (origin) { link_return = origin->anchor; sync_return = true; }
+        remember_return_point(true);
         clear_page_history();
         show_page(start);
         return;
@@ -1413,7 +1431,7 @@ void ReaderApp::Impl::navigate(Action action) {
         reset_contents_jump();
         show_current_page();
     } else if (action == Action::Back) {
-        if (view == View::Reading) control(link_return ? LinkReturn : Library);
+        if (view == View::Reading) control(has_return_bar() ? LinkReturn : Library);
         else if (view == View::Library && folder.empty() && !organizer.active) control(Tools);
         else back();
     } else if (action == Action::Home) {
@@ -1542,7 +1560,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
             }
             const bool preview = request.preview;
             const bool mapping = kind == ContentJob::Kind::MapUpload || kind == ContentJob::Kind::MapDownload;
-            const bool resume_reading = kind == ContentJob::Kind::Chapter && (sync_return || confirmed_sync_return);
+            const bool resume_reading = kind == ContentJob::Kind::Chapter && !preview && (has_return_bar() || !confirmed_return_points.empty());
             abandon_content();
             if (kind == ContentJob::Kind::StorageScan || kind == ContentJob::Kind::ClearCache) {
                 storage_usage.books.reset(); storage_usage.cache.reset(); storage_usage.available.reset();
@@ -1550,8 +1568,7 @@ void ReaderApp::Impl::input(const AppInput &input) {
                 draw_storage(); overlay(); return;
             }
             if (kind == ContentJob::Kind::ImageViewer) { close_image_viewer(); return; }
-            link_return = confirmed_link_return;
-            sync_return = confirmed_sync_return;
+            return_points = confirmed_return_points;
             if (resume_reading) { recover_body(); return; }
             if (kind == ContentJob::Kind::LockScreenList || kind == ContentJob::Kind::LockScreenPreview) draw_power();
             else if (mapping) { sync_cancelled(); draw_sync(); }

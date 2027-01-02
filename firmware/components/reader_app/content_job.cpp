@@ -64,6 +64,14 @@ std::size_t readable_offset(const Chapter& source, std::size_t start, bool autho
     }
     return source.text.size();
 }
+bool starts_section(const Chapter& source, std::size_t start, bool author) {
+    const auto position = readable_offset(source, start, author);
+    if (source.part == 0 && position == readable_offset(source, 0, author)) return true;
+    const auto block = std::find_if(source.blocks.begin(), source.blocks.end(),
+        [&](const TextBlock& candidate) { return position < candidate.end; });
+    return block != source.blocks.end() && position >= block->begin && block->kind == BlockKind::Heading;
+}
+
 std::size_t restore_readable_offset(const Chapter& source, std::size_t start) {
     const auto next = readable_offset(source, start, true);
     if (next < source.text.size() || start >= source.text.size()) return next;
