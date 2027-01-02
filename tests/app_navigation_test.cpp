@@ -192,9 +192,17 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
            app.control_bounds_for_test(Control::WifiJoinDone));
     const auto calibrated = app.canvas().pixels();
     shot("wifi-joined-calibrated-zh-Hans", app);
+    assert(!app.control_bounds_for_test(Control::WifiClock) && !app.control_bounds_for_test(Control::WifiClockCancel));
 
-    driver.tap(Control::WifiClock); driver.present();
-    clock = app.take_wifi_request(); assert(clock && network::live(clock->cancelled));
+    driver.tap(Control::WifiJoinDone); driver.present();
+    driver.tap(Control::WifiManage); driver.present(); driver.tap(Control::WifiSavedBase); driver.present();
+    driver.tap(Control::WifiUpdatePassword); driver.present(); type("qwe");
+    driver.type_key("123"); driver.present(); type("12345");
+    driver.type_key("\n"); driver.present();
+    join = app.take_wifi_request(); assert(join && join->kind == WifiOperation::Kind::Join);
+    app.complete_wifi(join->id, {}, ""); driver.present();
+    clock = app.take_wifi_request();
+    assert(clock && clock->kind == WifiOperation::Kind::Clock && clock->cancelled == join->cancelled);
     driver.tap(Control::WifiClockCancel); driver.present(); assert(!network::live(clock->cancelled));
     app.complete_wifi(clock->id, {}, ""); driver.present();
     driver.tap(Control::WifiClock); driver.present();

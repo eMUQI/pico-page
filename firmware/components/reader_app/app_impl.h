@@ -427,7 +427,8 @@ struct ReaderApp::Impl final : DisplayBackend {
     std::size_t wifi_add_page = 0;
     provision::WifiCredentials join_draft;
     bool join_manual = false, join_open = false, join_secured = false;
-    bool join_link = false, join_clock_failed = false;
+    bool join_link = false;
+    ClockFeedback join_clock = ClockFeedback::Idle;
     WifiPage join_origin = WifiPage::Add;
     LinkFailure join_failure = LinkFailure::None;
     std::string join_error;
@@ -2606,7 +2607,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         if (kind == WifiOperation::Kind::Clock) clock_from_sync = view == View::Sync;
         wifi_request = WifiOperation{kind, wifi_worker, std::move(targets), hold};
         wifi_notice.clear();
-        join_clock_failed = false;
+        join_clock = ClockFeedback::Idle;
     }
     void connect_wifi() {
         std::string problem;

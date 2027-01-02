@@ -884,6 +884,7 @@
     {"时区未保存，请检查 TF 卡后重试。", "Time zone not saved. Check TF card. Retry."},
     {"时长为估计值。默认在同一页累计满 5 秒后计入，最多计 120 秒；打开菜单暂停，回到同页继续。未校时的记录计入总时长，日期未知。", "Time is estimated. By default, a page counts after 5 seconds, up to 120 seconds. Menus pause the timer. Returning to the same page resumes it. Reading with an unset clock counts toward the total under Unknown date."},
     {"时间", "Time"},
+    {"时间已校准", "Time synced"},
     {"时间已校准。", "Time synced."},
     {"时间异常", "Clock mismatch"},
     {"时间未校准，暂无法按日汇总", "Clock not set. Daily breakdown unavailable."},
