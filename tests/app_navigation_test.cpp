@@ -190,6 +190,7 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     app.complete_wifi(clock->id, {}, "", LinkFailure::None, true); driver.present();
     assert(!network::live(clock->cancelled) && app.canvas().pixels() != calibrating &&
            app.control_bounds_for_test(Control::WifiJoinDone));
+    const auto calibrated = app.canvas().pixels();
     shot("wifi-joined-calibrated-zh-Hans", app);
 
     driver.tap(Control::WifiClock); driver.present();
@@ -199,7 +200,10 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.tap(Control::WifiClock); driver.present();
     clock = app.take_wifi_request(); assert(clock);
     app.complete_wifi(clock->id, {}, "时间未校准，请检查互联网连接后重试。"); driver.present();
-    assert(app.control_bounds_for_test(Control::WifiJoinDone));
+    assert(app.control_bounds_for_test(Control::WifiJoinDone) && app.control_bounds_for_test(Control::WifiClock));
+    assert(app.canvas().pixels() != calibrated);
+    for (int y = 540; y < 1080; ++y)
+        for (int x = 36; x < 648; ++x) assert(app.canvas().pixel(x, y) == 15);
     shot("wifi-joined-clock-failed-zh-Hans", app);
     driver.tap(Control::WifiClock); driver.present();
     clock = app.take_wifi_request(); assert(clock);

@@ -168,6 +168,7 @@ void ReaderApp::Impl::draw_wifi() {
         int y = headline(trf("已连接「{network}」", {{"network", join_draft.ssid}}), 140) + 24;
         y += paragraph(trf("网络已保存，现在共 {count} 个。", {{"count", saved_count}}), y) + 40;
         std::vector<Row> items{wifi_clock_row()};
+        if (join_clock_failed) items.front().description = tr("没有取得网络时间");
         if (!badge_configured) items.push_back({SyncSettings, tr("设置 KOReader 同步"), tr("还没有设置")});
         y = rows(y, items, 112) + 40;
         if (!clock_running() && !wifi_notice.empty()) paragraph(wifi_notice, y, 24);
