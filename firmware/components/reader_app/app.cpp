@@ -78,7 +78,7 @@ void ReaderApp::Impl::apply_typography() {
         effective.margin_x_px != settings.margin_x_px ||
         effective.paragraph_gap_lines != settings.paragraph_gap_lines ||
         effective.indent_chars != settings.indent_chars;
-    settings = effective;
+    adopt_settings(effective);
     ContentCacheEntry applied_cache;
     if (mode_changed) {
         chapter_index = typography_preview->chapter_index;

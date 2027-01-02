@@ -875,14 +875,21 @@ int main() {
     assert(store.load_settings().settings.fast_full_refresh_pages == 3 && get(global).find("# idle") != std::string::npos);
     const auto reading_sleep = get(global);
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
-    preview.sleep_hide_book = true;
+    assert(!preview.fine_text_edges && reading_sleep.find("fine_text_edges") == std::string::npos);
+    preview.sleep_hide_book = preview.fine_text_edges = true;
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
     snapshot = store.settings_snapshot(); assert(snapshot.config.settings.sleep_hide_book && get(global).find("sleep_hide_book = true") != std::string::npos);
-    preview.sleep_hide_book = false;
+    assert(snapshot.config.settings.fine_text_edges && get(global).find("fine_text_edges = true") != std::string::npos);
+    assert(store.load_settings(book).settings.fine_text_edges);
+    put(book_settings, "schema_version=1\n[display]\nfine_text_edges=false\n");
+    config = store.load_settings(book);
+    assert(config.settings.fine_text_edges && config.diagnostics[0].field == "display.fine_text_edges");
+    put(book_settings, "schema_version=1\n");
+    preview.sleep_hide_book = preview.fine_text_edges = false;
     preview.sleep_screen = ReaderSettings{}.sleep_screen;
     assert(store.apply_settings(snapshot, preview, false, error) == StoreStatus::Ok);
     assert(store.load_settings().settings.sleep_screen == ReaderSettings{}.sleep_screen && get(global).find("sleep_screen") == std::string::npos &&
-           get(global).find("sleep_hide_book") == std::string::npos);
+           get(global).find("sleep_hide_book") == std::string::npos && get(global).find("fine_text_edges") == std::string::npos);
     put(global, reading_sleep);
     snapshot = store.settings_snapshot(); preview = snapshot.config.settings;
     preview.library_view = "grid";

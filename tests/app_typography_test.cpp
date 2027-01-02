@@ -553,6 +553,65 @@ static void fullscreen_reading_test(const fs::path& root, const fs::path& font) 
     }
 }
 
+static void fine_text_edges_test(const fs::path& root, const fs::path& font) {
+    const std::string book = "Books/sample.txt";
+    const auto config = root / "PicoPage/settings.toml";
+    std::string text;
+    for (int i = 0; i < 100; ++i) text += "清晨的光越过屋顶，沿河的街道渐渐醒来。\n";
+    write(root / book, text);
+    fs::create_directories(root / "Fonts");
+    fs::copy_file(font, root / "Fonts/LXGWWenKai-Regular.ttf");
+    const auto light_pixels = [](const ReaderApp& app) {
+        int count = 0;
+        for (int y = 64; y < 1128; ++y)
+            for (int x = 0; x < 684; ++x) count += app.canvas().pixel(x, y) > 9 && app.canvas().pixel(x, y) < 15;
+        return count;
+    };
+    const auto open_settings = [](Driver& driver) {
+        driver.tap(342, 500); driver.present();
+        driver.tap(Control::Library); driver.present(); driver.complete_content();
+        driver.tap(Control::Settings); driver.present();
+        driver.tap(Control::Refresh); driver.present();
+    };
+    {
+        ReaderApp app(root.string(), "edges", true, true);
+        Driver driver{app};
+        assert(app.initialize()); driver.present();
+        opened(app, book); driver.present(); driver.complete_content();
+        const auto position = app.saved_record()->anchor;
+        const auto reduced = app.canvas().pixels();
+        assert(!light_pixels(app));
+        open_settings(driver);
+        const auto page = app.canvas().pixels();
+        const auto source = read(config);
+        fs::create_directory(config.string() + ".tmp");
+        driver.tap(Control::FineTextEdges); driver.present();
+        assert(read(config) == source);
+        fs::remove(config.string() + ".tmp");
+        driver.close(); driver.present();
+        opened(app, book); driver.present(); driver.complete_content();
+        assert(app.canvas().pixels() == reduced);
+        open_settings(driver);
+        driver.tap(Control::FineTextEdges); driver.present();
+        assert(app.view() == View::Refresh && app.canvas().pixels() != page);
+        assert(read(config).find("fine_text_edges = true") != std::string::npos);
+        opened(app, book); driver.present(); driver.complete_content();
+        assert(light_pixels(app) && app.saved_record()->anchor == position);
+    }
+    {
+        ReaderApp app(root.string(), "edges", true, true);
+        Driver driver{app};
+        assert(app.initialize()); driver.present();
+        opened(app, book); driver.present(); driver.complete_content();
+        assert(light_pixels(app));
+        open_settings(driver);
+        driver.tap(Control::FineTextEdges); driver.present();
+        assert(read(config).find("fine_text_edges") == std::string::npos);
+        opened(app, book); driver.present(); driver.complete_content();
+        assert(!light_pixels(app));
+    }
+}
+
 static void reading_defaults_test(const fs::path& root, const fs::path& fixtures, const fs::path& font) {
     const std::string epub = "Books/book.epub", txt = "Books/sample.txt";
     fs::create_directories(root / "Books");
@@ -1025,6 +1084,7 @@ void run_app_typography_suite(const Context& ctx) {
     original_epub_test(card / "OriginalEpub", fixtures, ctx.font);
     typography_overrides_test(card / "TypographyOverrides", fixtures, ctx.font);
     fullscreen_reading_test(card / "FullscreenReading", ctx.font);
+    fine_text_edges_test(card / "FineTextEdges", ctx.font);
     reading_defaults_test(card / "ReadingDefaults", fixtures, ctx.font);
     font_picker_test(card / "FontPickerSync", fixtures, ctx.font, false);
     font_picker_test(card / "FontPickerAsync", fixtures, ctx.font, true);

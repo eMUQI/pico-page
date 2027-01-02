@@ -144,7 +144,8 @@ enum Control {
     OrganizeFolderBase = 59000, OrganizeNameBase = 59200,
     KeysOpen = 60000, KeyBindingBase, KeyActionBase = 60010, KeysReset = 60020, LibraryHome,
     PrivacySettings = 60100, PrivacyHideBook, PrivacyLock, PrivacyShelf, PrivacyChange,
-    PasscodeBackspace, PasscodeDigitBase = 60110
+    PasscodeBackspace, PasscodeDigitBase = 60110,
+    FineTextEdges = 60200
 };
 static_assert(ContentsBookmarks < EntryBase);
 

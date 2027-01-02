@@ -962,6 +962,16 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (async_content) { open(detail_path); return; }
         defer(tr("正在打开书籍…"), [this] { open(detail_path); });
         return;
+    case FineTextEdges: {
+        auto values = edit_snapshot.config.settings;
+        values.fine_text_edges = !values.fine_text_edges;
+        if (!store_refresh(values)) return;
+        adopt_settings(store.load_settings(book_path).settings);
+        clear_body_cache();
+        clear_prefetch();
+        draw_reading_settings();
+        break;
+    }
     case PageEffects:
         draw_page_effects();
         break;

@@ -55,7 +55,7 @@ bool ReaderApp::Impl::finish_open(const std::string& path, ContentJob::Result* l
     last_recorded.clear();
     recent_save_failed = false;
     const auto configuration = loaded ? loaded->configuration : store.load_settings(path);
-    settings = configuration.settings;
+    adopt_settings(configuration.settings);
     load_fonts();
     clear_page_history();
     reset_pages();

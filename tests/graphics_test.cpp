@@ -432,6 +432,25 @@ int main(int argc, char** argv) {
     assert(font.draw(canvas, U'中', 40, 80));
     assert(canvas.pixels() == regular);
     canvas.clear();
+    for (const std::uint8_t ink : {1, 4}) {
+        for (const int x : {40, 41}) {
+            Canvas fine, reduced;
+            assert(font.draw(reduced, U'读', x, 80, ink));
+            set_text_edges(TextEdges::Fine);
+            assert(font.draw(fine, U'读', x, 80, ink));
+            set_text_edges(TextEdges::Reduced);
+            int snapped = 0;
+            for (int row = 0; row < 120; ++row) {
+                for (int column = 0; column < 120; ++column) {
+                    const auto before = fine.pixel(column, row), after = reduced.pixel(column, row);
+                    assert(after <= 9 || after == 15);
+                    if (before <= 9 || before == 15) assert(after == before);
+                    else ++snapped;
+                }
+            }
+            assert(snapped);
+        }
+    }
     std::u32string text;
     const auto paragraph = decode_utf8("中文阅读：完整行分页。中文﹐中文﹒中文﹖中文﹗“中文”。English words stay together where possible.\n");
     for (int i = 0; i < 50; ++i) text += paragraph;

@@ -299,6 +299,10 @@ struct ReaderApp::Impl final : DisplayBackend {
     }
     void prepare_next(const std::function<bool()>& stop);
     ReaderSettings settings, draft;
+    void adopt_settings(const ReaderSettings& values) {
+        settings = values;
+        graphics::set_text_edges(values.fine_text_edges ? graphics::TextEdges::Fine : graphics::TextEdges::Reduced);
+    }
     struct TypographyPreview {
         Chapter chapter;
         graphics::AuthorFonts fonts;
@@ -1660,7 +1664,7 @@ struct ReaderApp::Impl final : DisplayBackend {
         refresh_badge_config();
         if (!ui.open_fallback()) return false;
         const auto configuration = store.load_settings();
-        settings = configuration.settings;
+        adopt_settings(configuration.settings);
         if (!configuration.diagnostics.empty()) settings.statistics.enabled = false;
         adopt_statistics_options(settings.statistics);
         library_grid = settings.library_view == "grid";

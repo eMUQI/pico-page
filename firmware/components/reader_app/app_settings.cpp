@@ -340,7 +340,10 @@ void ReaderApp::Impl::draw_reading_settings() {
     items.push_back({DictionaryOpen, tr("离线词典"), "", settings.dictionary_enabled.empty() ? std::string(tr("未启用"))
         : trf("已启用 {count} 套", {{"count", std::to_string(settings.dictionary_enabled.size())}})});
     items.push_back({KeysOpen, tr("按键"), "", values.keys == KeySettings{} ? tr("默认") : tr("已自定义")});
-    rows(684, items);
+    const int edges_top = rows(652, items, 80);
+    rule(edges_top - 2);
+    rows(edges_top, {{FineTextEdges, tr("精细字形"), tr("文字更柔和，翻页稍慢"), "",
+                      values.fine_text_edges ? Row::Trail::On : Row::Trail::Off}}, 108);
     action({FullRefresh, tr("立即全刷")});
 }
 
