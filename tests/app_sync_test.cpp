@@ -602,6 +602,62 @@ static void mapped_chapter_test(const fs::path& book) {
     assert(job.result.error.empty() && job.result.mapped_anchor == anchor && job.result.mapped_toc_entry == std::optional<std::size_t>(1));
 }
 
+static void sync_displayed_position_test(const fs::path& root, const fs::path& fixtures) {
+    fs::create_directories(root / "Books");
+    fs::copy_file(fixtures / "multi-part.epub", root / "Books/book.epub");
+    write(root / "PicoPage/sync.toml", kSyncConfig);
+    write(root / "PicoPage/network.toml", "schema_version=2\n[[wifi]]\nssid='home'\npassword='password'\n");
+    use_unified_footer_layout(root);
+    ReaderApp app(root.string(), "sync-displayed", true, true); Driver driver{app};
+    assert(app.initialize()); driver.present();
+    opened(app, "Books/book.epub");
+    const auto first = app.pending_frame()->anchor;
+    app.complete_frame(true);
+    const auto show = [&] {
+        unsigned spins = 0;
+        while (app.pending_frame()) if (app.prepare_frame()) app.complete_frame(true); else poll_pause(spins);
+    };
+    const auto finish_save = [&] {
+        unsigned spins = 0;
+        while (app.save_busy()) { app.poll_background(); show(); poll_pause(spins); }
+    };
+    EpubDocument document;
+    std::string pointer, error;
+    double fraction = 0;
+    assert(document.open((root / "Books/book.epub").string(), error) &&
+           sync::map_upload_position(document, first, 20260812, pointer, fraction, error));
+    const auto answer = [&](const NetworkOperation& request) {
+        app.complete_network(request.id, 200, "{\"progress\":\"" + pointer + "\",\"percentage\":0}", "");
+        unsigned spins = 0;
+        while (app.pending_frame() || app.content_busy()) { show(); app.poll_background(); poll_pause(spins); }
+    };
+
+    ContentJob::delay_starts_for_test(ContentJob::Kind::SaveProgress, std::chrono::milliseconds(300));
+    app.save_progress(); assert(app.save_busy());
+    ContentJob::delay_starts_for_test(ContentJob::Kind::SaveProgress, std::chrono::milliseconds{});
+    driver.key(Input::K3);
+    const auto second = app.pending_frame()->anchor;
+    show();
+    driver.tap(342, 500); show();
+    driver.tap(Control::Sync); show();
+    driver.tap(Control::SyncCheck); show();
+    const auto unsaved = app.take_network_request();
+    assert(unsaved && app.save_busy());
+    finish_save();
+    assert(app.saved_record()->anchor == first && second != first && app.save_due());
+    answer(*unsaved);
+    assert(std::string(app.sync_state()) == "different" && app.control_bounds_for_test(Control::SyncJump) &&
+           app.control_bounds_for_test(Control::SyncUpload));
+
+    driver.close(); driver.present(); driver.complete_content();
+    driver.key(Input::K1); driver.present(); driver.complete_content();
+    app.save_progress(); finish_save();
+    assert(app.saved_record()->anchor == first && !app.save_due());
+    driver.sync_view();
+    answer(driver.check_remote());
+    assert(std::string(app.sync_state()) == "same");
+}
+
 void run_app_sync_suite(const Context& ctx) {
     mapped_chapter_test(ctx.fixtures / "multi-part.epub");
     const fs::path& card = ctx.card;
@@ -611,6 +667,7 @@ void run_app_sync_suite(const Context& ctx) {
     sync_clock_format_test();
     sync_clock_panel_test(card / "SyncClock", fixtures);
     sync_upload_readback_test(card / "SyncBookScope", fixtures);
+    sync_displayed_position_test(card / "SyncDisplayed", fixtures);
     sync_panel_localization_test(card / "SyncLocalization", fixtures, sync_config);
     for (const bool async : {false, true}) {
         const auto root = card / (async ? "SyncReturnAsync" : "SyncReturnSync");
