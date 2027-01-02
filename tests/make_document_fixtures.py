@@ -618,13 +618,14 @@ def generate(directory: Path) -> None:
         '<p><a href="chapter1.xhtml#missing">失效链接</a></p><p><a href="chapter1.xhtml#section1">小节</a></p>'
         '<p><a href="chapter2.xhtml#plain2">段落标题</a></p><p><a href="chapter2.xhtml#ref3">参见正文</a></p></body></html>')
     return_links["EPUB/nav.xhtml"] = return_links["EPUB/nav.xhtml"].replace(
-        "</ol>", '<li><a href="chapter2.xhtml#plain2">段落标题</a></li></ol>')
+        "</ol>", '<li><a href="chapter2.xhtml#plain2">段落标题</a></li><li><a href="chapter2.xhtml#section2">小节</a></li></ol>')
     for chapter, name in enumerate(("first", "second"), 1):
         return_links[f"EPUB/chapter{chapter}.xhtml"] = f'<html><body><h1 id="{name}">{name}</h1>' + "".join(
-            (f'<h2 id="section{chapter}">小节</h2><p id="plain{chapter}">段落标题</p>' if i == 10 else "") +
+            (f'<h2 id="section{chapter}">小节<a href="notes.xhtml#n30">注</a></h2>'
+             f'<p id="plain{chapter}">段落标题</p>' if i == 10 else "") +
             f'<p>{"正文内容" * 20}<a id="ref{i}" href="notes.xhtml#n{i}">注{i}</a></p>' for i in range(30)) + "</body></html>"
     return_links["EPUB/notes.xhtml"] = "<html><body><h1>注释</h1>" + "".join(
-        f'<p id="n{i}"><a href="chapter1.xhtml#ref{i}">返回{i}</a>，<a href="#n{i + 1}">参见</a>。{"注释内容" * 300}</p>'
+        f'<p id="n{i}"><a href="{"chapter2.xhtml#section2" if i == 30 else f"chapter1.xhtml#ref{i}"}">返回{i}</a>，<a href="#n{i + 1}">参见</a>。{"注释内容" * 300}</p>'
         for i in range(31)) + "</body></html>"
     write_fixture(directory / "return-links.epub", return_links)
 

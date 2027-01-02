@@ -2093,6 +2093,18 @@ static void link_return_test(const fs::path& root, const fs::path& fixtures, boo
         turn(false);
         assert(!has_return() && anchor() == contents_page);
     }
+    open_contents(driver);
+    driver.tap(Control::TocBase + 3); settle();
+    const auto listed_heading = anchor();
+    follow(10);
+    assert(has_return() && anchor().resource == "EPUB/notes.xhtml");
+    follow(back_link(30));
+    assert(!has_return() && anchor() == listed_heading);
+    open_contents(driver);
+    driver.tap(Control::TocBase); settle();
+    turn(false);
+    assert(anchor() == contents_page);
+
     follow(5);
     turn(true);
     const auto second_chapter_page = anchor();

@@ -579,7 +579,8 @@ void ReaderApp::Impl::show_fragment_jump(std::size_t start) {
             return;
         }
     }
-    if (has_return_bar() && starts_section(chapter, start, settings.original_epub)) {
+    if (has_return_bar() && (return_points.back().expires_on_page_turn ||
+                             starts_section(chapter, start, settings.original_epub))) {
         return_points.erase(return_points.begin(), return_points.end() - 1);
         return_points.back().expires_on_page_turn = true;
     }
@@ -743,9 +744,10 @@ void ReaderApp::Impl::control(int id, PageTurnOrigin turn_origin) {
         if (!session.visible_record())
             return;
         const auto& toc = document.toc();
-        remember_return_point(std::any_of(toc.begin(), toc.end(), [&](const auto& entry) {
+        remember_return_point(false);
+        return_points.back().expires_on_page_turn = std::any_of(toc.begin(), toc.end(), [&](const auto& entry) {
             return entry.resource == link.resource && entry.fragment == link.fragment;
-        }));
+        });
         clear_page_history();
         if (async_content) {
             begin_chapter(index, 0, ContentJob::Target::Fragment, 0, PageTurnOrigin::Middle, {}, link.fragment);
