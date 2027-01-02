@@ -226,6 +226,12 @@ int main() {
     assert(holds.retained());
     network::release(next);
     assert(!holds.retained());
+    auto joined = std::make_shared<std::atomic_bool>(false);
+    holds.await_decision(joined, 2000);
+    holds.forget_decision(next);
+    assert(holds.retained());
+    holds.forget_decision(joined);
+    assert(!holds.retained() && network::live(joined));
     holds.manual = std::make_shared<std::atomic_bool>(false);
     holds.manual_suspended = true;
     assert(!holds.retained() && network::live(holds.manual));

@@ -158,6 +158,13 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     driver.type_key("\n"); driver.present();
     join = app.take_wifi_request();
     assert(join && join->targets.networks[0].password == "qwe12345");
+    fs::create_directories(network_file.string() + ".tmp");
+    app.complete_wifi(join->id, {}, ""); driver.present();
+    assert(!network::live(join->cancelled) && !app.take_wifi_request() && !fs::exists(network_file));
+    fs::remove(network_file.string() + ".tmp");
+    driver.tap(Control::WifiJoinRetry); driver.present();
+    join = app.take_wifi_request();
+    assert(join && join->targets.networks[0].password == "qwe12345");
     app.show_wifi({1, WifiPhase::Connected, "Office-2.4", "", false}); app.poll_background();
     assert(!app.pending_frame() && !fs::exists(network_file));
     const AppInput::TouchBounds done_tap{290, 1130, 310, 1150};
@@ -169,12 +176,40 @@ static void network_setup_test(const fs::path& root, const fs::path& fixtures, b
     assert(app.accepts_tap_during_refresh(done_tap) && !app.accepts_tap_during_refresh(cancel_tap));
     const auto done = app.control_bounds_for_test(Control::WifiJoinDone);
     assert(done && !app.accepts_tap_during_refresh({290, done->y - 5, 310, done->y + 50}));
-    app.show_wifi({2, WifiPhase::Offline, "", "", false}); app.poll_background();
+    shot("wifi-joined-calibrating-zh-Hans", app);
+    auto clock = app.take_wifi_request();
+    assert(clock && clock->kind == WifiOperation::Kind::Clock && clock->cancelled == join->cancelled &&
+           network::live(clock->cancelled) && !clock->targets.automatic && clock->targets.networks.size() == 1 &&
+           clock->targets.networks[0].ssid == "Office-2.4" && clock->targets.networks[0].password == "qwe12345");
+    app.show_wifi({2, WifiPhase::Clock, "Office-2.4", "", false}); app.poll_background();
+    assert(!app.pending_frame());
+    const auto calibrating = app.canvas().pixels();
+    app.show_wifi({3, WifiPhase::Offline, "", "", false}); app.poll_background();
+    assert(!app.pending_frame());
+    app.record_clock_sync(std::time(nullptr));
+    app.complete_wifi(clock->id, {}, "", LinkFailure::None, true); driver.present();
+    assert(!network::live(clock->cancelled) && app.canvas().pixels() != calibrating &&
+           app.control_bounds_for_test(Control::WifiJoinDone));
+    shot("wifi-joined-calibrated-zh-Hans", app);
+
+    driver.tap(Control::WifiClock); driver.present();
+    clock = app.take_wifi_request(); assert(clock && network::live(clock->cancelled));
+    driver.tap(Control::WifiClockCancel); driver.present(); assert(!network::live(clock->cancelled));
+    app.complete_wifi(clock->id, {}, ""); driver.present();
+    driver.tap(Control::WifiClock); driver.present();
+    clock = app.take_wifi_request(); assert(clock);
+    app.complete_wifi(clock->id, {}, "时间未校准，请检查互联网连接后重试。"); driver.present();
+    assert(app.control_bounds_for_test(Control::WifiJoinDone));
+    shot("wifi-joined-clock-failed-zh-Hans", app);
+    driver.tap(Control::WifiClock); driver.present();
+    clock = app.take_wifi_request(); assert(clock);
     assert(provision::load_networks(root.string(), saved, error) && saved.size() == 1 &&
            saved[0].ssid == "Office-2.4" && saved[0].password == "qwe12345" && saved[0].last_connected > 0);
     assert(provision::load_selected_network(root.string(), pinned, error) && !pinned);
 
     driver.tap(Control::WifiJoinDone); driver.present(); assert(app.view() == View::WifiSettings);
+    assert(app.control_bounds_for_test(Control::WifiClockCancel) && network::live(clock->cancelled));
+    app.complete_wifi(clock->id, {}, "", LinkFailure::None, true); driver.present();
     const auto connect = app.control_bounds_for_test(Control::WifiConnect);
     assert(connect && !app.control_bounds_for_test(Control::WifiJoinDone));
     const AppInput::TouchBounds connect_tap{connect->x + 10, connect->y + 10, connect->x + 30, connect->y + 30};

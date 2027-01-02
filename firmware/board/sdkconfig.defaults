@@ -35,6 +35,9 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=25
+# lwIP otherwise waits a random 0-5 s before the first request. That spreads out
+# devices that power up together; here every request follows a user action.
+CONFIG_LWIP_SNTP_STARTUP_DELAY=n
 
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.build.csv"

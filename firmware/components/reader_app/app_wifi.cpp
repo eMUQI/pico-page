@@ -3,6 +3,34 @@
 
 namespace pico_page {
 
+Row ReaderApp::Impl::wifi_clock_row() const {
+    const bool enabled = wifi_enabled(), calibrating = clock_running();
+    const auto now = std::time(nullptr);
+    const bool clock_valid = clock_time::valid(now);
+    const auto offset_minutes = settings.timezone_offset_minutes;
+    const auto tz = clock_time::timezone(offset_minutes)->label;
+    const bool can_calibrate = enabled && !wifi_saved.empty() && !wifi_worker && !active_network;
+    Row time{0, tr("时间"), "", clock_valid ? reading_footer::clock(now, offset_minutes) : tr("尚未校准"), Row::Trail::None};
+    if (calibrating) {
+        const bool cancellable = network::live(wifi_hold);
+        time.id = cancellable ? WifiClockCancel : 0;
+        time.command = cancellable ? tr("取消") : tr("结束中");
+    } else if (can_calibrate) {
+        time.id = WifiClock;
+        time.command = tr("校准");
+    }
+    time.description = calibrating ? trf("{tz} · 正在获取网络时间", {{"tz", tz}})
+        : !enabled ? trf("{tz} · 打开 Wi-Fi 后可校准", {{"tz", tz}})
+        : wifi_saved.empty() ? trf("{tz} · 添加 Wi-Fi 后可校准", {{"tz", tz}})
+        : trf("{tz} · 联网时自动校准", {{"tz", tz}});
+    if (!calibrating && enabled && !wifi_saved.empty() && clock_valid && clock_time::valid(last_clock_sync_at)) {
+        const auto last = last_clock_sync_at;
+        const auto last_time = clock_panel::local_date(last, offset_minutes) + " " + reading_footer::clock(last, offset_minutes);
+        time.description = trf("{tz} · 上次 {time}", {{"tz", tz}, {"time", last_time}});
+    }
+    return time;
+}
+
 void ReaderApp::Impl::draw_wifi() {
     if (!portal_live && !bookmark_io_ready()) return;
     view = View::WifiSettings;
@@ -45,31 +73,7 @@ void ReaderApp::Impl::draw_wifi() {
             items.push_back({WifiAdd, tr("添加网络")});
         }
         const int time_top = rows(276, items) + 48;
-        const bool calibrating = clock_running();
-        const auto now = std::time(nullptr);
-        const bool clock_valid = clock_time::valid(now);
-        const auto offset_minutes = settings.timezone_offset_minutes;
-        const auto tz = clock_time::timezone(offset_minutes)->label;
-        const bool can_calibrate = enabled && !wifi_saved.empty() && !wifi_worker && !active_network;
-        Row time{0, tr("时间"), "", clock_valid ? reading_footer::clock(now, offset_minutes) : tr("尚未校准"), Row::Trail::None};
-        if (calibrating) {
-            const bool cancellable = network::live(wifi_hold);
-            time.id = cancellable ? WifiClockCancel : 0;
-            time.command = cancellable ? tr("取消") : tr("结束中");
-        } else if (can_calibrate) {
-            time.id = WifiClock;
-            time.command = tr("校准");
-        }
-        time.description = calibrating ? trf("{tz} · 正在获取网络时间", {{"tz", tz}})
-            : !enabled ? trf("{tz} · 打开 Wi-Fi 后可校准", {{"tz", tz}})
-            : wifi_saved.empty() ? trf("{tz} · 添加 Wi-Fi 后可校准", {{"tz", tz}})
-            : trf("{tz} · 联网时自动校准", {{"tz", tz}});
-        if (!calibrating && enabled && !wifi_saved.empty() && clock_valid && clock_time::valid(last_clock_sync_at)) {
-            const auto last = last_clock_sync_at;
-            const auto last_time = clock_panel::local_date(last, offset_minutes) + " " + reading_footer::clock(last, offset_minutes);
-            time.description = trf("{tz} · 上次 {time}", {{"tz", tz}, {"time", last_time}});
-        }
-        const int bottom = rows(time_top, {time}, 112);
+        const int bottom = rows(time_top, {wifi_clock_row()}, 112);
         explain(bottom + 40, enabled && !online ? tr("同步和传书会自动联网，用完断开。立即连接后保持在线，直到断开或休眠。") : "");
         if (!enabled) break;
         const bool connected = online || wifi_status.phase == WifiPhase::Connecting ||
@@ -163,7 +167,10 @@ void ReaderApp::Impl::draw_wifi() {
         header(tr("连接 Wi-Fi"), 0);
         int y = headline(trf("已连接「{network}」", {{"network", join_draft.ssid}}), 140) + 24;
         y += paragraph(trf("网络已保存，现在共 {count} 个。", {{"count", saved_count}}), y) + 40;
-        if (!badge_configured) rows(y, {{SyncSettings, tr("设置 KOReader 同步"), tr("还没有设置")}}, 112);
+        std::vector<Row> items{wifi_clock_row()};
+        if (!badge_configured) items.push_back({SyncSettings, tr("设置 KOReader 同步"), tr("还没有设置")});
+        y = rows(y, items, 112) + 40;
+        if (!clock_running() && !wifi_notice.empty()) paragraph(wifi_notice, y, 24);
         action({WifiJoinDone, tr("完成")});
         break;
     }
